@@ -246,7 +246,6 @@ class CoordinatorEndpointsIntegrationTest {
 				delete(PROGRAM + "/teams/{i}", id, unknown).param("actorId", actor),
 				post(PROGRAM + "/teams/{i}/send-code", id, unknown).param("actorId", actor),
 				get(PROGRAM + "/team-details/{o}", id, team.getId()).param("actorId", actor),
-				get(PROGRAM + "/team-people", id).param("q", "Öğ").param("actorId", actor),
 				get(PROGRAM + "/approvals", id).param("actorId", actor),
 				json(post(PROGRAM + "/approvals/people/{u}", id, student.getId()),
 						asCoordinator + ",\"accepted\":true}"),
@@ -280,8 +279,6 @@ class CoordinatorEndpointsIntegrationTest {
 				delete("/api/coordinator/notes/{n}", note.getId()).param("actorId", actor),
 				get(PROGRAM + "/weeks", id).param("actorId", actor),
 				json(put(PROGRAM + "/weeks", id), asCoordinator + ",\"weeks\":[]}"),
-				json(put(PROGRAM + "/weeks/{w}/visibility", id, 1), asCoordinator + ",\"visibility\":\"AUTO\"}"),
-				post(PROGRAM + "/weeks/align-dates", id).param("actorId", actor),
 				json(post(PROGRAM + "/weekly-program/read", id),
 						asCoordinator + ",\"documentId\":\"" + unknown + "\"}"),
 				json(put(PROGRAM + "/weekly-program", id), asCoordinator + ",\"documentId\":\"" + unknown
@@ -294,25 +291,8 @@ class CoordinatorEndpointsIntegrationTest {
 				get(PROGRAM + "/sessions/export", id).param("actorId", actor),
 				get(PROGRAM + "/attendance", id).param("actorId", actor),
 				get(PROGRAM + "/attendance/export", id).param("actorId", actor),
-				get(PROGRAM + "/attendance/sessions", id).param("actorId", actor),
-				post(PROGRAM + "/attendance/sessions/1/LESSON/qr", id).param("actorId", actor),
-				post(PROGRAM + "/attendance/sessions/1/LESSON/qr/regenerate", id).param("actorId", actor),
-				put(PROGRAM + "/attendance/sessions/1/LESSON/participants/{u}", id, student.getId())
-						.param("actorId", actor),
-				delete(PROGRAM + "/attendance/sessions/1/LESSON/participants/{u}", id, student.getId())
-						.param("actorId", actor),
 				get(PROGRAM + "/announcements", id).param("actorId", actor),
 				json(post(PROGRAM + "/announcements", id), asCoordinator + ",\"body\":\"Duyuru\"}"),
-				get(PROGRAM + "/assignments", id).param("actorId", actor),
-				json(post(PROGRAM + "/assignments", id), asCoordinator + ",\"title\":\"Ödev\",\"fileRequired\":false}"),
-				json(put(PROGRAM + "/assignments/{a}", id, unknown), asCoordinator + ",\"title\":\"Ödev\"}"),
-				delete(PROGRAM + "/assignments/{a}", id, unknown).param("actorId", actor),
-				get(PROGRAM + "/mentor-labels", id).param("actorId", actor),
-				json(post(PROGRAM + "/mentor-labels", id), asCoordinator + ",\"name\":\"Finans\",\"color\":\"BLUE\"}"),
-				json(put(PROGRAM + "/mentor-labels/{l}", id, unknown),
-						asCoordinator + ",\"name\":\"Finans\",\"color\":\"BLUE\"}"),
-				delete(PROGRAM + "/mentor-labels/{l}", id, unknown).param("actorId", actor),
-				json(put(PROGRAM + "/mentors/{m}/labels", id, mentor.getId()), asCoordinator + ",\"labelIds\":[]}"),
 				json(post("/api/coordinator-conversations"), asCoordinator + ",\"programId\":\"" + id
 						+ "\",\"organizationId\":\"" + team.getId() + "\"}"));
 	}

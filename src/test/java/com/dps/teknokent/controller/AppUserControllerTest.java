@@ -403,15 +403,14 @@ class AppUserControllerTest {
 	}
 
 	@Test
-	void sendsThePhotoInlineForTheProxysNamedActor() throws Exception {
+	void sendsThePhotoInlineToTheSignedInCaller() throws Exception {
 		UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000805");
 		UUID actorId = UUID.fromString("00000000-0000-0000-0000-0000000000c3");
 		byte[] photo = { (byte) 0x89, 'P', 'N', 'G' };
 		when(personPhotoService.photo(actorId, userId)).thenReturn(new AvatarImages.Image(photo, AvatarImages.PNG));
 
 		mockMvc.perform(get("/api/users/{id}/photo", userId)
-				.param("actorId", actorId.toString())
-				.with(user("test-user")))
+				.with(signedInAs(actorId)))
 				.andExpect(status().isOk())
 				.andExpect(header().string("Content-Type", AvatarImages.PNG))
 				.andExpect(header().string("Content-Disposition", "inline"))
@@ -445,8 +444,7 @@ class AppUserControllerTest {
 				.thenThrow(new ResourceNotFoundException("Photo not found: " + userId));
 
 		mockMvc.perform(get("/api/users/{id}/photo", userId)
-				.param("actorId", actorId.toString())
-				.with(user("test-user")))
+				.with(signedInAs(actorId)))
 				.andExpect(status().isNotFound());
 	}
 }
