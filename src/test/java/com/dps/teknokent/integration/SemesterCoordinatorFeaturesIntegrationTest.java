@@ -1,5 +1,6 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -225,7 +226,7 @@ class SemesterCoordinatorFeaturesIntegrationTest {
 		mockMvc.perform(put("/api/coordinator/programs/{id}/features", semester.getId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body(admin, List.of(features)))
-				.with(user("frontend").roles("SERVICE")))
+				.with(signedInAs(admin)))
 				.andExpect(status().isOk());
 	}
 
@@ -240,7 +241,7 @@ class SemesterCoordinatorFeaturesIntegrationTest {
 				program.getId(), coordinator.getId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body(actor, features))
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions addCoordinator(AppUser coordinator, List<ProgramFeature> features) throws Exception {
@@ -253,7 +254,7 @@ class SemesterCoordinatorFeaturesIntegrationTest {
 		return mockMvc.perform(post("/api/coordinator/programs/{id}/coordinators", semester.getId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(jsonMapper.writeValueAsString(body))
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(admin)));
 	}
 
 	private String body(AppUser actor, List<ProgramFeature> features) {
@@ -268,7 +269,7 @@ class SemesterCoordinatorFeaturesIntegrationTest {
 
 	private ResultActions call(MockHttpServletRequestBuilder builder, AppUser actor) throws Exception {
 		return mockMvc.perform(builder.param("actorId", actor.getId().toString())
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(actor)));
 	}
 
 	private AppUser account(UserRole role, String name) {

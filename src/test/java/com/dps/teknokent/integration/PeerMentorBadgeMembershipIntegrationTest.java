@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -93,7 +93,7 @@ class PeerMentorBadgeMembershipIntegrationTest {
 
 	@Test
 	void aBadgeMadePeerMentorIsListedOnceTheProfileIsPublished() throws Exception {
-		send(post("/api/coordinator/programs/{programId}/badges/awards", program.getId()),
+		send(coordinator, post("/api/coordinator/programs/{programId}/badges/awards", program.getId()),
 				"{\"actorId\":\"%s\",\"userId\":\"%s\"}".formatted(coordinator.getId(), mentor.getId()))
 				.andExpect(status().isOk());
 		ProgramMentor membership = programMentorRepository.findByProgramIdAndMentorId(program.getId(), mentor.getId())
@@ -101,14 +101,14 @@ class PeerMentorBadgeMembershipIntegrationTest {
 		assertThat(membership.getStatus()).isEqualTo(ProgramMentorStatus.ACCEPTED);
 		assertThat(membership.getRole()).isNull();
 
-		send(put("/api/peer-mentoring/profile"), """
+		send(mentor, put("/api/peer-mentoring/profile"), """
 				{"actorId":"%s","categories":["CAREER_INTERNSHIP"],
 				 "helpWith":"Staj başvurusu ve CV üzerine birlikte çalışabiliriz."}
 				""".formatted(mentor.getId()))
 				.andExpect(status().isOk());
 
 		mockMvc.perform(get("/api/peer-mentoring/mentors").param("actorId", mentee.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(mentee)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].mentorId").value(mentor.getId().toString()))
 				.andExpect(jsonPath("$[0].fullName").value("Mehmet Kaya"));
@@ -128,9 +128,9 @@ class PeerMentorBadgeMembershipIntegrationTest {
 				new MentorProgramResponse(program.getId(), program.getName(), ProgramStatus.ACTIVE, null));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
 		return mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body)
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	/** A student of the program with an ODTÜ student record, as sign-up or the institution import leaves them. */

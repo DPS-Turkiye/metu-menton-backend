@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -155,7 +155,7 @@ class IskurTeamChangeIntegrationTest {
 	@Test
 	void onlyAPlacedInternInTheTrialMayAsk() throws Exception {
 		ask(burak, "Ekip istiyorum").andExpect(status().isBadRequest());
-		send(post("/api/coordinator/programs/{programId}/iskur/placements/finalize", program.getId()),
+		send(selin, post("/api/coordinator/programs/{programId}/iskur/placements/finalize", program.getId()),
 				"{\"actorId\":\"%s\",\"teamId\":\"%s\"}".formatted(selin.getId(), media.getId()))
 				.andExpect(status().isOk());
 		mine(ayse).andExpect(jsonPath("$.canAsk").value(false));
@@ -167,7 +167,7 @@ class IskurTeamChangeIntegrationTest {
 	void anEditInsideTheSameTeamOrAFinalizeLeavesTheRequestWaiting() throws Exception {
 		ask(ayse, "Dijital ekibe geçmek istiyorum.").andExpect(status().isOk());
 		place(ayse, media).andExpect(status().isOk());
-		send(post("/api/coordinator/programs/{programId}/iskur/placements/finalize", program.getId()),
+		send(selin, post("/api/coordinator/programs/{programId}/iskur/placements/finalize", program.getId()),
 				"{\"actorId\":\"%s\",\"teamId\":\"%s\"}".formatted(selin.getId(), media.getId()))
 				.andExpect(status().isOk());
 		mine(ayse).andExpect(jsonPath("$.latest.status").value("PENDING"));
@@ -208,7 +208,7 @@ class IskurTeamChangeIntegrationTest {
 	@Test
 	void unplacingTheInternCancelsTheirRequest() throws Exception {
 		ask(ayse, "Dijital ekibe geçmek istiyorum.").andExpect(status().isOk());
-		send(delete(PLACE, program.getId(), ayse.getId()).param("actorId", selin.getId().toString()), null)
+		send(selin, delete(PLACE, program.getId(), ayse.getId()).param("actorId", selin.getId().toString()), null)
 				.andExpect(status().isOk());
 		list(selin).andExpect(jsonPath("$.requests[0].status").value("CANCELLED"));
 	}
@@ -225,31 +225,31 @@ class IskurTeamChangeIntegrationTest {
 	}
 
 	private ResultActions mine(AppUser actor) throws Exception {
-		return mockMvc.perform(get(MINE).param("actorId", actor.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(get(MINE).param("actorId", actor.getId().toString()).with(signedInAs(actor)));
 	}
 
 	private ResultActions ask(AppUser actor, String reason) throws Exception {
-		return send(post(MINE), "{\"actorId\":\"%s\",\"reason\":\"%s\"}".formatted(actor.getId(), reason));
+		return send(actor, post(MINE), "{\"actorId\":\"%s\",\"reason\":\"%s\"}".formatted(actor.getId(), reason));
 	}
 
 	private ResultActions list(AppUser actor) throws Exception {
 		return mockMvc.perform(get(LIST, program.getId()).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions decline(AppUser actor, String id, String note) throws Exception {
-		return send(post(LIST + "/{id}/decline", program.getId(), id),
+		return send(actor, post(LIST + "/{id}/decline", program.getId(), id),
 				"{\"actorId\":\"%s\",\"note\":\"%s\"}".formatted(actor.getId(), note));
 	}
 
 	private ResultActions place(AppUser who, IskurTeam team) throws Exception {
-		return send(put(PLACE, program.getId(), who.getId()),
+		return send(selin, put(PLACE, program.getId(), who.getId()),
 				"{\"actorId\":\"%s\",\"teamId\":\"%s\",\"role\":\"%s\",\"leaderId\":null,\"weeklyDays\":3,\"mentoringMinutes\":null}"
 						.formatted(selin.getId(), team.getId(), IskurTeamRole.MEMBER));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		MockHttpServletRequestBuilder withAuth = request.with(httpBasic("test", "test"));
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		MockHttpServletRequestBuilder withAuth = request.with(signedInAs(actor));
 		if (body != null) {
 			withAuth = withAuth.contentType(MediaType.APPLICATION_JSON).content(body);
 		}

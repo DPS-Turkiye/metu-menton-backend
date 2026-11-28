@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -21,7 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -53,7 +51,6 @@ import com.dps.teknokent.repository.ProgramMentorRemovalRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.UserBadgeRepository;
-import com.dps.teknokent.security.AppUserPrincipal;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -120,16 +117,16 @@ class AdminStudentProgramIntegrationTest {
 	}
 
 	@Test
-	void aChangeTakesTheAdminsOwnSignInNotTheSharedServiceCredentials() throws Exception {
+	void aChangeTakesTheAdminsOwnAccountSessionNotALoginThatOnlyCarriesTheRole() throws Exception {
 		mockMvc.perform(put("/api/admin/users/{id}/program", student.getId())
 				.param("actorId", admin.getId().toString())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(jsonMapper.writeValueAsString(Map.of("programId", spring.getId())))
-				.with(user("frontend").roles("SERVICE")))
+				.with(user("someone").roles("ADMIN")))
 				.andExpect(status().isForbidden());
 		mockMvc.perform(delete("/api/admin/users/{id}/program", student.getId())
 				.param("actorId", admin.getId().toString())
-				.with(user("frontend").roles("SERVICE")))
+				.with(user("someone").roles("ADMIN")))
 				.andExpect(status().isForbidden());
 
 		assertThat(users.findById(student.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
@@ -266,22 +263,17 @@ class AdminStudentProgramIntegrationTest {
 			throws Exception {
 		return mockMvc.perform(builder.contentType(MediaType.APPLICATION_JSON)
 				.content(jsonMapper.writeValueAsString(Map.of("programId", programId)))
-				.with(authentication(signedIn(actor))));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions remove(AppUser actor) throws Exception {
 		return mockMvc.perform(delete("/api/admin/users/{id}/program", student.getId())
-				.with(authentication(signedIn(actor))));
-	}
-
-	private static UsernamePasswordAuthenticationToken signedIn(AppUser user) {
-		return new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
-				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "signed-in-uid"), null, List.of());
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions call(MockHttpServletRequestBuilder builder, AppUser actor) throws Exception {
 		return mockMvc.perform(builder.param("actorId", actor.getId().toString())
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(actor)));
 	}
 
 	private AppUser account(UserRole role, String name, Program program) {

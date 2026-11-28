@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -221,7 +221,7 @@ class IskurAssessmentStatementIntegrationTest {
 	@Test
 	void unplacingTheInternCancelsTheirStatement() throws Exception {
 		send(ece, "NOT_STARTED", "Zaman bulamadım.").andExpect(status().isOk());
-		send(delete(PLACE, program.getId(), ece.getId()).param("actorId", selin.getId().toString()), null)
+		send(selin, delete(PLACE, program.getId(), ece.getId()).param("actorId", selin.getId().toString()), null)
 				.andExpect(status().isOk());
 		list(selin)
 				.andExpect(jsonPath("$.pendingCount").value(0))
@@ -264,29 +264,29 @@ class IskurAssessmentStatementIntegrationTest {
 	}
 
 	private ResultActions mine(AppUser actor) throws Exception {
-		return mockMvc.perform(get(MINE).param("actorId", actor.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(get(MINE).param("actorId", actor.getId().toString()).with(signedInAs(actor)));
 	}
 
 	private ResultActions send(AppUser actor, String reason, String text) throws Exception {
-		return send(post(MINE), "{\"actorId\":\"%s\",\"reason\":\"%s\",\"text\":\"%s\"}"
+		return send(actor, post(MINE), "{\"actorId\":\"%s\",\"reason\":\"%s\",\"text\":\"%s\"}"
 				.formatted(actor.getId(), reason, text));
 	}
 
 	private ResultActions list(AppUser actor) throws Exception {
 		return mockMvc.perform(get(LIST, program.getId()).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions decide(AppUser actor, String id, String mentoring, Integer minutes, boolean retake,
 			String note) throws Exception {
-		return send(post(LIST + "/{id}/decide", program.getId(), id),
+		return send(actor, post(LIST + "/{id}/decide", program.getId(), id),
 				"{\"actorId\":\"%s\",\"mentoring\":\"%s\",\"mentoringMinutes\":%s,\"openRetake\":%s,\"note\":%s}"
 						.formatted(actor.getId(), mentoring, minutes, retake,
 								note == null ? "null" : "\"" + note + "\""));
 	}
 
 	private ResultActions place(AppUser who, Integer days, Integer mentoring) throws Exception {
-		return send(put(PLACE, program.getId(), who.getId()),
+		return send(selin, put(PLACE, program.getId(), who.getId()),
 				"{\"actorId\":\"%s\",\"teamId\":\"%s\",\"role\":\"%s\",\"leaderId\":null,\"weeklyDays\":%s,\"mentoringMinutes\":%s}"
 						.formatted(selin.getId(), media.getId(), IskurTeamRole.MEMBER, days, mentoring));
 	}
@@ -297,8 +297,8 @@ class IskurAssessmentStatementIntegrationTest {
 		return json.substring(at, json.indexOf('"', at));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		MockHttpServletRequestBuilder withAuth = request.with(httpBasic("test", "test"));
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		MockHttpServletRequestBuilder withAuth = request.with(signedInAs(actor));
 		if (body != null) {
 			withAuth = withAuth.contentType(MediaType.APPLICATION_JSON).content(body);
 		}

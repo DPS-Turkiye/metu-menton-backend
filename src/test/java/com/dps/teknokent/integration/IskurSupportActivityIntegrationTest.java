@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -70,7 +70,7 @@ class IskurSupportActivityIntegrationTest {
 
 	@Test
 	void seedsTheRulesFramesFiveActivitiesOnlyIntoAnEmptyPool() throws Exception {
-		send(post(BASE + "/default", program.getId()), actor(coordinator))
+		send(coordinator, post(BASE + "/default", program.getId()), actor(coordinator))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.programId").value(program.getId().toString()))
 				.andExpect(jsonPath("$.activities[*].title").value(Matchers.contains(
@@ -78,15 +78,16 @@ class IskurSupportActivityIntegrationTest {
 						"Mentör eğitimi / vaka çalışması", "Yeni öğrencilere program tanıtımı")))
 				.andExpect(jsonPath("$.activities[*].active").value(Matchers.everyItem(Matchers.is(true))));
 
-		send(post(BASE + "/default", program.getId()), actor(coordinator)).andExpect(status().isConflict());
+		send(coordinator, post(BASE + "/default", program.getId()), actor(coordinator))
+				.andExpect(status().isConflict());
 		assertThat(activityRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId())).hasSize(5);
 	}
 
 	@Test
 	void addsRenamesRetiresAndDeletesActivities() throws Exception {
-		send(post(BASE, program.getId()), body(coordinator, "Açık ofis saati", "Kütüphanede", null))
+		send(coordinator, post(BASE, program.getId()), body(coordinator, "Açık ofis saati", "Kütüphanede", null))
 				.andExpect(status().isOk());
-		send(post(BASE, program.getId()), body(coordinator, "Vaka çalışması", null, false))
+		send(coordinator, post(BASE, program.getId()), body(coordinator, "Vaka çalışması", null, false))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.activities[*].title").value(Matchers.contains("Açık ofis saati",
 						"Vaka çalışması")))
@@ -94,12 +95,13 @@ class IskurSupportActivityIntegrationTest {
 				.andExpect(jsonPath("$.activities[1].active").value(false))
 				.andExpect(jsonPath("$.activities[1].sortOrder").value(1));
 		// Titles are unique in the pool under Turkish case rules.
-		send(post(BASE, program.getId()), body(coordinator, "AÇIK OFİS SAATİ", null, null))
+		send(coordinator, post(BASE, program.getId()), body(coordinator, "AÇIK OFİS SAATİ", null, null))
 				.andExpect(status().isConflict());
 
 		UUID id = activityRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).getFirst()
 				.getId();
-		send(put(BASE + "/{id}", program.getId(), id), body(coordinator, "Açık ofis saati (Salı)", null, false))
+		send(coordinator, put(BASE + "/{id}", program.getId(), id),
+				body(coordinator, "Açık ofis saati (Salı)", null, false))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.activities[0].title").value("Açık ofis saati (Salı)"))
 				.andExpect(jsonPath("$.activities[0].description").doesNotExist())
@@ -107,7 +109,7 @@ class IskurSupportActivityIntegrationTest {
 
 		mockMvc.perform(delete(BASE + "/{id}", program.getId(), id)
 				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.activities[*].title").value(Matchers.contains("Vaka çalışması")));
 	}
@@ -116,7 +118,7 @@ class IskurSupportActivityIntegrationTest {
 	void onlyTheProgramsCoordinatorsKeepThePool() throws Exception {
 		list(intern).andExpect(status().isBadRequest());
 		list(otherCoordinator).andExpect(status().isBadRequest());
-		send(post(BASE, program.getId()), body(intern, "Kendi faaliyetim", null, null))
+		send(intern, post(BASE, program.getId()), body(intern, "Kendi faaliyetim", null, null))
 				.andExpect(status().isBadRequest());
 		mockMvc.perform(get(BASE, program.getId()).param("actorId", coordinator.getId().toString()))
 				.andExpect(status().isUnauthorized());
@@ -127,10 +129,10 @@ class IskurSupportActivityIntegrationTest {
 	@Test
 	void anActivityOfAnotherProgramIsNotFound() throws Exception {
 		Program other = program(ProgramType.PEER_MENTORING, coordinator);
-		send(post(BASE + "/default", other.getId()), actor(coordinator)).andExpect(status().isOk());
+		send(coordinator, post(BASE + "/default", other.getId()), actor(coordinator)).andExpect(status().isOk());
 		UUID foreign = activityRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(other.getId()).getFirst()
 				.getId();
-		send(put(BASE + "/{id}", program.getId(), foreign), body(coordinator, "Ele geçir", null, null))
+		send(coordinator, put(BASE + "/{id}", program.getId(), foreign), body(coordinator, "Ele geçir", null, null))
 				.andExpect(status().isNotFound());
 	}
 
@@ -139,23 +141,24 @@ class IskurSupportActivityIntegrationTest {
 		Program office = program(ProgramType.OFFICE_HOURS, coordinator);
 		mockMvc.perform(get(BASE, office.getId())
 				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isBadRequest());
 
 		program.setStatus(ProgramStatus.COMPLETED);
 		programRepository.saveAndFlush(program);
 		list(coordinator).andExpect(status().isOk());
-		send(post(BASE + "/default", program.getId()), actor(coordinator)).andExpect(status().isBadRequest());
+		send(coordinator, post(BASE + "/default", program.getId()), actor(coordinator))
+				.andExpect(status().isBadRequest());
 	}
 
 	private ResultActions list(AppUser actor) throws Exception {
 		return mockMvc.perform(get(BASE, program.getId())
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test"))
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body));
 	}

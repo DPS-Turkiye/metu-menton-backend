@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -181,7 +180,8 @@ class IskurInternListIntegrationTest {
 
 	@Test
 	void anArchivedProgramsListIsReadOnlyAndAnEmptyPasteIsRefused() throws Exception {
-		send(post(INTERNS, program.getId()), "{\"actorId\":\"%s\",\"emails\":[]}".formatted(coordinator.getId()))
+		send(coordinator, post(INTERNS, program.getId()),
+				"{\"actorId\":\"%s\",\"emails\":[]}".formatted(coordinator.getId()))
 				.andExpect(status().isBadRequest());
 		program.setStatus(ProgramStatus.COMPLETED);
 		programRepository.saveAndFlush(program);
@@ -206,7 +206,7 @@ class IskurInternListIntegrationTest {
 		asStudent(get("/api/student/profile-completion"), plain).andExpect(status().isOk());
 		// Office Hours answers only the web server's own credential (ROLE_SERVICE), which names the student.
 		mockMvc.perform(get("/api/office-hours/me/academicians").param("actorId", plain.getId().toString())
-				.with(SecurityMockMvcRequestPostProcessors.user("frontend").roles("SERVICE")))
+				.with(signedInAs(plain)))
 				.andExpect(status().isOk());
 
 		// The web's İŞKUR home and "Mentorluk Ver" open on this flag.
@@ -217,28 +217,28 @@ class IskurInternListIntegrationTest {
 	private ResultActions list(AppUser actor) throws Exception {
 		return mockMvc.perform(get(INTERNS, program.getId())
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions add(AppUser actor, String... quotedEmails) throws Exception {
-		return send(post(INTERNS, program.getId()), "{\"actorId\":\"%s\",\"emails\":[%s]}"
+		return send(actor, post(INTERNS, program.getId()), "{\"actorId\":\"%s\",\"emails\":[%s]}"
 				.formatted(actor.getId(), String.join(",", quotedEmails)));
 	}
 
 	private ResultActions remove(AppUser actor, UUID entryId) throws Exception {
 		return mockMvc.perform(delete(INTERNS + "/{entryId}", program.getId(), entryId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test"))
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body));
 	}
 
 	private ResultActions asStudent(MockHttpServletRequestBuilder request, AppUser student) throws Exception {
-		return mockMvc.perform(request.param("actorId", student.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(request.param("actorId", student.getId().toString()).with(signedInAs(student)));
 	}
 
 	private UUID entryId(String email) {

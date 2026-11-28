@@ -112,7 +112,7 @@ class BadgeControllerTest {
 				new PrismDecisionResultResponse("yok@example.test", PrismDecisionOutcome.NOT_FOUND, null)));
 
 		mockMvc.perform(post("/api/coordinator/programs/" + PROGRAM + "/badges/prism-decisions")
-				.with(user("proxy"))
+				.with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + ACTOR + "\",\"decision\":\"APPROVED\",\"entries\":["
 						+ "{\"email\":\"stajyer@example.test\",\"score\":\"86\"},{\"email\":\"yok@example.test\"}]}"))
@@ -132,7 +132,7 @@ class BadgeControllerTest {
 						+ "x".repeat(33) + "\"}]}",
 				"{\"entries\":[{\"email\":\"a@example.test\"}]}")) {
 			mockMvc.perform(post("/api/coordinator/programs/" + PROGRAM + "/badges/prism-decisions")
-					.with(user("proxy"))
+					.with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(body))
 					.andExpect(status().isBadRequest());
@@ -177,7 +177,7 @@ class BadgeControllerTest {
 
 		mockMvc.perform(get("/api/coordinator/programs/" + PROGRAM + "/badges/roster")
 				.param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+				.with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].profile.department").value("Endüstri Mühendisliği"))
 				.andExpect(jsonPath("$[0].profile.classYear").value(4))

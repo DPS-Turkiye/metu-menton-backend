@@ -1,5 +1,6 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -267,7 +268,7 @@ class ProgramOfficeHoursIntegrationTest {
 
 	private ResultActions call(MockHttpServletRequestBuilder builder, AppUser actor) throws Exception {
 		return mockMvc.perform(builder.param("actorId", actor.getId().toString())
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(actor)));
 	}
 
 	private static List<String> fields(JsonNode node) {

@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -317,7 +317,7 @@ class SemesterLaunchIntegrationTest {
 
 	private ResultActions call(MockHttpServletRequestBuilder builder, AppUser actor) throws Exception {
 		return mockMvc.perform(builder.param("actorId", actor.getId().toString())
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(actor)));
 	}
 
 	private AppUser account(UserRole role, String name, UserAccountStatus status, Program program) {
