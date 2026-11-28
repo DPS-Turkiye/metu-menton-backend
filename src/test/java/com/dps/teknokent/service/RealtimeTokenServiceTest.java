@@ -91,19 +91,21 @@ class RealtimeTokenServiceTest {
 		assertThat(identity).isEqualTo(new RealtimeIdentity(userId, organizationId, signedInAt));
 	}
 
-	// A mentor, coordinator or a mentee without a startup has no team whose rooms a token could open.
+	// ODTÜ's students and coordinators have no team: their token opens no meeting room, but the İŞKUR channels
+	// (which check the person) still push to them. An unknown account gets nothing.
 	@Test
-	void issuesNothingToSomeoneWithoutATeam() {
+	void issuesATeamlessTokenToSomeoneWithoutATeamAndNothingToAnUnknownAccount() {
 		when(appUserRepository.findById(userId)).thenReturn(Optional.of(new AppUser()));
 		UUID unknown = UUID.fromString("00000000-0000-0000-0000-000000000299");
 		when(appUserRepository.findById(unknown)).thenReturn(Optional.empty());
 		RealtimeTokenService service = service(60);
 
-		assertThatThrownBy(() -> service.issueForOwnTeam(userId, null))
+		RealtimeIdentity identity = service.verify(service.issueForOwnTeam(userId, null).token());
+		assertThat(identity.userId()).isEqualTo(userId);
+		assertThat(identity.organizationId()).isNull();
+		assertThatThrownBy(() -> service.issueForOwnTeam(unknown, null))
 				.isInstanceOfSatisfying(ResponseStatusException.class,
 						refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
-		assertThatThrownBy(() -> service.issueForOwnTeam(unknown, null))
-				.isInstanceOf(ResponseStatusException.class);
 	}
 
 	@Test

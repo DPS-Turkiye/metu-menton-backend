@@ -50,16 +50,18 @@ public class RealtimeTokenService {
 	}
 
 	/**
-	 * A token for {@code userId} in the team they belong to now; the meeting rooms only ever open for a member of
-	 * the meeting's team, so someone without one gets nothing to open them with.
+	 * A token for {@code userId} in the team they belong to now, never one the request names. The meeting rooms only
+	 * ever open for a member of the meeting's team, so an account without a team (ODTÜ's students and coordinators)
+	 * gets a token that opens no meeting room; it still reaches the İŞKUR channels, which check the person, not a
+	 * team.
 	 */
 	@Transactional(readOnly = true)
 	public RealtimeTokenResponse issueForOwnTeam(UUID userId, @Nullable Instant signedInAt) {
-		Organization team = appUserRepository.findById(userId)
-				.map(AppUser::getOrganization)
+		AppUser user = appUserRepository.findById(userId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
 						Texts.forRequest("error.realtimeTeamOnly")));
-		return issue(userId, team.getId(), signedInAt);
+		Organization team = user.getOrganization();
+		return issue(userId, team == null ? null : team.getId(), signedInAt);
 	}
 
 	public RealtimeTokenResponse issue(UUID userId, @Nullable UUID organizationId, @Nullable Instant signedInAt) {
