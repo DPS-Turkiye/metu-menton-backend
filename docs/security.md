@@ -2,7 +2,7 @@
 
 ## Who is calling
 
-The browser calls the API itself (`https://api.menton.com.tr`); there is no proxy and no shared credential.
+The browser calls the API itself (its own host next to the site's, e.g. `api.<site>`); there is no proxy and no shared credential.
 `FirebaseBearerFilter` decides who is calling from one of these, and the caller is always that account:
 
 | Credential | Where it comes from | Reaches |
@@ -39,7 +39,8 @@ below). Controllers never treat a request id as the caller.
   `X-Recommendation-Generated-At`.
 - **CSRF:** `SameSite=Lax` keeps the cookie off most cross-site requests. A state-changing request (anything but
   GET, HEAD and OPTIONS) that rides on the cookie must also send an `Origin` from that same list, or it is refused.
-  Sibling `*.menton.com.tr` hosts count as the same site for SameSite, and this check keeps them out too. The
+  Sibling hosts under the same registrable domain count as the same site for SameSite (on a temporary `*.sslip.io` name,
+  every other `sslip.io` host does), and this check keeps them out too. The
   office-hours cookie is `SameSite=None`, so its state changes must come from the app's origin as well. Requests
   with a bearer token carry no ambient credential and are not origin-checked.
 
@@ -50,13 +51,17 @@ Public (`SecurityConfig`):
 - `/api/health`
 - `/api/lti/jwks`
 - `/ws/**`: the WebSocket checks its own short-lived room token from `POST /api/realtime/token`, which is minted
-  only for the caller and their own team.
+  only for the caller and their own team. An account without a team (ODTÜ's students and coordinators) gets a token
+  that opens no meeting room; the İŞKUR channels check the person themselves.
 - Swagger, when enabled.
 - Password reset (one answer for known and unknown addresses, rate-limited).
 - The invite-code check.
 - The one-click unsubscribe link (its token is the proof).
 - The AI feature list.
 - The sign-up picker's program names.
+- Which institution logins are on (`GET /api/auth/institution/providers`, ids only), for the login page.
+- An office-hours calendar link (`/api/office-hours/calendar-feeds/{token}`), fetched by a calendar server: the token is
+  the proof. Getting or resetting a link needs the person's own office-hours session.
 
 Two sign-in flows also start signed out:
 
@@ -110,10 +115,10 @@ Authorization lives in the services, checked against the resolved caller:
 - **CV preview** before an account exists needs a verified e-mail and also spends a per-IP budget.
 - **OCR** runs on at most 10 pages of a PDF; uploads are size-limited per document kind; transcript and report
   uploads are checked for size before they are read.
-- **Client IP** is the last `X-Forwarded-For` entry, which the ALB appends (`ClientAddressKey.callerAddress`); the
-  first entry and `X-Real-IP` are whatever the caller wrote. Every per-address budget (registration, the invite-code
-  check, "Kodum var", the rate limiter) uses it. The app port must accept traffic only from the ALB; reached
-  directly, the header can be forged and the per-IP limits bypassed.
+- **Client IP** is the last `X-Forwarded-For` entry, which the reverse proxy in front (Caddy) sets
+  (`RateLimitingFilter.clientAddress`); the first entry and `X-Real-IP` are whatever the caller wrote. Every
+  per-address budget uses it. The app port must accept traffic only from that proxy; reached directly, the header can
+  be forged and the per-IP limits bypassed.
 
 ## Uploads and downloads
 
