@@ -204,7 +204,6 @@ class IskurInternListIntegrationTest {
 		asStudent(get("/api/peer-mentoring/requests"), plain).andExpect(status().isOk());
 		asStudent(get("/api/peer-mentoring/appointments"), plain).andExpect(status().isOk());
 		asStudent(get("/api/student/profile-completion"), plain).andExpect(status().isOk());
-		// Office Hours answers only the web server's own credential (ROLE_SERVICE), which names the student.
 		mockMvc.perform(get("/api/office-hours/me/academicians").param("actorId", plain.getId().toString())
 				.with(signedInAs(plain)))
 				.andExpect(status().isOk());

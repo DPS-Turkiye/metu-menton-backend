@@ -210,13 +210,26 @@ class RateLimitingFilterTest {
 	}
 
 	@Test
-	void madeUpCalendarLinksShareOneThousandFetchesAMinute() throws Exception {
+	void madeUpCalendarLinksCostTheirAddressFirstSoOneAddressCannotUseUpEveryonesBudget() throws Exception {
 		String feed = "/api/office-hours/calendar-feeds/";
-		for (int i = 0; i < 1_000; i++) {
+		for (int i = 0; i < 300; i++) {
 			assertThat(call(from("GET", feed + String.format("%043d", i), "198.51.100.1")).getStatus()).isEqualTo(200);
 		}
 
 		assertThat(call(from("GET", feed + "z".repeat(43), "198.51.100.1")).getStatus()).isEqualTo(429);
+		// Another address still gets through: the flooding one spent its own budget, not the shared one.
+		assertThat(call(from("GET", feed + "y".repeat(43), "198.51.100.2")).getStatus()).isEqualTo(200);
+	}
+
+	@Test
+	void madeUpCalendarLinksFromManyAddressesShareThreeThousandFetchesAMinute() throws Exception {
+		String feed = "/api/office-hours/calendar-feeds/";
+		for (int i = 0; i < 3_000; i++) {
+			assertThat(call(from("GET", feed + String.format("%043d", i), "198.51.100." + (i % 20))).getStatus())
+					.isEqualTo(200);
+		}
+
+		assertThat(call(from("GET", feed + "z".repeat(43), "203.0.113.50")).getStatus()).isEqualTo(429);
 	}
 
 	@Test

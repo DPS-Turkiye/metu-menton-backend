@@ -105,7 +105,7 @@ class RealtimeTokenServiceTest {
 		assertThat(identity.organizationId()).isNull();
 		assertThatThrownBy(() -> service.issueForOwnTeam(unknown, null))
 				.isInstanceOfSatisfying(ResponseStatusException.class,
-						refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+						refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
 	}
 
 	@Test

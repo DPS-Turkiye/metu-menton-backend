@@ -197,7 +197,7 @@ class IskurTaskOutputIntegrationTest {
 			upload(other, taskId, pdf("x.pdf")).andExpect(status().isNotFound());
 			remove(other, taskId, outputId).andExpect(status().isNotFound());
 		}
-		// Without the service credentials or a session, nothing answers.
+		// Without a session, nothing answers.
 		mockMvc.perform(get(OUTPUT, taskId, outputId).param("actorId", mert.getId().toString()))
 				.andExpect(status().isUnauthorized());
 		assertThat(outputRepository.count()).isEqualTo(1);

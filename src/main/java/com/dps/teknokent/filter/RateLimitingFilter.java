@@ -83,8 +83,8 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 	private static final long STUDENT_SIGNUP_WINDOW_MS = 10 * 60_000;
 
 	/**
-	 * A calendar feed is fetched by the subscriber's calendar server, not by a person, and the frontend's server
-	 * passes every fetch on from one address, so the budget is per link. A course link may have a subscription per
+	 * A calendar feed is fetched by the subscriber's calendar server, not by a person, so the first budget is per link.
+	 * A course link may have a subscription per
 	 * student, each refreshed every hour or so: 120 in ten minutes covers a large class and stops a loop. Guessing
 	 * links costs nothing here, since each guess is a new link; 256 random bits make guessing hopeless instead.
 	 */
@@ -92,10 +92,12 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 	private static final long CALENDAR_FEED_CAPACITY = 120;
 	private static final long CALENDAR_FEED_WINDOW_MS = 10 * 60_000;
 	/**
-	 * Every link together: each made-up link is a new per-link budget, so a flood of them is stopped here instead.
-	 * The frontend's server sends all of them under one login, so there is no caller to tell apart.
+	 * Each made-up link is a new per-link budget, so a flood of them is stopped per address first, then for every link
+	 * together. The address budget comes first so that one flooding address spends its own and cannot use up the shared
+	 * one for everybody; it is wide because a calendar service fetches many people's links from a few addresses.
 	 */
-	private static final long CALENDAR_FEEDS_PER_MINUTE = 1_000;
+	private static final long CALENDAR_FEEDS_PER_ADDRESS_PER_MINUTE = 300;
+	private static final long CALENDAR_FEEDS_PER_MINUTE = 3_000;
 
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -148,6 +150,8 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 			return List.of(
 					rateLimitingConfig.resolveBucket("calendar_feed:" + linkKey(path), CALENDAR_FEED_CAPACITY,
 							CALENDAR_FEED_WINDOW_MS),
+					rateLimitingConfig.resolveBucket("calendar_feed_ip:" + clientAddress(request),
+							CALENDAR_FEEDS_PER_ADDRESS_PER_MINUTE, 60_000),
 					rateLimitingConfig.resolveBucket("calendar_feed_all", CALENDAR_FEEDS_PER_MINUTE, 60_000));
 		}
 		if (isSignInStart(path)) {

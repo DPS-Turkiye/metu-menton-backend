@@ -58,8 +58,8 @@ public class RealtimeTokenService {
 	@Transactional(readOnly = true)
 	public RealtimeTokenResponse issueForOwnTeam(UUID userId, @Nullable Instant signedInAt) {
 		AppUser user = appUserRepository.findById(userId)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
-						Texts.forRequest("error.realtimeTeamOnly")));
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+						Texts.forRequest("error.signInRequired")));
 		Organization team = user.getOrganization();
 		return issue(userId, team == null ? null : team.getId(), signedInAt);
 	}
