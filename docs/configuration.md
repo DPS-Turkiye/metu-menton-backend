@@ -11,9 +11,11 @@ Never commit `.env`: it holds real keys.
 | Variable | Purpose |
 |---|---|
 | `APP_EDITION` | `TEKNOKENT` or `ODTU`, required: a missing, blank or unknown value stops the app. |
-| `SPRING_PROFILES_ACTIVE` | `dev` locally (permissive CORS for localhost). |
+| `SPRING_PROFILES_ACTIVE` | `dev` locally (CORS allows any localhost port). |
 | `SERVER_PORT`, `APP_PORT` | Port inside the container, and on the host for compose. |
-| `SECURITY_USERNAME`, `SECURITY_PASSWORD` | The frontend proxy's service credentials (HTTP Basic). |
+| `SESSION_SIGNING_KEY` | Signs the browser's session cookie (HS256), 32+ bytes. Empty turns sessions off, and the browser cannot sign in. Changing it ends every session once. |
+| `SESSION_TTL` | How long a session cookie is good for (default `12h`). |
+| `BROWSER_ALLOWED_ORIGINS` | The frontend's exact origins, comma-separated: CORS with credentials, and the Origin check on state-changing calls that use the session cookie. |
 | `SWAGGER_ENABLED` | `true` serves the API docs at `/api/docs`. Off in production. |
 | `APP_PUBLIC_URL` | The frontend's address, used in e-mail links. |
 | `APP_VERSION` | Set by the deploy workflow on released images (`--build-arg APP_VERSION=<tag>`); a release refuses placeholder secrets even on the `dev` profile, and any build outside `dev` refuses them too. |
@@ -104,5 +106,4 @@ transport, chosen at start-up. A failed send is logged and never fails the reque
 | `MEETING_TRANSCRIPT_BOT_ENABLED`, `MEETING_TRANSCRIPT_BOT_INTERVAL_MS`, `MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT` | The transcript bot job and how many bots may run at once. |
 | `REALTIME_TOKEN_SECRET`, `REALTIME_TOKEN_TTL_SECONDS`, `REALTIME_ALLOWED_ORIGINS` | WebSocket tokens and allowed origins. |
 | `REALTIME_DOCUMENT_TTL_HOURS`, `REALTIME_SEED_LOCK_SECONDS` | The live meeting note kept in Redis. |
-| `DOCUMENTS_ALLOWED_ORIGINS` | Origins allowed to upload straight to the API. |
 | `NOTIFICATION_REMINDERS_ENABLED`, `NOTIFICATION_REMINDERS_INTERVAL_MS` | The reminder job. |

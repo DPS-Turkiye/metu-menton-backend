@@ -3,7 +3,6 @@ package com.dps.teknokent.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -24,6 +23,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -95,13 +96,20 @@ class PlatformFeedbackIntegrationTest {
 	}
 
 	@Test
-	void theServerProxyCanSubmitOnBehalfOfItsSessionUser() throws Exception {
+	void aNamedActorIsIgnoredAndTheSignedInPersonIsTheAuthor() throws Exception {
 		mockMvc.perform(post("/api/platform-feedback")
-				.with(httpBasic("test", "test"))
+				.with(authentication(signedIn(author)))
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(body().replace("\"kind\"", "\"actorId\":\"" + author.getId() + "\",\"kind\"")))
+				.content(body().replace("\"kind\"", "\"actorId\":\"" + admin.getId() + "\",\"kind\"")))
 				.andExpect(status().isCreated());
 		assertThat(feedbackRepository.findAll().getFirst().getAuthor().getId()).isEqualTo(author.getId());
+
+		mockMvc.perform(post("/api/platform-feedback")
+				.with(SecurityMockMvcRequestPostProcessors.user("someone"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body().replace("\"kind\"", "\"actorId\":\"" + author.getId() + "\",\"kind\"")))
+				.andExpect(status().isUnauthorized());
+		assertThat(feedbackRepository.count()).isEqualTo(1);
 	}
 
 	@ParameterizedTest
@@ -204,16 +212,21 @@ class PlatformFeedbackIntegrationTest {
 				.with(authentication(signedIn(admin)))).andExpect(status().isNotFound());
 	}
 
+	// The inbox itself is closed to non-admins by the security chain before the service speaks, so the service's
+	// own refusal of an unapproved author carries the language here.
 	@Test
 	void permissionErrorsFollowTheSelectedLanguage() throws Exception {
-		mockMvc.perform(get("/api/admin/platform-feedback").header("Accept-Language", "en")
-				.with(authentication(signedIn(author))))
+		author.setStatus(UserAccountStatus.PENDING);
+		mockMvc.perform(post("/api/platform-feedback").header("Accept-Language", "en")
+				.with(authentication(signedIn(author)))
+				.contentType(MediaType.APPLICATION_JSON).content(body()))
 				.andExpect(status().isForbidden())
-				.andExpect(jsonPath("$.message").value("Only admins can access the feedback inbox."));
-		mockMvc.perform(get("/api/admin/platform-feedback").header("Accept-Language", "tr")
-				.with(authentication(signedIn(author))))
+				.andExpect(jsonPath("$.message").value("An approved account is required to submit feedback."));
+		mockMvc.perform(post("/api/platform-feedback").header("Accept-Language", "tr")
+				.with(authentication(signedIn(author)))
+				.contentType(MediaType.APPLICATION_JSON).content(body()))
 				.andExpect(status().isForbidden())
-				.andExpect(jsonPath("$.message").value("Geri bildirim kutusunu yalnızca yöneticiler görebilir."));
+				.andExpect(jsonPath("$.message").value("Geri bildirim göndermek için onaylı bir hesap gerekir."));
 	}
 
 	@Test
@@ -277,6 +290,7 @@ class PlatformFeedbackIntegrationTest {
 
 	private static UsernamePasswordAuthenticationToken signedIn(AppUser user) {
 		return new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
-				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "feedback-test-uid"), null, List.of());
+				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "feedback-test-uid"), null,
+				List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
 	}
 }

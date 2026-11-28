@@ -1,6 +1,6 @@
 package com.dps.teknokent.integration;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -121,8 +121,7 @@ class AdviseeProfileIntegrationTest {
 
 	private ResultActions profile(AppUser caller, UUID studentId) throws Exception {
 		return mockMvc.perform(get("/api/institution/me/advisees/" + studentId + "/profile")
-				.param("actorId", caller.getId().toString())
-				.with(user("frontend").roles("SERVICE")));
+				.with(signedInAs(caller)));
 	}
 
 	private static void expectNotFound(ResultActions result) throws Exception {

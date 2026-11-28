@@ -39,8 +39,8 @@ public class DataProcessingConsentService {
 	 * Records a CV-parsing consent just before the CV is processed. {@code subjectUserId} is the person the CV is
 	 * about when that is not the caller (a founder filing a team member's profile); null means the caller.
 	 *
-	 * <p>Only a person signed in with Firebase can consent. The shared service credentials stand for nobody, so a
-	 * consent arriving on them is refused rather than stored without a name.
+	 * <p>Only a signed-in person (an account, or a Firebase login before the account exists) can consent; a consent
+	 * from anyone else is refused rather than stored without a name.
 	 */
 	public DataProcessingConsent record(ConsentAnswer answer, ProcessingConsentSource source,
 			@Nullable UUID subjectUserId) {

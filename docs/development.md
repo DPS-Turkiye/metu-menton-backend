@@ -21,13 +21,20 @@ make up          # creates .env from .env.example if missing, then docker compos
 The stack is the app, PostgreSQL 17 with pgvector and Redis. Flyway creates the schema and the demo seed data on
 the first start. `make down` stops it; `make reset` also deletes the database.
 
-Most endpoints expect the frontend in front of them (see [Security](security.md)). To call one by hand, use the
-service credentials from `.env` (`SECURITY_USERNAME` / `SECURITY_PASSWORD`, `teknokent` / `change-me` locally) and
-name the acting user where the endpoint takes an `actorId`:
+Every endpoint except the public ones acts as the signed-in person (see [Security](security.md)); there is no
+service login. To call one by hand, sign in on the local frontend and send that person's Firebase ID token as a
+bearer token. The token is in the browser's DevTools → Application → IndexedDB → `firebaseLocalStorageDb` (or
+Session Storage without "remember me"), under `stsTokenManager.accessToken`, and is good for an hour:
 
 ```bash
-curl -u teknokent:change-me "http://localhost:8080/api/dashboard/summary?organizationId=10000000-0000-0000-0000-000000000001"
+TOKEN=...   # the Firebase ID token
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/auth/me
+# as a member of the Demo Startup
+curl -H "Authorization: Bearer $TOKEN" "http://localhost:8080/api/dashboard/summary?organizationId=10000000-0000-0000-0000-000000000001"
 ```
+
+The browser itself trades that token once at `POST /api/auth/session` for the `__Host-menton_session` cookie and
+then calls on the cookie. The `dev` profile's CORS lets any `localhost` / `127.0.0.1` port send it.
 
 Flyway seeds these records:
 

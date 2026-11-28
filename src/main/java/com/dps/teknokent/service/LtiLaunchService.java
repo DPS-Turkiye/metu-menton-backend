@@ -102,7 +102,7 @@ public class LtiLaunchService {
 		if (request.ltiMessageHint() != null && !request.ltiMessageHint().isBlank()) {
 			url.queryParam("lti_message_hint", request.ltiMessageHint());
 		}
-		return new LtiLoginResponse(url.encode().build().toUriString());
+		return new LtiLoginResponse(url.encode().build().toUriString(), state);
 	}
 
 	@Transactional

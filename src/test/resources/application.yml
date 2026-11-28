@@ -45,6 +45,8 @@ app:
   realtime:
     token-secret: test-secret
     allowed-origins: http://localhost:3000
+  browser:
+    allowed-origins: http://localhost:3000
   documents:
     allowed-origins: http://localhost:3000
   s3:

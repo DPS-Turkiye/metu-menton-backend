@@ -1211,11 +1211,11 @@ class RegistrationServiceTest {
 		verify(pendingMemberRepository, never()).deleteByOrganizationIdAndEmailIgnoreCase(any(), any());
 	}
 
-	// The proxy's shared credentials carry no Firebase login: nothing is linked and no draft is looked for.
+	// A caller without a Firebase login: nothing is linked and no draft is looked for.
 	@Test
-	void registerFounder_onTheSharedServiceCredentialsLinksNoLoginAndTouchesNoDraft() {
+	void registerFounder_withoutAFirebaseLoginLinksNoLoginAndTouchesNoDraft() {
 		SecurityContextHolder.getContext().setAuthentication(
-				UsernamePasswordAuthenticationToken.authenticated("service", "basic", List.of()));
+				UsernamePasswordAuthenticationToken.authenticated("someone", null, List.of()));
 		stubFounderSaves();
 
 		registrationService.registerFounder(founderRequest("Ayşe Demir", "ayse@startup.com", "GreenLoop", null,

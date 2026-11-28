@@ -2,20 +2,28 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Optional;
 import java.util.UUID;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.dto.responses.RealtimeTokenResponse;
+import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.service.RealtimeTokenService.RealtimeIdentity;
 
 class RealtimeTokenServiceTest {
@@ -23,8 +31,10 @@ class RealtimeTokenServiceTest {
 	private final UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000201");
 	private final UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000101");
 
+	private final AppUserRepository appUserRepository = mock(AppUserRepository.class);
+
 	private RealtimeTokenService service(long ttlSeconds) {
-		RealtimeTokenService service = new RealtimeTokenService();
+		RealtimeTokenService service = new RealtimeTokenService(appUserRepository);
 		ReflectionTestUtils.setField(service, "tokenSecret", "test-secret");
 		ReflectionTestUtils.setField(service, "tokenTtlSeconds", ttlSeconds);
 		return service;
@@ -64,6 +74,36 @@ class RealtimeTokenServiceTest {
 		assertThat(identity).isEqualTo(new RealtimeIdentity(userId, null, signedInAt));
 		assertThat(service.verify(service.issue(userId, null, null).token()))
 				.isEqualTo(new RealtimeIdentity(userId, null, null));
+	}
+
+	@Test
+	void issuesForTheTeamTheCallerIsOnNow() {
+		Organization team = new Organization();
+		team.setId(organizationId);
+		AppUser member = new AppUser();
+		member.setOrganization(team);
+		when(appUserRepository.findById(userId)).thenReturn(Optional.of(member));
+		RealtimeTokenService service = service(60);
+		Instant signedInAt = Instant.parse("2026-11-08T08:15:30.123Z");
+
+		RealtimeIdentity identity = service.verify(service.issueForOwnTeam(userId, signedInAt).token());
+
+		assertThat(identity).isEqualTo(new RealtimeIdentity(userId, organizationId, signedInAt));
+	}
+
+	// A mentor, coordinator or a mentee without a startup has no team whose rooms a token could open.
+	@Test
+	void issuesNothingToSomeoneWithoutATeam() {
+		when(appUserRepository.findById(userId)).thenReturn(Optional.of(new AppUser()));
+		UUID unknown = UUID.fromString("00000000-0000-0000-0000-000000000299");
+		when(appUserRepository.findById(unknown)).thenReturn(Optional.empty());
+		RealtimeTokenService service = service(60);
+
+		assertThatThrownBy(() -> service.issueForOwnTeam(userId, null))
+				.isInstanceOfSatisfying(ResponseStatusException.class,
+						refused -> assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+		assertThatThrownBy(() -> service.issueForOwnTeam(unknown, null))
+				.isInstanceOf(ResponseStatusException.class);
 	}
 
 	@Test

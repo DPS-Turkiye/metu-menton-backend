@@ -52,14 +52,16 @@ public class OrganizationController {
 	private final RegistrationService registrationService;
 	private final TeamChangeService teamChangeService;
 
+	/** Mentors and staff. */
 	@GetMapping
-	public List<OrganizationResponse> findAll() {
-		return organizationService.findAll();
+	public List<OrganizationResponse> findAll(@RequestParam(required = false) UUID actorId) {
+		return organizationService.findAll(CurrentActor.resolve(actorId));
 	}
 
+	/** The startup's team, its staff and the mentors working with it. */
 	@GetMapping("/{id}")
-	public OrganizationResponse findById(@PathVariable UUID id) {
-		return organizationService.findById(id);
+	public OrganizationResponse findById(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
+		return organizationService.findById(CurrentActor.resolve(actorId), id);
 	}
 
 	@PutMapping("/{id}")
@@ -83,7 +85,7 @@ public class OrganizationController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public OrganizationResponse create(@Valid @RequestBody CreateOrganizationRequest request) {
-		return organizationService.create(request);
+		return organizationService.create(CurrentActor.requireSignedIn(), request);
 	}
 
 	/** "Kodum var" on /startup: an approved mentee without a startup joins one of their program's startups. */
@@ -104,9 +106,12 @@ public class OrganizationController {
 		return organizationService.resubmit(id, CurrentActor.resolve(actorId));
 	}
 
+	/** Same audience as {@link #findById}. */
 	@GetMapping("/{id}/members")
-	public List<OrganizationMemberResponse> members(@PathVariable UUID id) {
-		return appUserService.findByOrganization(id);
+	public List<OrganizationMemberResponse> members(
+			@PathVariable UUID id,
+			@RequestParam(required = false) UUID actorId) {
+		return appUserService.findByOrganization(CurrentActor.resolve(actorId), id);
 	}
 
 	@PostMapping("/{id}/members")

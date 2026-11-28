@@ -1,12 +1,12 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -27,10 +27,10 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.OfficeHoursRequestAction;
+import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.AnswerOfficeHoursRequest;
 import com.dps.teknokent.dto.requests.CreateMentonOfficeHoursRequest;
 import com.dps.teknokent.dto.requests.UpdateOfficeHoursProfileRequest;
@@ -60,48 +60,45 @@ class OfficeHoursMeControllerTest {
 	@MockitoBean
 	private OfficeHoursStudentMeService studentService;
 
-	/** The frontend's server: Spring's Basic user, given ROLE_SERVICE by spring.security.user.roles. */
-	private static RequestPostProcessor frontendServer() {
-		return user("frontend").roles("SERVICE");
-	}
-
 	@Test
-	void answersForTheAccountTheFrontendServerNames() throws Exception {
+	void answersForTheSignedInAccountWhateverActorTheRequestNames() throws Exception {
 		when(meService.profile(ACTOR))
 				.thenReturn(new OfficeHoursProfileResponse(true, "A-204", null, null, NO_DETAILS, BOTH_EMAILS));
 
-		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", ACTOR.toString())
-				.with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", REQUEST.toString())
+				.with(signedInAs(ACTOR, UserRole.ACADEMICIAN)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.listed").value(true))
 				.andExpect(jsonPath("$.defaultPlace").value("A-204"));
 	}
 
+	// Only a Menton account's own session names the person; a login without one acts for nobody.
 	@Test
-	void keepsTheRoutesAwayFromSignedInMentonAccountsAndAnonymousCallers() throws Exception {
-		UsernamePasswordAuthenticationToken academician = new UsernamePasswordAuthenticationToken("someone", null,
+	void refusesCallersWithoutAnAccountSessionWhateverActorTheyName() throws Exception {
+		UsernamePasswordAuthenticationToken notAnAccount = new UsernamePasswordAuthenticationToken("someone", null,
 				List.of(new SimpleGrantedAuthority("ROLE_ACADEMICIAN")));
 		mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", ACTOR.toString())
-				.with(authentication(academician)))
-				.andExpect(status().isForbidden());
+				.with(authentication(notAnAccount)))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/office-hours/me/academicians").param("actorId", ACTOR.toString())
+				.with(authentication(notAnAccount)))
+				.andExpect(status().isUnauthorized());
 		mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", ACTOR.toString()))
 				.andExpect(status().isUnauthorized());
-		verifyNoInteractions(meService);
+		verifyNoInteractions(meService, studentService);
 	}
 
 	@Test
 	void saysNotFoundForSomeoneOdtuDoesNotBack() throws Exception {
 		when(meService.inbox(ACTOR)).thenThrow(new ResourceNotFoundException("Office hours not found."));
 
-		mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", ACTOR.toString())
-				.with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/inbox").with(signedInAs(ACTOR, UserRole.ACADEMICIAN)))
 				.andExpect(status().isNotFound());
 	}
 
 	@Test
 	void refusesAnOnlineLinkThatIsNotAWebAddress() throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"listed\":true,\"onlineLink\":\"javascript:alert(1)\"}"))
 				.andExpect(status().isBadRequest());
@@ -114,8 +111,7 @@ class OfficeHoursMeControllerTest {
 				.thenReturn(new OfficeHoursProfileResponse(true, null, "https://meet.example/x", null, NO_DETAILS,
 						BOTH_EMAILS));
 
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"listed\":true,\"onlineLink\":\"https://meet.example/x\"}"))
 				.andExpect(status().isOk())
@@ -127,9 +123,8 @@ class OfficeHoursMeControllerTest {
 	@Test
 	void refusesMoreThanThreeOfferedTimes() throws Exception {
 		String time = "\"2026-11-24T11:00:00Z\"";
-		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", REQUEST).param("actorId",
-				ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", REQUEST)
+				.with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"action\":\"PROPOSE_TIMES\",\"times\":[" + String.join(",", time, time, time, time)
 						+ "]}"))
@@ -139,9 +134,8 @@ class OfficeHoursMeControllerTest {
 
 	@Test
 	void passesTheAnswerOn() throws Exception {
-		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", REQUEST).param("actorId",
-				ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", REQUEST)
+				.with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"action\":\"ACCEPT\",\"time\":\"2026-11-24T11:00:00Z\"}"))
 				.andExpect(status().isOk());
@@ -152,35 +146,22 @@ class OfficeHoursMeControllerTest {
 	@Test
 	void aStudentsRequestNeedsATitleAndATimeAndAnswersCreated() throws Exception {
 		String academician = UUID.randomUUID().toString();
-		mockMvc.perform(post("/api/office-hours/me/requests").param("actorId", ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(post("/api/office-hours/me/requests").with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"academicianId\":\"" + academician + "\",\"startsAt\":\"2026-11-24T11:00:00Z\"}"))
 				.andExpect(status().isBadRequest());
-		mockMvc.perform(post("/api/office-hours/me/requests").param("actorId", ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(post("/api/office-hours/me/requests").with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"academicianId\":\"" + academician + "\",\"title\":\"Staj\"}"))
 				.andExpect(status().isBadRequest());
 		verifyNoInteractions(studentService);
 
-		mockMvc.perform(post("/api/office-hours/me/requests").param("actorId", ACTOR.toString())
-				.with(frontendServer())
+		mockMvc.perform(post("/api/office-hours/me/requests").with(signedInAs(ACTOR, UserRole.ACADEMICIAN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"academicianId\":\"" + academician
 						+ "\",\"startsAt\":\"2026-11-24T14:00:00+03:00\",\"title\":\"Staj\"}"))
 				.andExpect(status().isCreated());
 		verify(studentService).request(ACTOR, new CreateMentonOfficeHoursRequest(UUID.fromString(academician),
 				Instant.parse("2026-11-24T11:00:00Z"), "Staj", null));
-	}
-
-	@Test
-	void theStudentRoutesAreAlsoForTheFrontendServerOnly() throws Exception {
-		UsernamePasswordAuthenticationToken mentee = new UsernamePasswordAuthenticationToken("someone", null,
-				List.of(new SimpleGrantedAuthority("ROLE_MENTEE")));
-		mockMvc.perform(get("/api/office-hours/me/academicians").param("actorId", ACTOR.toString())
-				.with(authentication(mentee)))
-				.andExpect(status().isForbidden());
-		verifyNoInteractions(studentService);
 	}
 }

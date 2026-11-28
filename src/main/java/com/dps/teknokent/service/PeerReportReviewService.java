@@ -299,6 +299,10 @@ public class PeerReportReviewService {
 		if (actor.has(UserRole.ADMIN)) {
 			return new Reviewer(actor, true, Set.of());
 		}
+		// The program's coordinator rows outlive the role: someone made a mentor or a student since is no reviewer.
+		if (!actor.has(UserRole.COORDINATOR)) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.peerReportReviewersOnly"));
+		}
 		Set<UUID> programs = ProgramCoordination.programsOf(actor.getId(), programRepository,
 				programCoordinatorRepository).stream()
 				.filter(program -> featureAccess.of(actor, program).contains(ProgramFeature.PEER_MENTORING))

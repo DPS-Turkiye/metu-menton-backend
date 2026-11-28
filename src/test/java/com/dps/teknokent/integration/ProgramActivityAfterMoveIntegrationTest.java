@@ -1,6 +1,6 @@
 package com.dps.teknokent.integration;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -257,7 +257,7 @@ class ProgramActivityAfterMoveIntegrationTest {
 	private ResultActions as(
 			AppUser actor, org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request)
 			throws Exception {
-		return mockMvc.perform(request.param("actorId", actor.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(request.with(signedInAs(actor)));
 	}
 
 	private Mentorship mentorship(AppUser mentor, Program program) {

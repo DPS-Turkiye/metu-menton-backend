@@ -297,6 +297,18 @@ class PeerMentorDocumentIntegrationTest {
 	}
 
 	@Test
+	void someoneTheProgramStillListsButWhoIsNoLongerACoordinatorSeesNoHiddenDocument() throws Exception {
+		UUID hidden = uploaded(mentor, PeerDocumentVisibility.VERIFICATION_ONLY);
+		coordinator.setRole(UserRole.MENTOR);
+		userRepository.saveAndFlush(coordinator);
+
+		mockMvc.perform(get(OF_MENTOR, mentor.getId()).with(authentication(signedIn(coordinator))))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get(CONTENT, hidden).with(authentication(signedIn(coordinator))))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void anotherStudentsIdIsNotFound() throws Exception {
 		uploaded(mentor, PeerDocumentVisibility.PROFILE);
 

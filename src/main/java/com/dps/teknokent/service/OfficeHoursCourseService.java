@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.dto.responses.OfficeHoursCourseResponse;
+import com.dps.teknokent.dto.responses.OfficeHoursSessionResponse;
 import com.dps.teknokent.entity.OfficeHoursCourse;
 import com.dps.teknokent.entity.OfficeHoursEnrollment;
 import com.dps.teknokent.entity.OfficeHoursUser;
@@ -23,6 +24,14 @@ public class OfficeHoursCourseService {
 	private final OfficeHoursUserRepository userRepository;
 	private final OfficeHoursCourseRepository courseRepository;
 	private final OfficeHoursEnrollmentRepository enrollmentRepository;
+
+	/** Who an office-hours session belongs to. */
+	@Transactional(readOnly = true)
+	public OfficeHoursSessionResponse session(UUID userId) {
+		OfficeHoursUser user = userRepository.findById(userId)
+				.orElseThrow(() -> new ResourceNotFoundException("Office-hours user not found: " + userId));
+		return new OfficeHoursSessionResponse(user.getId(), user.getFullName());
+	}
 
 	/** The course as this person sees it; a course they never launched from does not exist for them. */
 	@Transactional(readOnly = true)

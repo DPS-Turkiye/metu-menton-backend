@@ -4,9 +4,9 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -208,14 +208,18 @@ class AssistantControllerTest {
 	}
 
 	@Test
-	void theSharedServiceCredentialsNameNobody() throws Exception {
-		when(assistantService.getTranscript(isNull(), eq("google_meet"), eq("abc-defg-hij")))
-				.thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "A signed-in user is required."));
-
+	void aCallerWithoutAnAccountSessionIsRefusedWhateverActorItSends() throws Exception {
 		mockMvc.perform(get("/api/assistant/transcripts/google_meet/abc-defg-hij")
 				.param("actorId", CALLER.toString())
 				.with(user("test-user")))
 				.andExpect(status().isForbidden());
+		mockMvc.perform(post("/api/assistant/bots")
+				.with(user("test-user"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"meetingUrl\":\"https://meet.google.com/abc-defg-hij\"}"))
+				.andExpect(status().isForbidden());
+
+		verifyNoInteractions(assistantService);
 	}
 
 	@Test

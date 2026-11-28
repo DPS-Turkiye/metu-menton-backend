@@ -32,12 +32,15 @@ push to its `main`.
 
 ## In production
 
-- A single EC2 instance runs the container behind CloudFront. The scheduled jobs assume one instance; running more
-  would send reminders twice.
-- The container's port must accept traffic only from CloudFront: the per-IP limits read `X-Forwarded-For`.
+- A single EC2 instance runs the container behind the ALB at `https://api.menton.com.tr`, which the browser calls
+  directly. The scheduled jobs assume one instance; running more would send reminders twice.
+- The container's port must accept traffic only from the ALB: the per-IP limits read the last `X-Forwarded-For`
+  entry, which the ALB appends.
+- `SESSION_SIGNING_KEY` and `BROWSER_ALLOWED_ORIGINS` must be set (in SSM, from the infra repo). Without the key,
+  sessions are off and nobody can sign in from the browser. The origins must be the frontend's exact addresses.
 - PostgreSQL with pgvector, Redis (ElastiCache) with a password, S3 and SES in `eu-central-1`.
 - Settings come from the server's environment (see [Configuration](configuration.md)). A released image refuses to
-  start with a placeholder `SECURITY_PASSWORD`, `DATABASE_PASSWORD` or `REALTIME_TOKEN_SECRET`.
+  start with a placeholder `DATABASE_PASSWORD`, `REALTIME_TOKEN_SECRET` or `SESSION_SIGNING_KEY`.
 - Flyway migrates the database at start-up and Hibernate validates the entities against it; a migration that does
   not match its entity stops the start (see [Development](development.md#database-migrations)).
 - The JVM heap is half the machine's memory (`JAVA_OPTS` in the `Dockerfile`), so a larger instance needs no image

@@ -18,16 +18,19 @@ import lombok.RequiredArgsConstructor;
 public class MeetingNoteDocumentService {
 
 	private final MeetingRoomAccessService meetingRoomAccessService;
+	private final DomainLookupService domainLookupService;
 	private final MeetingNoteDocumentStore documentStore;
 	private final MeetingRealtimePublisher realtimePublisher;
 
 	/**
 	 * The collaborative note's stored state, and whether this reader should seed it from the last snapshot.
-	 *
-	 * @param callerId who reads; null only on the proxy's service credentials when it names nobody
 	 */
-	public MeetingNoteDocumentResponse findDocument(UUID meetingId, UUID organizationId, @Nullable UUID callerId) {
-		if (!meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, callerId)) {
+	public MeetingNoteDocumentResponse findDocument(UUID meetingId, @Nullable UUID organizationId, UUID callerId) {
+		// The caller may leave the startup out; they must still be in the meeting.
+		UUID scope = organizationId != null
+				? organizationId
+				: domainLookupService.requireMeeting(meetingId).getOrganization().getId();
+		if (!meetingRoomAccessService.isMeetingVisibleTo(meetingId, scope, callerId)) {
 			throw new ResourceNotFoundException("Meeting not found: " + meetingId);
 		}
 

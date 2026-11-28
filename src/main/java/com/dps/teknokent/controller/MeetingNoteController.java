@@ -34,9 +34,9 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
- * A bearer caller is always themselves. On the proxy's service credentials the ids in the request name the caller:
- * {@code userId} on the writes that carry it, the optional {@code actorId} elsewhere, and {@code viewerId} on the
- * mentor's notebook. The organizationId is the team's startup; the service checks a named caller takes part in it.
+ * The caller is always the signed-in account: {@code userId}, {@code actorId} and {@code viewerId} in a request are
+ * ignored. The organizationId is the team's startup, which a caller may leave out; the service checks the caller
+ * takes part in the meeting.
  */
 @RestController
 @RequestMapping("/api/meetings/{meetingId}")
@@ -51,18 +51,18 @@ public class MeetingNoteController {
 	@GetMapping("/note")
 	public MeetingNoteResponse findNote(
 			@PathVariable UUID meetingId,
-			@RequestParam UUID organizationId,
+			@RequestParam(required = false) UUID organizationId,
 			@RequestParam(required = false) UUID actorId) {
-		return meetingNoteService.findNote(meetingId, organizationId, CurrentActor.resolveOptional(actorId));
+		return meetingNoteService.findNote(meetingId, organizationId, CurrentActor.resolve(actorId));
 	}
 
 	@GetMapping("/note/document")
 	public MeetingNoteDocumentResponse findNoteDocument(
 			@PathVariable UUID meetingId,
-			@RequestParam UUID organizationId,
+			@RequestParam(required = false) UUID organizationId,
 			@RequestParam(required = false) UUID actorId) {
 		return meetingNoteDocumentService.findDocument(meetingId, organizationId,
-				CurrentActor.resolveOptional(actorId));
+				CurrentActor.resolve(actorId));
 	}
 
 	@PutMapping("/note")
@@ -75,9 +75,9 @@ public class MeetingNoteController {
 	@GetMapping("/todos")
 	public List<MeetingTodoResponse> findTodos(
 			@PathVariable UUID meetingId,
-			@RequestParam UUID organizationId,
+			@RequestParam(required = false) UUID organizationId,
 			@RequestParam(required = false) UUID actorId) {
-		return meetingNoteService.findTodos(meetingId, organizationId, CurrentActor.resolveOptional(actorId));
+		return meetingNoteService.findTodos(meetingId, organizationId, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping("/todos")
@@ -93,16 +93,16 @@ public class MeetingNoteController {
 			@PathVariable UUID todoId,
 			@RequestParam(required = false) UUID actorId,
 			@Valid @RequestBody UpdateMeetingTodoRequest request) {
-		return meetingNoteService.updateTodo(meetingId, todoId, CurrentActor.resolveOptional(actorId), request);
+		return meetingNoteService.updateTodo(meetingId, todoId, CurrentActor.resolve(actorId), request);
 	}
 
 	@DeleteMapping("/todos/{todoId}")
 	public List<MeetingTodoResponse> deleteTodo(
 			@PathVariable UUID meetingId,
 			@PathVariable UUID todoId,
-			@RequestParam UUID organizationId,
+			@RequestParam(required = false) UUID organizationId,
 			@RequestParam(required = false) UUID actorId) {
-		return meetingNoteService.deleteTodo(meetingId, todoId, organizationId, CurrentActor.resolveOptional(actorId));
+		return meetingNoteService.deleteTodo(meetingId, todoId, organizationId, CurrentActor.resolve(actorId));
 	}
 
 	@GetMapping("/assistant-share")
@@ -110,7 +110,7 @@ public class MeetingNoteController {
 			@PathVariable UUID meetingId,
 			@RequestParam(required = false) UUID organizationId,
 			@RequestParam(required = false) UUID viewerId) {
-		return meetingAssistantShareService.find(meetingId, organizationId, CurrentActor.resolveOptional(viewerId));
+		return meetingAssistantShareService.find(meetingId, organizationId, CurrentActor.resolve(viewerId));
 	}
 
 	@PostMapping("/assistant-share")

@@ -287,6 +287,22 @@ class PeerReportIntegrationTest {
 	}
 
 	@Test
+	void anActorIdNamingAnotherMentorChangesNothingForASignedInCaller() throws Exception {
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
+		String id = JsonPath.read(addActivity(mentor, "2026-11-11", mentee.getId())
+				.andReturn().getResponse().getContentAsString(), "$.id");
+
+		mockMvc.perform(get(MEETING, held.getId()).param("actorId", mentor.getId().toString())
+				.with(as(otherMentor))).andExpect(status().isNotFound());
+		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).param("actorId", mentor.getId().toString())
+				.with(as(otherMentor))).andExpect(status().isNotFound());
+		mockMvc.perform(delete(ACTIVITY, id).param("actorId", mentor.getId().toString()).with(as(otherMentor)))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get(DAY, "2026-11-11").param("actorId", mentor.getId().toString()).with(as(otherMentor)))
+				.andExpect(jsonPath("$.activities.length()").value(0));
+	}
+
+	@Test
 	void theMenteeCoordinatorAndAdminCannotUseTheMentorsReportRoutes() throws Exception {
 		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
 		for (AppUser outsider : List.of(mentee, coordinator, admin)) {

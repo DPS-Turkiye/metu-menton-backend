@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -45,7 +46,7 @@ class PeerReportControllerTest {
 	@Test
 	void ticksAnActionStepOff() throws Exception {
 		mockMvc.perform(patch(ACTION, MEETING_ID, ACTION_ID)
-				.with(user("test-user"))
+				.with(signedInAs(ACTOR_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\": \"" + ACTOR_ID + "\", \"done\": false}"))
 				.andExpect(status().isOk());

@@ -2,7 +2,6 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
-import jakarta.validation.constraints.NotNull;
-
-public record WithdrawMentorshipRequest(@NotNull UUID requesterId) {
+/** The requester is the caller; {@code requesterId} is ignored. */
+public record WithdrawMentorshipRequest(UUID requesterId) {
 }

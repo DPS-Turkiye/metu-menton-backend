@@ -6,13 +6,16 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -56,6 +59,16 @@ public class MentorshipService {
 	private final ProgramRepository programRepository;
 	private final StartupAccessService startupAccessService;
 
+	/** Every mentorship on the platform, for admins. */
+	@Transactional(readOnly = true)
+	public List<MentorshipResponse> findAll(UUID actorId) {
+		if (!domainLookupService.requireUser(actorId).has(UserRole.ADMIN)) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.adminOnly"));
+		}
+		return findAll();
+	}
+
+	/** Every mentorship, unchecked: for a service that has already checked its caller (the admin overview). */
 	@Transactional(readOnly = true)
 	public List<MentorshipResponse> findAll() {
 		return mentorshipRepository.findAllByOrderByCreatedAtDesc().stream()
@@ -71,30 +84,46 @@ public class MentorshipService {
 				.toList();
 	}
 
+	/**
+	 * A mentor's running mentorships, for that mentor or an admin; a startup's, for its team and staff.
+	 */
 	@Transactional(readOnly = true)
-	public List<MentorshipResponse> findActive(UUID mentorId, UUID organizationId) {
-		if (mentorId == null && organizationId == null) {
-			throw new InvalidRequestException("mentorId or organizationId is required");
-		}
-		if (mentorId != null && organizationId != null) {
+	public List<MentorshipResponse> findActive(UUID actorId, @Nullable UUID mentorId,
+			@Nullable UUID requestedOrganizationId) {
+		if (mentorId != null && requestedOrganizationId != null) {
 			throw new InvalidRequestException("Provide only one of mentorId or organizationId");
+		}
+		AppUser actor = domainLookupService.requireUser(actorId);
+		UUID organizationId = requestedOrganizationId;
+		if (mentorId == null && organizationId == null) {
+			// No scope named: the caller's own team's, and none for a caller without a team.
+			if (actor.getOrganization() == null) {
+				return List.of();
+			}
+			organizationId = actor.getOrganization().getId();
+		}
+		boolean allowed = mentorId != null
+				? mentorId.equals(actorId) || actor.has(UserRole.ADMIN)
+				: startupAccessService.isTeamOrStaff(actor, Objects.requireNonNull(organizationId));
+		if (!allowed) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.ownRecordsOnly"));
 		}
 		LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
 		List<Mentorship> rows = mentorId != null
 				? mentorshipRepository.findActiveForMentorOn(mentorId, MentorshipStatus.ACTIVE, today)
 				: mentorshipRepository.findActiveForOrganizationOn(
-						organizationId, MentorshipStatus.ACTIVE, today);
+						Objects.requireNonNull(organizationId), MentorshipStatus.ACTIVE, today);
 		return rows.stream().map(this::toResponse).toList();
 	}
 
 	/**
 	 * One mentorship, for its mentor, the startup's team, admins and the coordinators of the startup's program;
-	 * anyone else gets "not found". The proxy filters the same way and, until it names the caller, sends none.
+	 * anyone else gets "not found".
 	 */
 	@Transactional(readOnly = true)
-	public MentorshipResponse findById(UUID id, @Nullable UUID actorId) {
+	public MentorshipResponse findById(UUID id, UUID actorId) {
 		Mentorship mentorship = requireMentorship(id);
-		if (actorId != null && !canRead(mentorship, domainLookupService.requireUser(actorId))) {
+		if (!canRead(mentorship, domainLookupService.requireUser(actorId))) {
 			throw new ResourceNotFoundException("Mentorship not found: " + id);
 		}
 		return toResponse(mentorship);

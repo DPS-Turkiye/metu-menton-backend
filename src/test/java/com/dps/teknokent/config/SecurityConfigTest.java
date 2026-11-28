@@ -1,6 +1,7 @@
 package com.dps.teknokent.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 
@@ -8,7 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -23,7 +23,7 @@ class SecurityConfigTest {
 
 	@BeforeEach
 	void trustedFrontend() {
-		ReflectionTestUtils.setField(config, "documentsAllowedOrigins", new String[] { FRONTEND });
+		ReflectionTestUtils.setField(config, "browserAllowedOrigins", new String[] { FRONTEND });
 	}
 
 	@Test
@@ -36,55 +36,44 @@ class SecurityConfigTest {
 			assertThat(cors.checkOrigin("https://evil.example")).isNull();
 			assertThat(cors.getAllowCredentials()).isTrue();
 			assertThat(cors.getAllowedMethods()).contains("PUT", "PATCH", "DELETE");
-			assertThat(cors.getExposedHeaders()).containsExactly(RateLimitingFilter.RETRY_AFTER_HEADER);
+			assertThat(cors.getExposedHeaders()).contains(RateLimitingFilter.RETRY_AFTER_HEADER);
 		}
 	}
 
+	// The browser calls the API itself on its session cookie: CORS with credentials, for the frontend's exact
+	// origin only, on every API path.
 	@Test
-	void outsideDevOnlyTheUploadAndNotificationPathsAnswerABrowserOnTheFrontendsOrigin() {
+	void outsideDevEveryApiPathAnswersOnlyTheFrontendsOriginWithCredentials() {
 		CorsConfigurationSource source = corsFor("prod");
 
-		assertThat(source.getCorsConfiguration(request("/api/programs"))).isNull();
-		assertThat(source.getCorsConfiguration(request("/api/assistant/chat"))).isNull();
+		for (String path : List.of("/api/auth/session", "/api/programs", "/api/documents",
+				"/api/coordinator/programs/41/attendance", "/api/admin/users")) {
+			CorsConfiguration cors = source.getCorsConfiguration(request(path));
 
-		for (String path : List.of("/api/documents", "/api/profile-analyses", "/api/profile-analyses/preview",
-				"/api/profile-analyses/preview/documents/41")) {
-			CorsConfiguration uploads = source.getCorsConfiguration(request(path));
-
-			assertThat(uploads.checkOrigin(FRONTEND)).isEqualTo(FRONTEND);
-			assertThat(uploads.checkOrigin("http://localhost:3000")).isNull();
-			assertThat(uploads.getAllowCredentials()).isFalse();
-			assertThat(uploads.getAllowedMethods()).containsExactly("GET", "POST", "OPTIONS");
-			assertThat(uploads.getExposedHeaders()).containsExactly(RateLimitingFilter.RETRY_AFTER_HEADER);
+			assertThat(cors.checkOrigin(FRONTEND)).as(path).isEqualTo(FRONTEND);
+			assertThat(cors.checkOrigin("https://evil.example")).as(path).isNull();
+			assertThat(cors.checkOrigin("https://mail.menton.com.tr")).as(path).isNull();
+			assertThat(cors.checkOrigin("http://localhost:3000")).as(path).isNull();
+			assertThat(cors.getAllowCredentials()).isTrue();
+			assertThat(cors.getAllowedMethods()).contains("GET", "POST", "PUT", "PATCH", "DELETE");
+			assertThat(cors.getAllowedHeaders()).containsExactly("Authorization", "Content-Type");
+			assertThat(cors.getExposedHeaders()).contains(RateLimitingFilter.RETRY_AFTER_HEADER, "X-Matching-Method",
+					"X-Matching-Model", "X-Recommendation-Generated-At");
 		}
-
-		CorsConfiguration notifications = source.getCorsConfiguration(request("/api/notifications/41/read"));
-		assertThat(notifications.checkOrigin(FRONTEND)).isEqualTo(FRONTEND);
-		assertThat(notifications.checkOrigin("https://evil.example")).isNull();
-		assertThat(notifications.getAllowCredentials()).isFalse();
-		assertThat(notifications.getAllowedMethods()).contains("PATCH", "DELETE");
+		assertThat(source.getCorsConfiguration(request("/ws"))).isNull();
 	}
 
-	// spring.security.user.password unset must not turn into "any password is fine".
+	// Without them no browser could call the API, and a localhost default would let any local page in.
 	@Test
-	void theServiceCredentialIsComparedAsIsAndNeverMatchesAMissingOne() {
-		PasswordEncoder encoder = config.serviceCredentialEncoder();
+	void outsideDevItRefusesToStartWithoutTheFrontendsOrigins() {
+		for (String[] origins : List.of(new String[0], new String[] { "", " " })) {
+			ReflectionTestUtils.setField(config, "browserAllowedOrigins", origins);
 
-		assertThat(encoder.encode("s3cret")).isEqualTo("s3cret");
-		assertThat(encoder.matches("s3cret", "s3cret")).isTrue();
-		assertThat(encoder.matches("s3cret", "S3cret")).isFalse();
-		assertThat(encoder.matches("", null)).isFalse();
-		assertThat(encoder.matches("s3cret", null)).isFalse();
-	}
-
-	// PasswordEncoder's contract allows a null password; a missing one is no match rather than a 500.
-	@Test
-	void aMissingPasswordNeverMatchesAndEncodesAsNull() {
-		PasswordEncoder encoder = config.serviceCredentialEncoder();
-
-		assertThat(encoder.matches(null, "s3cret")).isFalse();
-		assertThat(encoder.matches(null, null)).isFalse();
-		assertThat(encoder.encode(null)).isNull();
+			assertThatThrownBy(() -> corsFor("prod")).isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("BROWSER_ALLOWED_ORIGINS");
+			assertThat(corsFor("dev").getCorsConfiguration(request("/api/programs"))
+					.checkOrigin("http://localhost:3000")).isEqualTo("http://localhost:3000");
+		}
 	}
 
 	private CorsConfigurationSource corsFor(String profile) {

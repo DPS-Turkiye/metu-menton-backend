@@ -11,9 +11,9 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
- * Refuses to start while a secret still holds the {@code change-me} placeholder that {@code .env.example} and
- * {@code application.yml} ship with: on the shared Basic credential that would let anyone act as the frontend, and on
- * the realtime secret anyone could mint room tokens. Those two may not be blank either.
+ * Refuses to start a released build while a secret still holds the {@code change-me} placeholder that
+ * {@code .env.example} and {@code application.yml} ship with: with it, anyone could read the database, mint
+ * realtime room tokens or sign their own API sessions.
  *
  * <p>Only a developer's machine may keep them: an unreleased build ({@code APP_VERSION} unset or {@code local}, as
  * {@code docker compose up}, {@code dev/} and CI leave it) whose only profile is {@code dev}. A released build (the
@@ -26,13 +26,13 @@ public class PlaceholderSecretCheck {
 
 	/** Property, and the environment variable that sets it, for the message. */
 	static final Map<String, String> SECRETS = Map.of(
-			"spring.security.user.password", "SECURITY_PASSWORD",
 			"spring.datasource.password", "DATABASE_PASSWORD",
-			"app.realtime.token-secret", "REALTIME_TOKEN_SECRET");
+			"app.realtime.token-secret", "REALTIME_TOKEN_SECRET",
+			"app.session.signing-key", "SESSION_SIGNING_KEY");
 
 	private static final Set<String> PLACEHOLDERS = Set.of("change-me", "changeme", "change_me");
 	/** Secrets that must not be blank either; a blank database password is fine for a local or trust-auth database. */
-	private static final Set<String> NEVER_BLANK = Set.of("spring.security.user.password", "app.realtime.token-secret");
+	private static final Set<String> NEVER_BLANK = Set.of("app.realtime.token-secret");
 	private static final String UNRELEASED_VERSION = "local";
 
 	public PlaceholderSecretCheck(Environment environment) {

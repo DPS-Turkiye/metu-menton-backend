@@ -18,6 +18,7 @@ import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.security.FirebaseIdentity;
+import com.dps.teknokent.security.OfficeHoursPrincipal;
 
 class RateLimitingFilterTest {
 
@@ -93,6 +94,27 @@ class RateLimitingFilterTest {
 		}
 	}
 
+	// Both need no sign-in and store a state each time; together they share one budget per address.
+	@Test
+	void startingAMoodleLaunchOrAnInstitutionSignInAllowsAHundredAndTwentyAMinutePerAddress() throws Exception {
+		for (int i = 0; i < 60; i++) {
+			assertThat(call(from(i % 2 == 0 ? "GET" : "POST", "/api/lti/login", "198.51.100.20")).getStatus())
+					.isEqualTo(200);
+			assertThat(call(from("POST", "/api/auth/institution/odtu/start", "198.51.100.20")).getStatus())
+					.isEqualTo(200);
+		}
+
+		MockHttpServletResponse refused = call(from("POST", "/api/auth/institution/otg/start", "198.51.100.20"));
+
+		assertThat(refused.getStatus()).isEqualTo(429);
+		assertThat(Long.parseLong(refused.getHeader(RateLimitingFilter.RETRY_AFTER_HEADER))).isBetween(1L, 60L);
+		assertThat(call(from("GET", "/api/lti/login", "198.51.100.20")).getStatus()).isEqualTo(429);
+		assertThat(call(from("GET", "/api/lti/login", "198.51.100.21")).getStatus()).isEqualTo(200);
+		// Finishing a sign-in spends nothing: it uses up the state it was given.
+		assertThat(call(from("POST", "/api/auth/institution/odtu/complete", "198.51.100.20")).getStatus())
+				.isEqualTo(200);
+	}
+
 	@Test
 	void uploadingAndPreviewingACvSpendTheSameTenPerAccount() throws Exception {
 		signIn(new AppUserPrincipal(UUID.randomUUID(), "founder@dongu.co", UserRole.MENTEE,
@@ -159,11 +181,11 @@ class RateLimitingFilterTest {
 		assertThat(call(from("POST", CV_PARSE + "/preview", "198.51.100.20")).getStatus()).isEqualTo(200);
 	}
 
-	// The proxy's shared Basic login is one identity for everybody, so it cannot be the key.
+	// Only an account or a Firebase login names a caller; any other principal is no identity to key on.
 	@Test
-	void theSharedServiceLoginAndAnonymousCallersAreBudgetedByAddress() throws Exception {
+	void callersWithoutAnAccountOrFirebaseLoginAreBudgetedByAddress() throws Exception {
 		SecurityContextHolder.getContext().setAuthentication(
-				new UsernamePasswordAuthenticationToken("service", null, List.of()));
+				new UsernamePasswordAuthenticationToken(new OfficeHoursPrincipal(UUID.randomUUID()), null, List.of()));
 		for (int i = 0; i < 10; i++) {
 			assertThat(call(from("POST", CV_PARSE, "198.51.100.20")).getStatus()).isEqualTo(200);
 		}
@@ -223,23 +245,25 @@ class RateLimitingFilterTest {
 		SecurityContextHolder.clearContext();
 	}
 
-	// The web proxy starts every institution login under one login and address, so all starts share one budget.
 	@Test
-	void institutionLoginStartsShareTwelveHundredAMinuteWhicheverProviderOrAddress() throws Exception {
-		for (int i = 0; i < 1_200; i++) {
-			String provider = i % 2 == 0 ? "odtu-cas" : "otg";
-			assertThat(call(from("POST", "/api/auth/institution/" + provider + "/start", "198.51.100." + i % 250))
+	void startingAMoodleLaunchOrAnInstitutionSignInAllowsAHundredAndTwentyAMinutePerAddress() throws Exception {
+		for (int i = 0; i < 60; i++) {
+			assertThat(call(from(i % 2 == 0 ? "GET" : "POST", "/api/lti/login", "198.51.100.20")).getStatus())
+					.isEqualTo(200);
+			String provider = i % 2 == 0 ? "odtu" : "odtu-cas";
+			assertThat(call(from("POST", "/api/auth/institution/" + provider + "/start", "198.51.100.20"))
 					.getStatus()).isEqualTo(200);
 		}
 
-		MockHttpServletResponse refused = call(from("POST", "/api/auth/institution/odtu/start", "203.0.113.1"));
+		MockHttpServletResponse refused = call(from("POST", "/api/auth/institution/otg/start", "198.51.100.20"));
 
 		assertThat(refused.getStatus()).isEqualTo(429);
 		assertThat(Long.parseLong(refused.getHeader(RateLimitingFilter.RETRY_AFTER_HEADER))).isBetween(1L, 60L);
-		// The callback and the exchange spend nothing from it.
-		assertThat(call(from("POST", "/api/auth/institution/odtu-cas/callback", "203.0.113.1")).getStatus())
+		assertThat(call(from("GET", "/api/lti/login", "198.51.100.20")).getStatus()).isEqualTo(429);
+		assertThat(call(from("GET", "/api/lti/login", "198.51.100.21")).getStatus()).isEqualTo(200);
+		// Finishing a sign-in spends nothing: it uses up the state it was given.
+		assertThat(call(from("POST", "/api/auth/institution/odtu-cas/complete", "198.51.100.20")).getStatus())
 				.isEqualTo(200);
-		assertThat(call(from("POST", "/api/auth/institution/exchange", "203.0.113.1")).getStatus()).isEqualTo(200);
 	}
 
 	private MockHttpServletResponse call(MockHttpServletRequest request) throws Exception {

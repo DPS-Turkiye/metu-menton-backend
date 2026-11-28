@@ -6,7 +6,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record UpdateMeetingNoteRequest(
-		@NotNull UUID organizationId,
-		@NotNull UUID userId,
+		// The meeting's startup; a signed-in caller may leave it out.
+		UUID organizationId,
+		// Ignored: the caller is always the signed-in account. Still accepted while clients send it.
+		UUID userId,
 		@NotNull @Size(max = 200000) String content) {
 }

@@ -7,9 +7,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.ProgramMentorStatus;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
+import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.ProgramCoordination;
@@ -29,6 +34,9 @@ public class StartupAccessService {
 	private final ProgramStartupRepository programStartupRepository;
 	private final ProgramRepository programRepository;
 	private final ProgramCoordinatorRepository programCoordinatorRepository;
+	private final MentorshipRequestRepository mentorshipRequestRepository;
+	private final MentorshipRepository mentorshipRepository;
+	private final ProgramMentorRepository programMentorRepository;
 
 	/** Whether the user holds the coordinator permission and runs a program the startup is in. */
 	@Transactional(readOnly = true)
@@ -54,6 +62,39 @@ public class StartupAccessService {
 		AppUser actor = domainLookupService.requireUser(actorId);
 		if (!isTeamOrStaff(actor, organizationId)) {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.startupTeamOnly"));
+		}
+		return actor;
+	}
+
+	/**
+	 * A mentor working with the startup: a live request (a pending one too, the mentor reads the startup to decide
+	 * on it), a mentorship that has not ended, or the mentor pool of a program the startup is in. The same reach as
+	 * the startup's files.
+	 */
+	@Transactional(readOnly = true)
+	public boolean mentors(AppUser actor, UUID organizationId) {
+		if (organizationId == null || !actor.has(UserRole.MENTOR)) {
+			return false;
+		}
+		return mentorshipRequestRepository.existsByMentorIdAndOrganizationIdAndStatusIn(actor.getId(),
+				organizationId, PersonAccessService.LIVE_REQUESTS)
+				|| mentorshipRepository.existsByMentorIdAndOrganizationIdAndStatusIn(actor.getId(), organizationId,
+						PersonAccessService.ONGOING_MENTORSHIPS)
+				|| programMentorRepository.countAcceptedForOrganization(actor.getId(), organizationId,
+						ProgramMentorStatus.ACCEPTED) > 0;
+	}
+
+	/**
+	 * The startup's profile and team list: {@link #isTeamOrStaff}, or an approved mentor working with it
+	 * ({@link #mentors}); 403 for anyone else.
+	 */
+	@Transactional(readOnly = true)
+	public AppUser requireTeamStaffOrMentor(UUID actorId, UUID organizationId) {
+		AppUser actor = domainLookupService.requireUser(actorId);
+		boolean mentor = actor.getStatus() == UserAccountStatus.APPROVED && mentors(actor, organizationId);
+		if (!mentor && !isTeamOrStaff(actor, organizationId)) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+					Texts.forRequest("error.startupTeamOrMentorsOnly"));
 		}
 		return actor;
 	}

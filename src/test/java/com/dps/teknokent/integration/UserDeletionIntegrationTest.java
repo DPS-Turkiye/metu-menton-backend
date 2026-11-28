@@ -10,7 +10,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,6 +31,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -545,9 +546,9 @@ class UserDeletionIntegrationTest {
 				.andExpect(status().isUnauthorized());
 		delete(coordinator, target.getId(), target.getEmail()).andExpect(status().isForbidden());
 		delete(target, target.getId(), target.getEmail()).andExpect(status().isForbidden());
-		// The frontend's shared credentials cannot do it, whatever actor they name.
+		// A login without an account cannot do it, whatever actor it names.
 		mockMvc.perform(post("/api/admin/users/{id}/delete", target.getId())
-				.with(httpBasic("test", "test"))
+				.with(SecurityMockMvcRequestPostProcessors.user("someone").roles("ADMIN"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"confirmEmail\":\"" + target.getEmail() + "\",\"actorId\":\"" + admin.getId() + "\"}"))
 				.andExpect(status().isForbidden());
@@ -1106,7 +1107,8 @@ class UserDeletionIntegrationTest {
 
 	private static UsernamePasswordAuthenticationToken signedIn(AppUser user) {
 		return new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
-				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "signed-in-uid"), null, List.of());
+				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "signed-in-uid"), null,
+				List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())));
 	}
 
 	private void makeEveryJobDue() {

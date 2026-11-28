@@ -34,6 +34,7 @@ import com.dps.teknokent.domain.OfficeHoursRole;
 import com.dps.teknokent.dto.requests.LtiLaunchRequest;
 import com.dps.teknokent.dto.requests.LtiLoginRequest;
 import com.dps.teknokent.dto.responses.LtiLaunchResponse;
+import com.dps.teknokent.dto.responses.LtiLoginResponse;
 import com.dps.teknokent.entity.OfficeHoursCourse;
 import com.dps.teknokent.entity.OfficeHoursEnrollment;
 import com.dps.teknokent.entity.OfficeHoursUser;
@@ -77,8 +78,9 @@ class LtiLaunchServiceTest {
 
 	@Test
 	void sendsTheBrowserToMoodleWithAFreshStateAndNonce() {
-		String url = service.startLogin(new LtiLoginRequest(ISSUER, "hint-1", "http://localhost:3000/lti/launch",
-				"message-hint", "client-1", "1")).redirectUrl();
+		LtiLoginResponse started = service.startLogin(new LtiLoginRequest(ISSUER, "hint-1",
+				"http://localhost:3000/lti/launch", "message-hint", "client-1", "1"));
+		String url = started.redirectUrl();
 
 		Map<String, String> query = UriComponentsBuilder.fromUri(URI.create(url)).build().getQueryParams()
 				.toSingleValueMap().entrySet().stream()
@@ -94,6 +96,7 @@ class LtiLaunchServiceTest {
 		assertThat(query.get("redirect_uri")).contains("localhost:3000");
 		verify(stateStore).save(query.get("state"), query.get("nonce"));
 		assertThat(query.get("state")).isNotEqualTo(query.get("nonce")).hasSizeGreaterThan(20);
+		assertThat(started.state()).as("kept in the browser too").isEqualTo(query.get("state"));
 	}
 
 	@Test

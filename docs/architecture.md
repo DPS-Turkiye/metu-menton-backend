@@ -1,15 +1,18 @@
 # Architecture
 
-A single Spring Boot 4.1 application (Java 25) behind the Next.js frontend. It owns the PostgreSQL database and
+A single Spring Boot 4.1 application (Java 25) that the browser calls directly: the Next.js frontend on Amplify
+serves the pages, and the pages call this API on the person's own session. It owns the PostgreSQL database and
 talks to a handful of outside services.
 
 ```
-Browser ──► Next.js frontend (Amplify) ──► this backend ──► PostgreSQL 17 + pgvector
-   │            proxy on service credentials       │  ├──► Redis (rate limits, live notes, login state)
-   │                                                │  ├──► S3 (documents, transcripts), SES or SMTP (e-mail)
-   └──── bearer token / WebSocket ─────────────────►│  ├──► Firebase Auth + Cloud Messaging
-                                                    │  ├──► OpenAI or OpenRouter (AI features)
-                                                    │  └──► meeting bot provider, Moodle (LTI), OTG
+Browser ──► Next.js frontend (Amplify): pages only
+   │
+   └── HTTPS + session cookie / WebSocket ──► ALB ──► this backend ──► PostgreSQL 17 + pgvector
+        (api.menton.com.tr)                              │  ├──► Redis (rate limits, live notes, login state)
+                                                         │  ├──► S3 (documents, transcripts), SES (e-mail)
+                                                         │  ├──► Firebase Auth + Cloud Messaging
+                                                         │  ├──► OpenAI or OpenRouter (AI features)
+                                                         │  └──► meeting bot provider, Moodle (LTI), OTG
 ```
 
 ## Two editions
@@ -47,10 +50,11 @@ and NullAway checks it at compile time.
 ## A request
 
 1. `RateLimitingFilter` spends from the caller's budget (AI-heavy paths have their own, smaller budgets).
-2. The Spring Security chain authenticates the request: a Firebase bearer token on the paths the browser calls
-   directly, otherwise the frontend proxy's service credentials. See [Security](security.md).
+2. The Spring Security chain authenticates the request: the API's session cookie, or a Firebase bearer token
+   (`FirebaseBearerFilter`). A state-changing call on the cookie must come from one of the frontend's origins. See
+   [Security](security.md).
 3. `EditionPathFilter` answers 404 for the other edition's paths.
-4. The controller resolves the acting user with `CurrentActor.resolve(...)`, validates the body with `@Valid` and
+4. The controller resolves the acting user with `CurrentActor.resolve(...)` (always the signed-in account), validates the body with `@Valid` and
    calls a service.
 5. The service checks what that user may do, does the work in a transaction and returns a response record.
 6. Errors are `InvalidRequestException` (400), `ResourceNotFoundException` (404), `ConflictException` (409) or a

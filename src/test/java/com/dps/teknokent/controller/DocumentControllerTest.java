@@ -1,12 +1,12 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -14,7 +14,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -22,16 +21,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.DocumentKind;
-import com.dps.teknokent.domain.UserAccountStatus;
-import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.StoredDocumentResponse;
-import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.DocumentService;
 
 @WebMvcTest(DocumentController.class)
@@ -52,30 +47,17 @@ class DocumentControllerTest {
 				.andExpect(status().isUnauthorized());
 	}
 
+	// A login that is no account never stores a file as the person the request names.
 	@Test
-	void storesADocumentForTheRequestedUserWhenUsingMachineCredentials() throws Exception {
-		UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000811");
-		UUID documentId = UUID.fromString("00000000-0000-0000-0000-000000000912");
-		when(documentService.storeForUser(eq(userId), eq("cv"), any(), isNull())).thenReturn(new StoredDocumentResponse(
-				documentId,
-				userId,
-				null,
-				DocumentKind.CV,
-				"cv.pdf",
-				"application/pdf",
-				12,
-				Instant.parse("2026-08-28T12:00:00Z")));
-
+	void neverStoresADocumentForTheUserARequestWithoutAnAccountSessionNames() throws Exception {
 		mockMvc.perform(multipart("/api/documents")
 				.file(pdf())
 				.param("kind", "cv")
-				.param("userId", userId.toString())
+				.param("userId", "00000000-0000-0000-0000-000000000811")
 				.with(user("test-user")))
-				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.id").value(documentId.toString()))
-				.andExpect(jsonPath("$.kind").value("cv"));
+				.andExpect(status().isUnauthorized());
 
-		verify(documentService).storeForUser(eq(userId), eq("cv"), any(), isNull());
+		verifyNoInteractions(documentService);
 	}
 
 	@Test
@@ -85,27 +67,13 @@ class DocumentControllerTest {
 	}
 
 	@Test
-	void listsDocumentsForTheRequestedUserWhenUsingMachineCredentials() throws Exception {
-		UUID userId = UUID.fromString("00000000-0000-0000-0000-000000000811");
-		UUID documentId = UUID.fromString("00000000-0000-0000-0000-000000000912");
-		when(documentService.listForUser(userId)).thenReturn(List.of(new StoredDocumentResponse(
-				documentId,
-				userId,
-				null,
-				DocumentKind.CV,
-				"cv.pdf",
-				"application/pdf",
-				12,
-				Instant.parse("2026-08-28T12:00:00Z"))));
-
+	void neverListsTheDocumentsOfTheUserARequestWithoutAnAccountSessionNames() throws Exception {
 		mockMvc.perform(get("/api/documents")
-				.param("userId", userId.toString())
+				.param("userId", "00000000-0000-0000-0000-000000000811")
 				.with(user("test-user")))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$[0].id").value(documentId.toString()))
-				.andExpect(jsonPath("$[0].kind").value("cv"));
+				.andExpect(status().isUnauthorized());
 
-		verify(documentService).listForUser(userId);
+		verifyNoInteractions(documentService);
 	}
 
 	@Test
@@ -129,7 +97,7 @@ class DocumentControllerTest {
 				.param("kind", "meeting-file")
 				.param("userId", someoneElse.toString())
 				.param("meetingId", meetingId.toString())
-				.with(authentication(signedInAs(signedIn))))
+				.with(signedInAs(signedIn)))
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.userId").value(signedIn.toString()));
 
@@ -142,16 +110,10 @@ class DocumentControllerTest {
 
 		mockMvc.perform(get("/api/documents")
 				.param("userId", "00000000-0000-0000-0000-000000000999")
-				.with(authentication(signedInAs(signedIn))))
+				.with(signedInAs(signedIn)))
 				.andExpect(status().isOk());
 
 		verify(documentService).listForUser(signedIn);
-	}
-
-	private static UsernamePasswordAuthenticationToken signedInAs(UUID userId) {
-		return new UsernamePasswordAuthenticationToken(
-				new AppUserPrincipal(userId, "gulse@dongu.co", UserRole.MENTEE, UserAccountStatus.APPROVED, "uid"),
-				null, List.of());
 	}
 
 	private static MockMultipartFile pdf() {

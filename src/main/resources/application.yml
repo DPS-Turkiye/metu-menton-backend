@@ -35,13 +35,6 @@ spring:
         jdbc:
           time_zone: UTC
 
-  security:
-    user:
-      name: ${SECURITY_USERNAME}
-      password: ${SECURITY_PASSWORD}
-      # The frontend's service credential. Paths only the frontend may call check for this role
-      # (SecurityConfig.SERVICE_ONLY_PATHS); no Menton account ever gets it.
-      roles: SERVICE
 
   # One thread per @Scheduled job (transcript bots, reminders, user-deletion cleanup), so a slow tick of one does
   # not hold back the others. Each job is fixedDelay, so it still never overlaps itself.
@@ -207,10 +200,15 @@ app:
     platform-jwks-url: ${LTI_PLATFORM_JWKS_URL:}
     tool-launch-url: ${LTI_TOOL_LAUNCH_URL:}
     tool-private-key: ${LTI_TOOL_PRIVATE_KEY:}
-  documents:
-    # Same trusted frontend origins as app.realtime.allowed-origins by default.
-    # Exact origins only: a pattern such as https://*.amplifyapp.com trusts every Amplify app on the internet.
-    allowed-origins: ${DOCUMENTS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://menton.com.tr,https://www.menton.com.tr}
+  # The browser's session with the API: an HttpOnly cookie holding a JWT this server signs. Without a key of
+  # 32+ bytes sessions are off and only Firebase tokens are accepted.
+  session:
+    signing-key: ${SESSION_SIGNING_KEY:}
+    ttl: ${SESSION_TTL:12h}
+  # The frontend's own origins, exactly: CORS with credentials, and the CSRF check on the session cookie. No
+  # default outside the dev and local profiles (below): a server without it refuses to start.
+  browser:
+    allowed-origins: ${BROWSER_ALLOWED_ORIGINS:}
 
 profile-parsing:
   ocr:
@@ -233,3 +231,14 @@ meeting:
     enabled: ${MEETING_TRANSCRIPT_BOT_ENABLED:true}
     interval-ms: ${MEETING_TRANSCRIPT_BOT_INTERVAL_MS:30000}
     max-concurrent: ${MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT:3}
+
+---
+# Local development: the frontend on localhost. Only localhost: a page opened on 127.0.0.1 is another site than
+# the API on localhost, so its session cookie is never sent, and the session's origin check refuses its writes.
+spring:
+  config:
+    activate:
+      on-profile: dev | local
+app:
+  browser:
+    allowed-origins: ${BROWSER_ALLOWED_ORIGINS:http://localhost:3000}

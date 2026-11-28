@@ -48,7 +48,7 @@ public class MentorshipTaskService {
 			throw new InvalidRequestException("Choose an approved member of this startup");
 		}
 		// The selected request supplies the scope; the browser cannot assign into another startup or meeting.
-		return actionItems.create(new CreateActionItemRequest(null, request.getId(), null, owner.getId(),
+		return actionItems.create(actorId, new CreateActionItemRequest(null, request.getId(), null, owner.getId(),
 				input.title(), input.description(), input.dueDate()));
 	}
 

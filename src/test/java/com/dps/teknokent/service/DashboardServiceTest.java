@@ -63,7 +63,7 @@ class DashboardServiceTest {
 		when(meetingRepository.countByOrganizationIdAndStatusAndScheduledAtAfter(
 				eq(organizationId), eq(MeetingStatus.SCHEDULED), any(Instant.class))).thenReturn(5L);
 
-		var result = dashboardService.getSummary(organizationId, null);
+		var result = dashboardService.getSummary(organizationId, UUID.randomUUID());
 
 		assertThat(result.activeMentorships()).isEqualTo(3L);
 		assertThat(result.openBottlenecks()).isEqualTo(2L);
@@ -74,7 +74,7 @@ class DashboardServiceTest {
 
 	@Test
 	void getSummary_withoutAnOrganization_refusesInsteadOfCountingThePlatform() {
-		assertThatThrownBy(() -> dashboardService.getSummary(null, null))
+		assertThatThrownBy(() -> dashboardService.getSummary(null, UUID.randomUUID()))
 				.isInstanceOf(InvalidRequestException.class);
 
 		verifyNoInteractions(mentorshipRepository, bottleneckRepository, actionItemRepository, meetingRepository);

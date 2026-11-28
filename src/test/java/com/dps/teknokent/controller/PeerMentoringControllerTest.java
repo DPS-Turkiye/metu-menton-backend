@@ -1,10 +1,10 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -86,8 +86,7 @@ class PeerMentoringControllerTest {
 				"Yaz stajı bulmak"));
 
 		mockMvc.perform(get("/api/peer-mentoring/mentees/" + MENTOR)).andExpect(status().isUnauthorized());
-		mockMvc.perform(get("/api/peer-mentoring/mentees/" + MENTOR).param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/mentees/" + MENTOR).with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mentee.fullName").value("Zeynep Koç"))
 				.andExpect(jsonPath("$.interests.topics[0]").value("CAREER_INTERNSHIP"))
@@ -102,7 +101,7 @@ class PeerMentoringControllerTest {
 				.param("category", "CAREER_INTERNSHIP")
 				.param("subTopic", "cv")
 				.param("availableThisWeek", "true")
-				.with(user("proxy")))
+				.with(signedInAs(ACTOR)))
 				.andExpect(status().isOk());
 
 		verify(peerMentoringService).mentors(ACTOR, PeerTopicCategory.CAREER_INTERNSHIP, null, "cv", true);
@@ -110,7 +109,7 @@ class PeerMentoringControllerTest {
 
 	@Test
 	void withoutTheNewFiltersTheDirectoryAnswersAsBefore() throws Exception {
-		mockMvc.perform(get("/api/peer-mentoring/mentors").param("actorId", ACTOR.toString()).with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/mentors").with(signedInAs(ACTOR)))
 				.andExpect(status().isOk());
 
 		verify(peerMentoringService).mentors(ACTOR, null, null, null, false);
@@ -127,8 +126,7 @@ class PeerMentoringControllerTest {
 				List.of(new PeerExperienceCardResponse(PeerExperienceKind.INTERNSHIP, "Yazılım stajyeri", "Aselsan",
 						YearMonth.of(2025, 6), null, null))));
 
-		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR).param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR).with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mentorId").value(MENTOR.toString()))
 				.andExpect(jsonPath("$.availableThisWeek").value(true))
@@ -142,15 +140,15 @@ class PeerMentoringControllerTest {
 
 	@Test
 	void theCapacityAndTheRequestSwitchAreSavedTogetherAndTheSwitchIsRequired() throws Exception {
-		mockMvc.perform(put("/api/peer-mentoring/profile/intake").with(user("proxy"))
+		mockMvc.perform(put("/api/peer-mentoring/profile/intake").with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"actorId\":\"%s\",\"menteeCapacity\":4,\"acceptingRequests\":false}".formatted(ACTOR)))
+				.content("{\"menteeCapacity\":4,\"acceptingRequests\":false}"))
 				.andExpect(status().isOk());
 		verify(peerMentoringService).saveIntake(ACTOR, 4, false);
 
 		for (String body : List.of("{\"menteeCapacity\":0,\"acceptingRequests\":true}",
 				"{\"menteeCapacity\":51,\"acceptingRequests\":true}", "{\"menteeCapacity\":3}")) {
-			mockMvc.perform(put("/api/peer-mentoring/profile/intake").with(user("proxy"))
+			mockMvc.perform(put("/api/peer-mentoring/profile/intake").with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON).content(body))
 					.andExpect(status().isBadRequest());
 		}
@@ -164,14 +162,13 @@ class PeerMentoringControllerTest {
 		when(peerMentoringService.mentor(ACTOR, MENTOR))
 				.thenThrow(new ResourceNotFoundException("Peer mentor not found"));
 
-		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR).param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR).with(signedInAs(ACTOR)))
 				.andExpect(status().isNotFound());
 	}
 
 	@Test
 	void theWizardsCardsAndLevelsBindFromJsonWithMonthsAsYearAndMonth() throws Exception {
-		mockMvc.perform(put("/api/peer-mentoring/profile").with(user("proxy"))
+		mockMvc.perform(put("/api/peer-mentoring/profile").with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"actorId": "%s", "categories": ["CAREER_INTERNSHIP"], "subTopics": [],
@@ -192,7 +189,7 @@ class PeerMentoringControllerTest {
 
 	@Test
 	void aCardWithoutAKindOrStartIsABadRequest() throws Exception {
-		mockMvc.perform(put("/api/peer-mentoring/profile").with(user("proxy"))
+		mockMvc.perform(put("/api/peer-mentoring/profile").with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"actorId": "%s", "categories": ["CAREER_INTERNSHIP"], "subTopics": [],
@@ -212,7 +209,7 @@ class PeerMentoringControllerTest {
 				"\"levels\": {\"ASTRONOMY\": \"BASIC\"}",
 				"\"levels\": {\"CAREER_INTERNSHIP\": null}",
 				"\"experiences\": [" + String.join(",", java.util.Collections.nCopies(11, card)) + "]")) {
-			mockMvc.perform(put("/api/peer-mentoring/profile").with(user("proxy"))
+			mockMvc.perform(put("/api/peer-mentoring/profile").with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON)
 					.content("""
 							{"actorId": "%s", "categories": ["CAREER_INTERNSHIP"], "subTopics": [],
@@ -232,14 +229,13 @@ class PeerMentoringControllerTest {
 		when(peerMentorDraftService.find(ACTOR)).thenReturn(new PeerMentorProfileDraftResponse(draft,
 				java.time.Instant.parse("2026-11-12T11:05:00Z")));
 
-		mockMvc.perform(get("/api/peer-mentoring/profile/draft").param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/profile/draft").with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.draft.step").value("topics"))
 				.andExpect(jsonPath("$.draft.helpWith").value("Sta"))
 				.andExpect(jsonPath("$.updatedAt").value("2026-11-12T11:05:00Z"));
 
-		mockMvc.perform(put("/api/peer-mentoring/profile/draft").with(user("proxy"))
+		mockMvc.perform(put("/api/peer-mentoring/profile/draft").with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\": \"%s\", \"draft\": {\"step\": \"topics\", \"helpWith\": \"Sta\"}}"
 						.formatted(ACTOR)))
@@ -247,8 +243,7 @@ class PeerMentoringControllerTest {
 		verify(peerMentorDraftService).save(org.mockito.ArgumentMatchers.eq(ACTOR),
 				org.mockito.ArgumentMatchers.argThat(saved -> "Sta".equals(saved.helpWith())));
 
-		mockMvc.perform(delete("/api/peer-mentoring/profile/draft").param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(delete("/api/peer-mentoring/profile/draft").with(signedInAs(ACTOR)))
 				.andExpect(status().isNoContent());
 		verify(peerMentorDraftService).delete(ACTOR);
 	}
@@ -258,7 +253,7 @@ class PeerMentoringControllerTest {
 		for (String body : List.of("{\"actorId\": \"%s\"}",
 				"{\"actorId\": \"%s\", \"draft\": {\"helpWith\": \"" + "a".repeat(2001) + "\"}}",
 				"{\"actorId\": \"%s\", \"draft\": {\"experiences\": [{\"title\": \"" + "b".repeat(201) + "\"}]}}")) {
-			mockMvc.perform(put("/api/peer-mentoring/profile/draft").with(user("proxy"))
+			mockMvc.perform(put("/api/peer-mentoring/profile/draft").with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(body.formatted(ACTOR)))
 					.andExpect(status().isBadRequest());
@@ -271,8 +266,7 @@ class PeerMentoringControllerTest {
 		when(peerMentoringService.mentorCounts(ACTOR)).thenReturn(List.of(
 				new PeerCategoryCountResponse(PeerTopicCategory.CAREER_INTERNSHIP, 3)));
 
-		mockMvc.perform(get("/api/peer-mentoring/mentor-counts").param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+		mockMvc.perform(get("/api/peer-mentoring/mentor-counts").with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].category").value("CAREER_INTERNSHIP"))
 				.andExpect(jsonPath("$[0].mentorCount").value(3));

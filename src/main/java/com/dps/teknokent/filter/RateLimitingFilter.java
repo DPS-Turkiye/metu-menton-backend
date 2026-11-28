@@ -47,6 +47,17 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 	private static final UrlPathHelper URL_PATH_HELPER = new UrlPathHelper();
 	private static final Pattern WEEKLY_PROGRAM_READ_PATH = Pattern
 			.compile("/api/coordinator/programs/[^/]+/weekly-program/read");
+	private static final String LTI_LOGIN_PATH = "/api/lti/login";
+	private static final Pattern INSTITUTION_LOGIN_START_PATH = Pattern
+			.compile("/api/auth/institution/[^/]+/start");
+
+	/**
+	 * Starting a Moodle launch or an institution sign-in needs no sign-in and stores a state each time, so a script
+	 * could fill the store. Per address, and generous enough for a lecture hall opening office hours at once behind
+	 * one campus address.
+	 */
+	private static final long SIGN_IN_START_PER_ADDRESS_CAPACITY = 120;
+	private static final long SIGN_IN_START_WINDOW_MS = 60_000;
 
 	/**
 	 * Each CV, syllabus or weekly program parse runs OCR and a paid LLM call, so it gets a far tighter budget than the
@@ -70,15 +81,6 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 	private static final String STUDENT_SIGNUP_PATH = "/api/auth/register/student";
 	private static final long STUDENT_SIGNUP_CAPACITY = 10;
 	private static final long STUDENT_SIGNUP_WINDOW_MS = 10 * 60_000;
-
-	/**
-	 * Starting an institution login (ODTÜ's CAS, OTG, the dev stub) leaves a state in Redis for ten minutes, and the
-	 * web proxy sends every start under its one service login, so there is no caller to tell apart: one budget for all
-	 * of them bounds that state. The web keeps a per-address budget in front of it; this is wide enough for a whole
-	 * campus signing in on a Monday morning.
-	 */
-	private static final Pattern INSTITUTION_LOGIN_START_PATH = Pattern.compile("/api/auth/institution/[^/]+/start");
-	private static final long INSTITUTION_LOGIN_STARTS_PER_MINUTE = 1_200;
 
 	/**
 	 * A calendar feed is fetched by the subscriber's calendar server, not by a person, and the frontend's server
@@ -142,15 +144,16 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 					"student_signup:" + getCallerIdentifier(request), STUDENT_SIGNUP_CAPACITY,
 					STUDENT_SIGNUP_WINDOW_MS));
 		}
-		if (post && INSTITUTION_LOGIN_START_PATH.matcher(path).matches()) {
-			return List.of(rateLimitingConfig.resolveBucket("institution_login_start_all",
-					INSTITUTION_LOGIN_STARTS_PER_MINUTE, 60_000));
-		}
 		if ("GET".equalsIgnoreCase(request.getMethod()) && path.startsWith(CALENDAR_FEED_PATH)) {
 			return List.of(
 					rateLimitingConfig.resolveBucket("calendar_feed:" + linkKey(path), CALENDAR_FEED_CAPACITY,
 							CALENDAR_FEED_WINDOW_MS),
 					rateLimitingConfig.resolveBucket("calendar_feed_all", CALENDAR_FEEDS_PER_MINUTE, 60_000));
+		}
+		if (isSignInStart(path)) {
+			return List.of(rateLimitingConfig.resolveBucket(
+					"sign_in_start_ip:" + clientAddress(request), SIGN_IN_START_PER_ADDRESS_CAPACITY,
+					SIGN_IN_START_WINDOW_MS));
 		}
 		if (shouldApplyRateLimit(request.getRequestURI())) {
 			return List.of(rateLimitingConfig.resolveBucket(clientAddress(request)));
@@ -174,6 +177,10 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 		return CV_PREVIEW_PATH.equals(path) || path.startsWith(CV_PREVIEW_PATH + "/documents/");
 	}
 
+	private static boolean isSignInStart(String path) {
+		return LTI_LOGIN_PATH.equals(path) || INSTITUTION_LOGIN_START_PATH.matcher(path).matches();
+	}
+
 	private static boolean isCvParse(String path) {
 		return CV_PARSE_PATH.equals(path)
 				|| SYLLABUS_PARSE_PATH.equals(path)
@@ -182,8 +189,9 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 
 	/**
 	 * Keyed per account rather than per address, so founders sharing one office network do not use up each
-	 * other's budget. This filter runs after Spring Security, so the caller is already resolved; the service
-	 * Basic login is one shared identity and falls back to the address.
+	 * other's budget. This filter runs after Spring Security, so the caller is already resolved: an account (session
+	 * cookie or Firebase token) or a Firebase login without one yet. Anyone else (signed out, or an office-hours
+	 * session, which is no Menton account) is budgeted by address.
 	 */
 	private String getCallerIdentifier(HttpServletRequest request) {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -207,11 +215,11 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 	}
 
 	/**
-	 * CloudFront appends the address it saw to whatever X-Forwarded-For the caller sent, so only the last
-	 * entry is ours; the first, and X-Real-IP, are whatever the caller chose to write.
+	 * The reverse proxy in front (Caddy) puts the address it saw last in X-Forwarded-For, so only the last entry is
+	 * ours; the first, and X-Real-IP, are whatever the caller chose to write.
 	 */
-	// ponytail: trusts exactly one proxy hop (CloudFront). If 8080 is ever reachable directly, or a load
-	// balancer is added in front, this must key on getRemoteAddr() or skip that many trailing entries.
+	// ponytail: trusts exactly one proxy hop. If 8080 is ever reachable directly, or another proxy is added in
+	// front, this must key on getRemoteAddr() or skip that many trailing entries.
 	static String clientAddress(HttpServletRequest request) {
 		String forwardedFor = request.getHeader("X-Forwarded-For");
 		if (forwardedFor != null && !forwardedFor.isBlank()) {

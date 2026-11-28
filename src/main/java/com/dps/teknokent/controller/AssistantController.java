@@ -1,10 +1,6 @@
 package com.dps.teknokent.controller;
 
-import java.util.UUID;
-
-import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +14,7 @@ import com.dps.teknokent.dto.responses.AddBotResponse;
 import com.dps.teknokent.dto.responses.BotStateResponse;
 import com.dps.teknokent.dto.responses.MeetingReportResponse;
 import com.dps.teknokent.dto.responses.TranscriptResponse;
-import com.dps.teknokent.security.AppUserPrincipal;
+import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.AssistantService;
 
 import jakarta.validation.Valid;
@@ -26,7 +22,7 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * Each call acts for the user behind the verified bearer token and only on a meeting they take part in (or as an
- * admin); the proxy's shared credentials name nobody and are refused. The checks live in {@link AssistantService}.
+ * admin); a request without an account session is refused. The checks live in {@link AssistantService}.
  * A failing meeting provider is a 502 with a fixed text (see {@code GlobalExceptionHandler}).
  */
 @RestController
@@ -38,45 +34,36 @@ public class AssistantController {
 	@PostMapping("/api/assistant/bots")
 	@ResponseStatus(HttpStatus.CREATED)
 	public AddBotResponse addBot(
-			@AuthenticationPrincipal AppUserPrincipal caller,
 			@Valid @RequestBody AddBotRequest request) {
-		return assistantService.addAdHocBot(idOf(caller), request);
+		return assistantService.addAdHocBot(CurrentActor.requireSignedIn(), request);
 	}
 
 	@GetMapping("/api/assistant/transcripts/{platform}/{nativeMeetingId}")
 	public TranscriptResponse getTranscript(
-			@AuthenticationPrincipal AppUserPrincipal caller,
 			@PathVariable String platform,
 			@PathVariable String nativeMeetingId) {
-		return assistantService.getTranscript(idOf(caller), platform, nativeMeetingId);
+		return assistantService.getTranscript(CurrentActor.requireSignedIn(), platform, nativeMeetingId);
 	}
 
 	@GetMapping("/api/assistant/bots/{platform}/{nativeMeetingId}")
 	public BotStateResponse getBotState(
-			@AuthenticationPrincipal AppUserPrincipal caller,
 			@PathVariable String platform,
 			@PathVariable String nativeMeetingId) {
-		return assistantService.botState(idOf(caller), platform, nativeMeetingId);
+		return assistantService.botState(CurrentActor.requireSignedIn(), platform, nativeMeetingId);
 	}
 
 	@DeleteMapping("/api/assistant/bots/{platform}/{nativeMeetingId}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void stopBot(
-			@AuthenticationPrincipal AppUserPrincipal caller,
 			@PathVariable String platform,
 			@PathVariable String nativeMeetingId) {
-		assistantService.stopBot(idOf(caller), platform, nativeMeetingId);
+		assistantService.stopBot(CurrentActor.requireSignedIn(), platform, nativeMeetingId);
 	}
 
 	@PostMapping("/api/assistant/bots/{platform}/{nativeMeetingId}/report")
 	public MeetingReportResponse generateMeetingReport(
-			@AuthenticationPrincipal AppUserPrincipal caller,
 			@PathVariable String platform,
 			@PathVariable String nativeMeetingId) {
-		return assistantService.generateMeetingReport(idOf(caller), platform, nativeMeetingId);
-	}
-
-	private static @Nullable UUID idOf(@Nullable AppUserPrincipal caller) {
-		return caller == null ? null : caller.id();
+		return assistantService.generateMeetingReport(CurrentActor.requireSignedIn(), platform, nativeMeetingId);
 	}
 }

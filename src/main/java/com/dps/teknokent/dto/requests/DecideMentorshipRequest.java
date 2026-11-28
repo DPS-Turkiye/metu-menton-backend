@@ -10,7 +10,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record DecideMentorshipRequest(
-		@NotNull UUID mentorId,
+		// Ignored: the caller is always the signed-in account. Still accepted while clients send it.
+		UUID mentorId,
 		@NotNull MentorshipRequestStatus status,
 		@NotBlank @Size(max = 5000) String message,
 		List<@Size(max = 500) String> requestedDocuments) {

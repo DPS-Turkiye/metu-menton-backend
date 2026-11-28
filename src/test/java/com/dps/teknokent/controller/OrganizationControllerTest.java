@@ -1,12 +1,12 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -25,7 +25,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -39,7 +38,6 @@ import com.dps.teknokent.dto.requests.UpdateOrganizationStatusRequest;
 import com.dps.teknokent.dto.responses.OrganizationInviteResponse;
 import com.dps.teknokent.dto.responses.OrganizationMemberResponse;
 import com.dps.teknokent.dto.responses.OrganizationResponse;
-import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.AppUserService;
 import com.dps.teknokent.service.OrganizationService;
 import com.dps.teknokent.service.RegistrationService;
@@ -48,6 +46,8 @@ import com.dps.teknokent.service.TeamChangeService;
 @WebMvcTest(OrganizationController.class)
 @Import(SecurityConfig.class)
 class OrganizationControllerTest {
+
+	private static final UUID CALLER = UUID.fromString("00000000-0000-0000-0000-000000000999");
 
 	private static OrganizationResponse organizationResponse(UUID id, String name, String description,
 			Instant createdAt, Instant updatedAt) {
@@ -88,14 +88,14 @@ class OrganizationControllerTest {
 		UUID actorId = UUID.fromString("00000000-0000-0000-0000-000000000811");
 
 		mockMvc.perform(post("/api/organizations/join")
-				.with(user("test-user"))
+				.with(signedInAs(actorId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + actorId + "\",\"inviteCode\":\"KARGO1\"}"))
 				.andExpect(status().isOk());
 		verify(registrationService).joinStartup(actorId, "KARGO1");
 
 		mockMvc.perform(post("/api/organizations/join")
-				.with(user("test-user"))
+				.with(signedInAs(actorId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + actorId + "\",\"inviteCode\":\" \"}"))
 				.andExpect(status().isBadRequest());
@@ -105,14 +105,14 @@ class OrganizationControllerTest {
 	void returnsOrganizations() throws Exception {
 		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000111");
 
-		when(organizationService.findAll()).thenReturn(List.of(organizationResponse(
+		when(organizationService.findAll(CALLER)).thenReturn(List.of(organizationResponse(
 				organizationId,
 				"Teknokent",
 				"Teknoloji girişimciliği için destek merkezi",
 				Instant.parse("2026-08-20T08:00:00Z"),
 				Instant.parse("2026-08-20T08:05:00Z"))));
 
-		mockMvc.perform(get("/api/organizations").with(user("test-user")))
+		mockMvc.perform(get("/api/organizations").with(signedInAs(CALLER)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(organizationId.toString()))
 				.andExpect(jsonPath("$[0].name").value("Teknokent"))
@@ -123,14 +123,14 @@ class OrganizationControllerTest {
 	void returnsOrganizationById() throws Exception {
 		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000222");
 
-		when(organizationService.findById(organizationId)).thenReturn(organizationResponse(
+		when(organizationService.findById(CALLER, organizationId)).thenReturn(organizationResponse(
 				organizationId,
 				"İnovasyon A.Ş.",
 				"Yazılım ve teknoloji girişimlerine destek veren kuruluş",
 				Instant.parse("2026-08-20T09:00:00Z"),
 				Instant.parse("2026-08-20T09:10:00Z")));
 
-		mockMvc.perform(get("/api/organizations/{id}", organizationId).with(user("test-user")))
+		mockMvc.perform(get("/api/organizations/{id}", organizationId).with(signedInAs(CALLER)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.id").value(organizationId.toString()))
 				.andExpect(jsonPath("$.name").value("İnovasyon A.Ş."))
@@ -141,15 +141,17 @@ class OrganizationControllerTest {
 	void createsOrganization() throws Exception {
 		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000333");
 
-		when(organizationService.create(any(CreateOrganizationRequest.class))).thenReturn(organizationResponse(
-				organizationId,
-				"Girişim Merkezi",
-				"İş fikirlerini hayata geçiren startup topluluğu",
-				Instant.parse("2026-08-20T10:00:00Z"),
-				Instant.parse("2026-08-20T10:02:00Z")));
+		UUID adminId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+		when(organizationService.create(eq(adminId), any(CreateOrganizationRequest.class)))
+				.thenReturn(organizationResponse(
+						organizationId,
+						"Girişim Merkezi",
+						"İş fikirlerini hayata geçiren startup topluluğu",
+						Instant.parse("2026-08-20T10:00:00Z"),
+						Instant.parse("2026-08-20T10:02:00Z")));
 
 		mockMvc.perform(post("/api/organizations")
-				.with(user("test-user"))
+				.with(signedInAs(adminId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -182,10 +184,10 @@ class OrganizationControllerTest {
 		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000444");
 		UUID memberId = UUID.fromString("00000000-0000-0000-0000-000000000555");
 
-		when(appUserService.findByOrganization(organizationId)).thenReturn(List.of(
+		when(appUserService.findByOrganization(CALLER, organizationId)).thenReturn(List.of(
 				memberResponse(memberId, organizationId, "Ekip Üyesi", "Ürün Müdürü", true)));
 
-		mockMvc.perform(get("/api/organizations/{id}/members", organizationId).with(user("test-user")))
+		mockMvc.perform(get("/api/organizations/{id}/members", organizationId).with(signedInAs(CALLER)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(memberId.toString()))
 				.andExpect(jsonPath("$[0].fullName").value("Ekip Üyesi"))
@@ -205,7 +207,7 @@ class OrganizationControllerTest {
 				.thenReturn(updated);
 
 		mockMvc.perform(put("/api/organizations/{id}/status", organizationId)
-				.with(user("test-user"))
+				.with(signedInAs(actorId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -247,7 +249,7 @@ class OrganizationControllerTest {
 				.thenReturn(memberResponse(memberId, organizationId, "Sude Arya", "Developer", false));
 
 		mockMvc.perform(patch("/api/organizations/{id}/members/{memberId}", organizationId, memberId)
-				.with(user("test-user"))
+				.with(signedInAs(UUID.fromString("00000000-0000-0000-0000-000000000003")))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -267,8 +269,7 @@ class OrganizationControllerTest {
 		UUID actorId = UUID.fromString("00000000-0000-0000-0000-000000000003");
 
 		mockMvc.perform(delete("/api/organizations/{id}/members/{memberId}", organizationId, memberId)
-				.param("actorId", actorId.toString())
-				.with(user("test-user")))
+				.with(signedInAs(actorId)))
 				.andExpect(status().isNoContent());
 
 		verify(teamChangeService).removeOutsideProgram(actorId, organizationId, memberId);
@@ -284,7 +285,7 @@ class OrganizationControllerTest {
 				.thenReturn(memberResponse(memberId, organizationId, "Yeni Üye", "Ürün Yöneticisi", false));
 
 		mockMvc.perform(post("/api/organizations/{id}/members", organizationId)
-				.with(user("test-user"))
+				.with(signedInAs(founderId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -303,7 +304,7 @@ class OrganizationControllerTest {
 	}
 
 	@Test
-	void rejectsAddingMemberWithoutAnActor() throws Exception {
+	void refusesAddingAMemberWithoutAnAccountSession() throws Exception {
 		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000667");
 
 		mockMvc.perform(post("/api/organizations/{id}/members", organizationId)
@@ -315,7 +316,7 @@ class OrganizationControllerTest {
 						  "email": "yeni.uye@greenloop.demo"
 						}
 						"""))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isUnauthorized());
 
 		verifyNoInteractions(appUserService);
 	}
@@ -357,8 +358,7 @@ class OrganizationControllerTest {
 				.thenReturn(new OrganizationInviteResponse(organizationId, "ABCD2345"));
 
 		mockMvc.perform(get("/api/organizations/{id}/invite-code", organizationId)
-				.param("actorId", actorId.toString())
-				.with(user("test-user")))
+				.with(signedInAs(actorId)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.organizationId").value(organizationId.toString()))
 				.andExpect(jsonPath("$.inviteCode").value("ABCD2345"));
@@ -373,7 +373,7 @@ class OrganizationControllerTest {
 				.thenReturn(new OrganizationInviteResponse(organizationId, "NEWCODE8"));
 
 		mockMvc.perform(post("/api/organizations/{id}/invite-code", organizationId)
-				.with(user("test-user"))
+				.with(signedInAs(actorId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -396,22 +396,16 @@ class OrganizationControllerTest {
 
 		mockMvc.perform(get("/api/organizations/{id}/invite-code", organizationId)
 				.param("actorId", founderId.toString())
-				.with(authentication(signedInAs(signedIn))))
+				.with(signedInAs(signedIn)))
 				.andExpect(status().isOk());
 		mockMvc.perform(post("/api/organizations/{id}/invite-code", organizationId)
-				.with(authentication(signedInAs(signedIn)))
+				.with(signedInAs(signedIn))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\": \"%s\"}".formatted(founderId)))
 				.andExpect(status().isOk());
 
 		verify(organizationService).getInviteCode(organizationId, signedIn);
 		verify(organizationService).regenerateInviteCode(organizationId, signedIn);
-	}
-
-	private static UsernamePasswordAuthenticationToken signedInAs(UUID userId) {
-		return new UsernamePasswordAuthenticationToken(
-				new AppUserPrincipal(userId, "founder@dongu.co", UserRole.MENTEE, UserAccountStatus.APPROVED, "uid"),
-				null, List.of());
 	}
 
 	@Test
@@ -422,9 +416,76 @@ class OrganizationControllerTest {
 
 		mockMvc.perform(delete("/api/organizations/{id}/members/{memberId}", organizationId, memberId)
 				.param("actorId", "00000000-0000-0000-0000-000000000999")
-				.with(authentication(signedInAs(signedIn))))
+				.with(signedInAs(signedIn)))
 				.andExpect(status().isNoContent());
 
 		verify(teamChangeService).removeOutsideProgram(signedIn, organizationId, memberId);
+	}
+
+	@Test
+	void readsAStartupAndItsTeamAsTheSignedInCallerWhateverActorIdIsSent() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000222");
+		UUID signedIn = UUID.fromString("00000000-0000-0000-0000-000000000003");
+		UUID someoneElse = UUID.fromString("00000000-0000-0000-0000-000000000004");
+
+		mockMvc.perform(get("/api/organizations/{id}", organizationId)
+				.param("actorId", someoneElse.toString())
+				.with(signedInAs(signedIn)))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/organizations/{id}/members", organizationId)
+				.param("actorId", someoneElse.toString())
+				.with(signedInAs(signedIn)))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/organizations").with(signedInAs(signedIn)))
+				.andExpect(status().isOk());
+
+		verify(organizationService).findById(signedIn, organizationId);
+		verify(appUserService).findByOrganization(signedIn, organizationId);
+		verify(organizationService).findAll(signedIn);
+	}
+
+	@Test
+	void refusesToCreateABareStartupOnTheServiceCredentials() throws Exception {
+		mockMvc.perform(post("/api/organizations")
+				.with(user("test-user"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"Girişim Merkezi\"}"))
+				.andExpect(status().isForbidden());
+
+		verifyNoInteractions(organizationService);
+	}
+
+	// The browser names nobody: a body without actorId is the signed-in caller's.
+	@Test
+	void takesTheCallerFromTheSessionWhenTheBodyNamesNobody() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000222");
+		UUID signedIn = UUID.fromString("00000000-0000-0000-0000-000000000003");
+
+		mockMvc.perform(post("/api/organizations/{id}/invite-code", organizationId)
+				.with(signedInAs(signedIn))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(post("/api/organizations/{id}/members", organizationId)
+				.with(signedInAs(signedIn))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"fullName\":\"Ada Yılmaz\",\"email\":\"ada@dongu.co\"}"))
+				.andExpect(status().isCreated());
+
+		verify(organizationService).regenerateInviteCode(organizationId, signedIn);
+		verify(appUserService).addOrganizationMember(eq(organizationId),
+				argThat(request -> signedIn.equals(request.actorId())));
+	}
+
+	// Signed in to Spring, but not as an account (no session cookie or Firebase account): nobody to check.
+	@Test
+	void readingStartupsNeedsAnAccountSession() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000222");
+		mockMvc.perform(get("/api/organizations").with(user("test-user"))).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/organizations/{id}", organizationId).with(user("test-user")))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/organizations/{id}/members", organizationId).with(user("test-user")))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(organizationService, appUserService);
 	}
 }

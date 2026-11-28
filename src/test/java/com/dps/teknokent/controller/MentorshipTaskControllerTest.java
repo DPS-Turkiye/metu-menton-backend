@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -53,17 +54,17 @@ class MentorshipTaskControllerTest {
 	}
 
 	@Test
-	void serviceCredentialsMustNameTheActor() throws Exception {
-		mvc.perform(get(URL + "/task-assignees").with(user("service"))).andExpect(status().isBadRequest());
+	void theAssigneesNeedAnAccountSession() throws Exception {
+		mvc.perform(get(URL + "/task-assignees").with(user("service"))).andExpect(status().isUnauthorized());
 		verifyNoInteractions(tasks);
 	}
 
 	@Test
-	void theProxyActorScopesBothAssigneeReadsAndCreation() throws Exception {
+	void theSignedInMentorScopesBothAssigneeReadsAndCreation() throws Exception {
 		when(tasks.assignees(MENTOR, REQUEST)).thenReturn(List.of());
-		mvc.perform(get(URL + "/task-assignees").param("actorId", MENTOR.toString()).with(user("service")))
+		mvc.perform(get(URL + "/task-assignees").with(signedInAs(MENTOR)))
 				.andExpect(status().isOk());
-		mvc.perform(post(URL + "/tasks").param("actorId", MENTOR.toString()).with(user("service"))
+		mvc.perform(post(URL + "/tasks").with(signedInAs(MENTOR))
 				.contentType(MediaType.APPLICATION_JSON).content(body("Task")))
 				.andExpect(status().isCreated());
 		verify(tasks).assignees(MENTOR, REQUEST);
@@ -85,7 +86,7 @@ class MentorshipTaskControllerTest {
 	@Test
 	void emptyAndOverlongTitlesAreRejectedBeforeTheService() throws Exception {
 		for (String title : List.of("   ", "x".repeat(256))) {
-			mvc.perform(post(URL + "/tasks").param("actorId", MENTOR.toString()).with(user("service"))
+			mvc.perform(post(URL + "/tasks").with(signedInAs(MENTOR))
 					.contentType(MediaType.APPLICATION_JSON).content(body(title)))
 					.andExpect(status().isBadRequest());
 		}

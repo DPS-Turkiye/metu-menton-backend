@@ -94,16 +94,16 @@ class AuthRegistrationControllerTest {
 	@Test
 	void programEligibilityNeedsAFirebaseSignIn() throws Exception {
 		mockMvc.perform(get("/api/auth/register/program-eligibility").param("programId", ISKUR_ID.toString())
-				.with(user("proxy").roles("ADMIN")))
+				.with(user("someone").roles("ADMIN")))
 				.andExpect(status().isForbidden());
 		verifyNoInteractions(programEligibilityService);
 	}
 
-	// On the service credentials there is no Firebase login to bind, so the row could be claimed by its address later.
+	// Without a Firebase login there is nothing to bind, so the row could be claimed by its address later.
 	@Test
-	void refusesRegistrationOnTheServiceCredentials() throws Exception {
+	void refusesRegistrationWithoutAFirebaseLogin() throws Exception {
 		mockMvc.perform(post("/api/auth/register/founder")
-				.with(user("proxy").roles("ADMIN"))
+				.with(user("someone").roles("ADMIN"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{

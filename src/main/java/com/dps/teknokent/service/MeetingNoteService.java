@@ -29,9 +29,8 @@ import com.dps.teknokent.util.TextUtils;
 import lombok.RequiredArgsConstructor;
 
 /**
- * A meeting's shared note and to-do list. The organizationId every call names is the team's startup: on the proxy's
- * service credentials it comes from the session and is all the proxy sends, while a caller who is named (always, on a
- * bearer token) must also take part in the meeting, so nobody reaches another team's notes by naming its startup.
+ * A meeting's shared note and to-do list. The organizationId a call may name is the team's startup; the caller must
+ * also take part in the meeting, so nobody reaches another team's notes by naming its startup.
  */
 @Service
 @RequiredArgsConstructor
@@ -44,13 +43,9 @@ public class MeetingNoteService {
 	private final MeetingTodoRepository meetingTodoRepository;
 	private final MeetingRealtimePublisher realtimePublisher;
 
-	/**
-	 * The note's last saved snapshot.
-	 *
-	 * @param callerId who reads; null only on the proxy's service credentials when it names nobody
-	 */
+	/** The note's last saved snapshot. */
 	@Transactional(readOnly = true)
-	public MeetingNoteResponse findNote(UUID meetingId, UUID organizationId, @Nullable UUID callerId) {
+	public MeetingNoteResponse findNote(UUID meetingId, @Nullable UUID organizationId, UUID callerId) {
 		Meeting meeting = requireMeetingInOrganization(meetingId, organizationId, callerId);
 		return MeetingNoteResponse.fromEntity(meetingNoteRepository.findByMeetingId(meeting.getId())
 				.orElseGet(() -> MeetingNote.emptyFor(meeting)));
@@ -62,7 +57,7 @@ public class MeetingNoteService {
 	 */
 	@Transactional
 	public MeetingNoteResponse updateNote(UUID meetingId, UUID authorId, UpdateMeetingNoteRequest request) {
-		Meeting meeting = requireMeetingInOrganization(meetingId, request.organizationId(), null);
+		Meeting meeting = requireMeetingInOrganization(meetingId, request.organizationId(), authorId);
 		AppUser author = requireParticipant(meeting, authorId);
 		MeetingNote note = requireNote(meeting);
 
@@ -73,20 +68,17 @@ public class MeetingNoteService {
 		return MeetingNoteResponse.fromEntity(meetingNoteRepository.saveAndFlush(note));
 	}
 
-	/**
-	 * The meeting's to-do list in order.
-	 *
-	 * @param callerId who reads; null only on the proxy's service credentials when it names nobody
-	 */
+	/** The meeting's to-do list in order. */
 	@Transactional(readOnly = true)
-	public List<MeetingTodoResponse> findTodos(UUID meetingId, UUID organizationId, @Nullable UUID callerId) {
+	public List<MeetingTodoResponse> findTodos(UUID meetingId, @Nullable UUID organizationId,
+			UUID callerId) {
 		requireMeetingInOrganization(meetingId, organizationId, callerId);
 		return todoResponses(meetingId);
 	}
 
 	@Transactional
 	public List<MeetingTodoResponse> createTodo(UUID meetingId, UUID authorId, CreateMeetingTodoRequest request) {
-		Meeting meeting = requireMeetingInOrganization(meetingId, request.organizationId(), null);
+		Meeting meeting = requireMeetingInOrganization(meetingId, request.organizationId(), authorId);
 		AppUser author = requireParticipant(meeting, authorId);
 		int displayOrder = (int) meetingTodoRepository.countByMeetingId(meetingId);
 		meetingTodoRepository.saveAndFlush(MeetingTodo.of(
@@ -97,14 +89,10 @@ public class MeetingNoteService {
 		return publishTodos(meetingId);
 	}
 
-	/**
-	 * Renames a to-do or ticks it off.
-	 *
-	 * @param callerId who changes it; null only on the proxy's service credentials when it names nobody
-	 */
+	/** Renames a to-do or ticks it off. */
 	@Transactional
 	public List<MeetingTodoResponse> updateTodo(
-			UUID meetingId, UUID todoId, @Nullable UUID callerId, UpdateMeetingTodoRequest request) {
+			UUID meetingId, UUID todoId, UUID callerId, UpdateMeetingTodoRequest request) {
 		requireMeetingInOrganization(meetingId, request.organizationId(), callerId);
 		MeetingTodo todo = requireTodo(meetingId, todoId);
 
@@ -120,14 +108,10 @@ public class MeetingNoteService {
 		return publishTodos(meetingId);
 	}
 
-	/**
-	 * Removes a to-do.
-	 *
-	 * @param callerId who deletes it; null only on the proxy's service credentials when it names nobody
-	 */
+	/** Removes a to-do. */
 	@Transactional
-	public List<MeetingTodoResponse> deleteTodo(UUID meetingId, UUID todoId, UUID organizationId,
-			@Nullable UUID callerId) {
+	public List<MeetingTodoResponse> deleteTodo(UUID meetingId, UUID todoId, @Nullable UUID organizationId,
+			UUID callerId) {
 		requireMeetingInOrganization(meetingId, organizationId, callerId);
 		meetingTodoRepository.delete(requireTodo(meetingId, todoId));
 		meetingTodoRepository.flush();
@@ -208,14 +192,14 @@ public class MeetingNoteService {
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting todo not found: " + todoId));
 	}
 
-	private Meeting requireMeetingInOrganization(UUID meetingId, UUID organizationId, @Nullable UUID callerId) {
+	// The caller may leave the startup out: being in the meeting is what lets them in.
+	private Meeting requireMeetingInOrganization(UUID meetingId, @Nullable UUID organizationId,
+			UUID callerId) {
 		Meeting meeting = domainLookupService.requireMeeting(meetingId);
-		if (!meeting.getOrganization().getId().equals(organizationId)) {
+		if (organizationId != null && !meeting.getOrganization().getId().equals(organizationId)) {
 			throw new ResourceNotFoundException("Meeting not found: " + meetingId);
 		}
-		if (callerId != null) {
-			requireParticipant(meeting, callerId);
-		}
+		requireParticipant(meeting, callerId);
 		return meeting;
 	}
 

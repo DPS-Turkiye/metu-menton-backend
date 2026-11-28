@@ -53,7 +53,7 @@ Outside Java:
 ## Rules
 
 1. **Controllers have no business logic.** A controller method resolves the caller, calls one service and returns what it gives. A rule, a permission check or a query belongs in a service.
-2. **Who is acting comes from the session.** Use `CurrentActor.resolve(...)`. A verified bearer token always wins; an id sent in the request is trusted only on the frontend's service credentials. Never treat an id from the request as the caller.
+2. **Who is acting comes from the session.** Use `CurrentActor.resolve(...)`: it is the signed-in account (session cookie or Firebase token), and there is no service credential that may name someone else. Never treat an id from the request as the caller; an id in a path or body only says which of the caller's things is meant, and the service checks the caller may reach it.
 3. **Dependencies come through the constructor.** No `@Autowired` fields. A class with a second constructor for tests (for a `Clock`, for example) marks the one Spring uses with `@Autowired`.
 4. **Errors are the shared exceptions.** Throw `ResourceNotFoundException` (404), `InvalidRequestException` (400) or `ConflictException` (409); for any other status (403, 502, 503) throw `ResponseStatusException` with a translated reason. `GlobalExceptionHandler` turns them all into the JSON the frontend expects. Do not build error responses or catch `Exception` in a controller.
 5. **Time has a zone.** A moment is an `Instant`. "Today" is `LocalDate.now(MeetingSlotTimes.APP_ZONE)`, never `LocalDate.now()`: the servers run in UTC and the users are in Turkey. A class whose rules depend on the time takes a `Clock`.

@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
+/**
+ * The caller is always the signed-in account: the ids in a body or query that name the requester, the mentor or the
+ * {@code actorId} are ignored, and a client may leave them out. The service checks that the caller takes part in the
+ * request (or is its startup's staff).
+ */
 @RestController
 @RequestMapping("/api/mentorship-requests")
 @RequiredArgsConstructor
@@ -53,8 +59,10 @@ public class MentorshipRequestController {
 	public List<MentorshipRequestResponse> findAll(
 			@RequestParam(required = false) UUID requesterId,
 			@RequestParam(required = false) UUID mentorId,
-			@RequestParam(required = false) UUID organizationId) {
-		return mentorshipRequestService.findAll(requesterId, mentorId, organizationId);
+			@RequestParam(required = false) UUID organizationId,
+			@RequestParam(required = false) UUID actorId) {
+		return mentorshipRequestService.findAll(CurrentActor.resolve(actorId), requesterId, mentorId,
+				organizationId);
 	}
 
 	@GetMapping(params = "tab")
@@ -62,8 +70,10 @@ public class MentorshipRequestController {
 			@RequestParam String tab,
 			@RequestParam(required = false) UUID mentorId,
 			@RequestParam(required = false) UUID organizationId,
+			@RequestParam(required = false) UUID actorId,
 			@PageableDefault(size = 7) Pageable pageable) {
 		return mentorshipRequestService.findWorkspacePage(
+				CurrentActor.resolve(actorId),
 				mentorId,
 				organizationId,
 				MentorshipWorkspaceTab.fromParam(tab),
@@ -71,42 +81,47 @@ public class MentorshipRequestController {
 	}
 
 	@GetMapping("/{id}")
-	public MentorshipRequestResponse findById(@PathVariable UUID id) {
-		return mentorshipRequestService.findById(id);
+	public MentorshipRequestResponse findById(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
+		return mentorshipRequestService.findById(id, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public MentorshipRequestResponse create(@Valid @RequestBody CreateMentorshipRequestSubmission request) {
-		return mentorshipRequestService.create(request);
+		return mentorshipRequestService.submit(CurrentActor.resolve(request.requesterId()), request);
 	}
 
 	@PatchMapping("/{id}/decision")
 	public MentorshipRequestResponse decide(
 			@PathVariable UUID id,
 			@Valid @RequestBody DecideMentorshipRequest decision) {
-		return mentorshipRequestService.decide(id, decision);
+		return mentorshipRequestService.decide(id, new DecideMentorshipRequest(
+				CurrentActor.resolve(decision.mentorId()), decision.status(), decision.message(),
+				decision.requestedDocuments()));
 	}
 
 	@PatchMapping("/{id}/accept-proposal")
 	public MentorshipRequestResponse acceptProposedSlot(
 			@PathVariable UUID id,
 			@Valid @RequestBody AcceptProposedSlotRequest acceptance) {
-		return mentorshipRequestService.acceptProposedSlot(id, acceptance);
+		return mentorshipRequestService.acceptProposedSlot(id, new AcceptProposedSlotRequest(
+				CurrentActor.resolve(acceptance.requesterId()), acceptance.selectedSlot()));
 	}
 
 	@PostMapping("/{id}/messages")
 	public MentorshipRequestResponse reply(
 			@PathVariable UUID id,
 			@Valid @RequestBody ReplyToMentorshipRequest reply) {
-		return mentorshipRequestService.reply(id, reply);
+		return mentorshipRequestService.reply(id, new ReplyToMentorshipRequest(
+				CurrentActor.resolve(reply.requesterId()), reply.message()));
 	}
 
 	@PostMapping("/{id}/mentor-messages")
 	public MentorshipRequestResponse postMentorMessage(
 			@PathVariable UUID id,
 			@Valid @RequestBody PostMentorMessageRequest request) {
-		return mentorshipRequestService.postMentorMessage(id, request);
+		return mentorshipRequestService.postMentorMessage(id, new PostMentorMessageRequest(
+				CurrentActor.resolve(request.mentorId()), request.message()));
 	}
 
 	@PatchMapping("/{id}/planned-sessions")
@@ -117,23 +132,27 @@ public class MentorshipRequestController {
 				CurrentActor.resolve(request.mentorId()), request.plannedSessionCount()));
 	}
 
+	/** The body may be left out: the reader is the signed-in caller. */
 	@PostMapping("/{id}/read")
 	public MentorshipRequestResponse markRead(
 			@PathVariable UUID id,
-			@Valid @RequestBody ActorRequest request) {
-		return mentorshipRequestService.markRead(id, CurrentActor.resolve(request.actorId()));
+			@RequestBody(required = false) @Nullable ActorRequest request) {
+		return mentorshipRequestService.markRead(id, CurrentActor.resolve(request == null ? null : request.actorId()));
 	}
 
 	@PatchMapping("/{id}/withdrawal")
 	public MentorshipRequestResponse withdraw(
 			@PathVariable UUID id,
-			@Valid @RequestBody WithdrawMentorshipRequest withdrawal) {
-		return mentorshipRequestService.withdraw(id, withdrawal);
+			@RequestBody(required = false) @Nullable WithdrawMentorshipRequest withdrawal) {
+		return mentorshipRequestService.withdraw(id, new WithdrawMentorshipRequest(
+				CurrentActor.resolve(withdrawal == null ? null : withdrawal.requesterId())));
 	}
 
 	@GetMapping("/{id}/availability")
-	public List<MentorAvailabilitySlotResponse> findAvailability(@PathVariable UUID id) {
-		return mentorshipRequestService.findAvailability(id);
+	public List<MentorAvailabilitySlotResponse> findAvailability(
+			@PathVariable UUID id,
+			@RequestParam(required = false) UUID actorId) {
+		return mentorshipRequestService.findAvailability(id, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping("/{id}/meeting")
@@ -141,17 +160,20 @@ public class MentorshipRequestController {
 	public MeetingResponse scheduleMeeting(
 			@PathVariable UUID id,
 			@Valid @RequestBody ScheduleMentorshipRequest request) {
-		return mentorshipRequestService.scheduleMeeting(id, request);
+		return mentorshipRequestService.scheduleMeeting(id, new ScheduleMentorshipRequest(
+				CurrentActor.resolve(request.requesterId()), request.slotId()));
 	}
 
 	@GetMapping("/{id}/alternatives")
-	public List<MentorProfileResponse> findAlternatives(@PathVariable UUID id) {
-		return mentorshipRequestService.findAlternatives(id);
+	public List<MentorProfileResponse> findAlternatives(
+			@PathVariable UUID id,
+			@RequestParam(required = false) UUID actorId) {
+		return mentorshipRequestService.findAlternatives(id, CurrentActor.resolve(actorId));
 	}
 
 	@GetMapping("/{id}/meetings")
-	public List<MeetingResponse> findMeetings(@PathVariable UUID id) {
-		return meetingService.findTimelineForRequest(id);
+	public List<MeetingResponse> findMeetings(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
+		return meetingService.findTimelineForRequest(id, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping("/{id}/meetings")
@@ -159,6 +181,6 @@ public class MentorshipRequestController {
 	public MeetingResponse logMeeting(
 			@PathVariable UUID id,
 			@Valid @RequestBody LogMeetingRequest request) {
-		return meetingService.logMeeting(id, request);
+		return meetingService.logMeeting(id, request.withMentor(CurrentActor.resolve(request.mentorId())));
 	}
 }

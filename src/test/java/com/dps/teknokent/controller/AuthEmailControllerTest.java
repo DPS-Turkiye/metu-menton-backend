@@ -44,21 +44,15 @@ class AuthEmailControllerTest {
 
 	@Test
 	void sendsNoVerificationMailWithoutAFirebaseSignIn() throws Exception {
-		mockMvc.perform(post("/api/auth/register/verification-email").with(user("proxy")))
+		mockMvc.perform(post("/api/auth/register/verification-email").with(user("someone")))
 				.andExpect(status().isForbidden());
 
 		verifyNoInteractions(authEmailService);
 	}
 
 	@Test
-	void takesAPasswordResetOnlyThroughTheProxyLogin() throws Exception {
+	void takesAPasswordResetSignedOut() throws Exception {
 		mockMvc.perform(post("/api/auth/password-reset")
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"email\": \"mentor@metu.edu.tr\"}"))
-				.andExpect(status().isUnauthorized());
-
-		mockMvc.perform(post("/api/auth/password-reset")
-				.with(user("proxy"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"email\": \"mentor@metu.edu.tr\"}"))
 				.andExpect(status().isNoContent());
@@ -69,7 +63,7 @@ class AuthEmailControllerTest {
 	@Test
 	void refusesAResetForSomethingThatIsNotAnAddress() throws Exception {
 		mockMvc.perform(post("/api/auth/password-reset")
-				.with(user("proxy"))
+				.with(user("someone"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"email\": \"not-an-address\"}"))
 				.andExpect(status().isBadRequest());

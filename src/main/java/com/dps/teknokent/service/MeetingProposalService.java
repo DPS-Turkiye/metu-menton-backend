@@ -292,7 +292,7 @@ public class MeetingProposalService {
 			proposal.setMeetingId(replaced.getId());
 		} else {
 			String agenda = proposal.getAgenda() == null ? "Mentorluk görüşmesi" : proposal.getAgenda();
-			proposal.setMeetingId(meetingService.create(new CreateMeetingRequest(
+			proposal.setMeetingId(meetingService.createSettled(new CreateMeetingRequest(
 					proposal.getOrganization().getId(),
 					proposal.getMentor().getId(),
 					proposal.getScheduledAt(),

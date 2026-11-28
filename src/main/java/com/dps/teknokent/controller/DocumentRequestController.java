@@ -38,8 +38,10 @@ public class DocumentRequestController {
 	public List<DocumentRequestItemResponse> list(
 			@RequestParam(required = false) UUID mentorshipRequestId,
 			@RequestParam(required = false) UUID meetingId,
-			@RequestParam(required = false) UUID mentorshipId) {
-		return documentRequestService.list(mentorshipRequestId, meetingId, mentorshipId);
+			@RequestParam(required = false) UUID mentorshipId,
+			@RequestParam(required = false) UUID actorId) {
+		return documentRequestService.list(CurrentActor.resolve(actorId), mentorshipRequestId, meetingId,
+				mentorshipId);
 	}
 
 	@PutMapping

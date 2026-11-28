@@ -30,23 +30,27 @@ class MeetingNoteDocumentServiceTest {
 	@Mock
 	private MeetingRoomAccessService meetingRoomAccessService;
 	@Mock
+	private DomainLookupService domainLookupService;
+	@Mock
 	private MeetingNoteDocumentStore documentStore;
 	@Mock
 	private MeetingRealtimePublisher realtimePublisher;
 
 	private final UUID meetingId = UUID.fromString("00000000-0000-0000-0000-000000000301");
 	private final UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+	private final UUID callerId = UUID.fromString("00000000-0000-0000-0000-000000000201");
 
 	private MeetingNoteDocumentService service() {
-		return new MeetingNoteDocumentService(meetingRoomAccessService, documentStore, realtimePublisher);
+		return new MeetingNoteDocumentService(meetingRoomAccessService, domainLookupService, documentStore,
+				realtimePublisher);
 	}
 
 	@Test
 	void returnsTheLiveStateWithoutHandingOutSeedRights() {
-		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, null)).thenReturn(true);
+		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, callerId)).thenReturn(true);
 		when(documentStore.findState(meetingId)).thenReturn(Optional.of("AQID"));
 
-		MeetingNoteDocumentResponse response = service().findDocument(meetingId, organizationId, null);
+		MeetingNoteDocumentResponse response = service().findDocument(meetingId, organizationId, callerId);
 
 		assertThat(response.state()).isEqualTo("AQID");
 		assertThat(response.seedFromSnapshot()).isFalse();
@@ -55,19 +59,19 @@ class MeetingNoteDocumentServiceTest {
 
 	@Test
 	void letsOnlyTheFirstClientSeedAnEmptyDocument() {
-		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, null)).thenReturn(true);
+		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, callerId)).thenReturn(true);
 		when(documentStore.findState(meetingId)).thenReturn(Optional.empty());
 		when(documentStore.claimSeed(meetingId)).thenReturn(true, false);
 
-		assertThat(service().findDocument(meetingId, organizationId, null).seedFromSnapshot()).isTrue();
-		assertThat(service().findDocument(meetingId, organizationId, null).seedFromSnapshot()).isFalse();
+		assertThat(service().findDocument(meetingId, organizationId, callerId).seedFromSnapshot()).isTrue();
+		assertThat(service().findDocument(meetingId, organizationId, callerId).seedFromSnapshot()).isFalse();
 	}
 
 	@Test
 	void hidesDocumentsThatBelongToAnotherOrganization() {
-		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, null)).thenReturn(false);
+		when(meetingRoomAccessService.isMeetingVisibleTo(meetingId, organizationId, callerId)).thenReturn(false);
 
-		assertThatThrownBy(() -> service().findDocument(meetingId, organizationId, null))
+		assertThatThrownBy(() -> service().findDocument(meetingId, organizationId, callerId))
 				.isInstanceOf(ResourceNotFoundException.class);
 	}
 

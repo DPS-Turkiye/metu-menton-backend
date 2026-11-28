@@ -50,8 +50,6 @@ import tools.jackson.databind.node.ObjectNode;
 @RequiredArgsConstructor
 public class ProfileAnalysisService {
 
-	private static final UUID DEFAULT_ORGANIZATION_ID = UUID.fromString("10000000-0000-0000-0000-000000000001");
-
 	private final ProfileAnalysisRepository profileAnalysisRepository;
 	private final OrganizationRepository organizationRepository;
 	private final AppUserRepository appUserRepository;
@@ -62,38 +60,61 @@ public class ProfileAnalysisService {
 	private final JsonUtils jsonUtils;
 	private final AiFeatures aiFeatures;
 	private final DataProcessingConsentService consents;
+	private final StartupAccessService startupAccessService;
 
 	/**
-	 * Same as {@link #parse} but with the organization taken from the signed-in
-	 * account rather than a request parameter.
-	 *
-	 * <p>The browser now posts here directly, because the frontend's own edge
-	 * blocks bodies over ~8KB on its proxy routes. That turns {@code
-	 * organizationId} from a value the proxy injected out of the session cookie
-	 * into one the caller sets freely, and {@link #parse} falls back to a real
-	 * seeded organization when it is absent — so a signed-in user could file a CV
-	 * under someone else's startup and feed it into their matching. Resolving it
-	 * from the principal closes that. {@code appUserId} stays a parameter because
-	 * a founder may upload for a team member, and requireMemberOfOrganization
-	 * already confines that to their own organization.
+	 * Parses a CV into a profile analysis filed under the signed-in caller's own startup, never one the request
+	 * names: the browser posts here directly, so a named organization would let anyone file a CV under someone else's
+	 * startup and feed it into their matching. {@code appUserId} stays a parameter because a founder may upload for a
+	 * team member, and requireMemberOfOrganization confines that to their own organization.
 	 */
 	public ProfileAnalysisResponse parseForCaller(
 			UUID callerUserId, UUID appUserId, ProfileType profileType, ConsentAnswer consent, String ocrMode,
 			MultipartFile file) {
+		return parse(organizationOf(callerUserId), appUserId, profileType, consent, ocrMode, file);
+	}
+
+	/** {@link #createManual} under the signed-in caller's own startup, for the same reason as parseForCaller. */
+	public ProfileAnalysisResponse createManualForCaller(UUID callerUserId, @Nullable UUID appUserId,
+			CreateManualProfileRequest request) {
+		return createManual(organizationOf(callerUserId), appUserId, request);
+	}
+
+	/**
+	 * {@link #findLatest} of the signed-in caller's own startup: the organization is never an input, so nobody reads
+	 * another startup's analysis (or a CV read into one) by naming it. {@code appUserId} must be on that team.
+	 */
+	public ProfileAnalysisResponse findLatestForCaller(UUID callerUserId, @Nullable UUID appUserId) {
+		return findLatest(organizationOf(callerUserId), appUserId);
+	}
+
+	/**
+	 * {@link #findLatestConfirmedStartup} for a signed-in caller: their own startup when none is named, otherwise a
+	 * startup they may see (its team, its staff, or a mentor working with it).
+	 */
+	public ProfileAnalysisResponse findLatestConfirmedStartupFor(UUID callerUserId, @Nullable UUID organizationId) {
+		if (organizationId == null) {
+			return findLatestConfirmedStartup(organizationOf(callerUserId));
+		}
+		startupAccessService.requireTeamStaffOrMentor(callerUserId, organizationId);
+		return findLatestConfirmedStartup(organizationId);
+	}
+
+	/** The signed-in caller's startup; a caller without one has no profile analysis to read or write. */
+	private UUID organizationOf(UUID callerUserId) {
 		AppUser caller = appUserRepository.findById(callerUserId)
 				.orElseThrow(() -> new ResourceNotFoundException("User not found: " + callerUserId));
 		if (caller.getOrganization() == null) {
 			throw new InvalidRequestException("This account has no organization to file a profile under.");
 		}
-		return parse(caller.getOrganization().getId(), appUserId, profileType, consent, ocrMode, file);
+		return caller.getOrganization().getId();
 	}
 
-	public ProfileAnalysisResponse parse(
-			UUID organizationId, UUID appUserId, ProfileType profileType, ConsentAnswer consent, String ocrMode,
-			MultipartFile file) {
+	private ProfileAnalysisResponse parse(
+			UUID resolvedOrganizationId, UUID appUserId, ProfileType profileType, ConsentAnswer consent,
+			String ocrMode, MultipartFile file) {
 		// Before anything is stored: a refused parse must not leave the PDF behind.
 		aiFeatures.require(AiFeature.PROFILE_PARSING);
-		UUID resolvedOrganizationId = organizationId == null ? DEFAULT_ORGANIZATION_ID : organizationId;
 		validateProfileType(profileType);
 		OcrMode mode = parseOcrMode(ocrMode);
 		consent.requireAccepted();
@@ -133,13 +154,11 @@ public class ProfileAnalysisService {
 	 * Parses a CV and returns the structured profile <strong>without persisting
 	 * anything</strong> — no stored document, no profile_analysis row.
 	 *
-	 * <p>That is the point rather than an optimisation. {@link #parse} scopes both
-	 * writes to an organization and falls back to {@code DEFAULT_ORGANIZATION_ID},
-	 * which is a real seeded organization: calling it during signup would file a
-	 * stranger's CV under someone else's startup and feed it into matching. A
-	 * signing-up founder has no organization yet, and neither does a mentor, so
-	 * the only safe answer is to persist nothing and let the caller decide what
-	 * to keep. The CV itself is uploaded separately through POST /api/documents.
+	 * <p>That is the point rather than an optimisation. {@link #parseForCaller}
+	 * files both writes under the caller's startup, and a signing-up founder has
+	 * no organization yet, and neither does a mentor, so the only safe answer is
+	 * to persist nothing and let the caller decide what to keep. The CV itself is
+	 * uploaded separately through POST /api/documents.
 	 */
 	public Map<String, Object> parsePreview(ProfileType profileType, ConsentAnswer consent, String ocrMode,
 			MultipartFile file) {
@@ -157,7 +176,7 @@ public class ProfileAnalysisService {
 	 * sending the file again. Persists nothing, like the upload version.
 	 */
 	public Map<String, Object> parseStoredCvPreview(
-			@Nullable UUID callerUserId, UUID documentId, ProfileType profileType, ConsentAnswer consent,
+			UUID callerUserId, UUID documentId, ProfileType profileType, ConsentAnswer consent,
 			String ocrMode) {
 		aiFeatures.require(AiFeature.PROFILE_PARSING);
 		OcrMode mode = parseOcrMode(ocrMode);
@@ -204,9 +223,12 @@ public class ProfileAnalysisService {
 		}
 	}
 
-	public ProfileAnalysisResponse createManual(@Nullable UUID organizationId, @Nullable UUID appUserId,
+	/**
+	 * A profile filled in by hand, filed under {@code resolvedOrganizationId}: the caller's own startup, which the
+	 * calling code has already taken from the signed-in account.
+	 */
+	public ProfileAnalysisResponse createManual(UUID resolvedOrganizationId, @Nullable UUID appUserId,
 			CreateManualProfileRequest request) {
-		UUID resolvedOrganizationId = organizationId == null ? DEFAULT_ORGANIZATION_ID : organizationId;
 		validateProfileType(request.profileType());
 		if (!organizationRepository.existsById(resolvedOrganizationId)) {
 			throw new ResourceNotFoundException("Organization not found.");
@@ -228,16 +250,15 @@ public class ProfileAnalysisService {
 		return ProfileAnalysisResponse.fromEntity(profileAnalysisRepository.save(analysis));
 	}
 
-	public ProfileAnalysisResponse findLatest(UUID organizationId, UUID appUserId) {
-		UUID resolvedOrganizationId = organizationId == null ? DEFAULT_ORGANIZATION_ID : organizationId;
+	private ProfileAnalysisResponse findLatest(UUID organizationId, @Nullable UUID appUserId) {
 		if (appUserId != null) {
-			requireMemberOfOrganization(appUserId, resolvedOrganizationId);
+			requireMemberOfOrganization(appUserId, organizationId);
 			return profileAnalysisRepository.findFirstByAppUserIdOrderByCreatedAtDesc(appUserId)
 					.map(ProfileAnalysisResponse::fromEntity)
 					.orElseThrow(() -> new ResourceNotFoundException("No parsed profile was found."));
 		}
 		return profileAnalysisRepository
-				.findFirstByOrganizationIdAndAppUserIdIsNullOrderByCreatedAtDesc(resolvedOrganizationId)
+				.findFirstByOrganizationIdAndAppUserIdIsNullOrderByCreatedAtDesc(organizationId)
 				.map(ProfileAnalysisResponse::fromEntity)
 				.orElseThrow(() -> new ResourceNotFoundException("No parsed startup profile was found."));
 	}
@@ -253,11 +274,10 @@ public class ProfileAnalysisService {
 		}
 	}
 
-	public ProfileAnalysisResponse findLatestConfirmedStartup(UUID organizationId) {
-		UUID resolvedOrganizationId = organizationId == null ? DEFAULT_ORGANIZATION_ID : organizationId;
+	private ProfileAnalysisResponse findLatestConfirmedStartup(UUID organizationId) {
 		return profileAnalysisRepository
 				.findFirstByOrganizationIdAndAppUserIdIsNullAndProfileTypeAndStatusOrderByCreatedAtDesc(
-						resolvedOrganizationId, ProfileType.MENTEE, ProfileAnalysisStatus.CONFIRMED)
+						organizationId, ProfileType.MENTEE, ProfileAnalysisStatus.CONFIRMED)
 				.map(ProfileAnalysisResponse::fromEntity)
 				.orElseThrow(() -> new ResourceNotFoundException("No confirmed startup profile was found."));
 	}

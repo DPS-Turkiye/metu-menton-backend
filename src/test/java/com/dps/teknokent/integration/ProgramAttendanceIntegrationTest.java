@@ -1,8 +1,8 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -95,7 +95,7 @@ class ProgramAttendanceIntegrationTest {
 
 	@Test
 	void aParticipantSeesTheRunningWeekOfTheirProgram() throws Exception {
-		asProxy(get(MINE), founder)
+		asUser(get(MINE), founder)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.programId").value(program.getId().toString()))
 				.andExpect(jsonPath("$.state").value("OPEN"))
@@ -110,7 +110,7 @@ class ProgramAttendanceIntegrationTest {
 		checkIn(founder, 2).andExpect(status().isCreated())
 				.andExpect(jsonPath("$.state").value("CHECKED_IN"))
 				.andExpect(jsonPath("$.checkedInAt").exists());
-		asProxy(get(MINE), founder).andExpect(jsonPath("$.state").value("CHECKED_IN"));
+		asUser(get(MINE), founder).andExpect(jsonPath("$.state").value("CHECKED_IN"));
 
 		checkIn(founder, 2).andExpect(status().isConflict());
 		assertThat(attendanceRepository.findByProgramId(program.getId())).hasSize(1);
@@ -128,7 +128,7 @@ class ProgramAttendanceIntegrationTest {
 		Program later = program("Gelecek Program", admin, today.plusDays(3), today.plusDays(60));
 		AppUser early = user("Erken Katılımcı", UserRole.MENTEE, team("Erken Takım", later));
 
-		asProxy(get(MINE), early).andExpect(jsonPath("$.state").value("NOT_STARTED"));
+		asUser(get(MINE), early).andExpect(jsonPath("$.state").value("NOT_STARTED"));
 		checkIn(early, 1).andExpect(status().isConflict());
 		assertThat(attendanceRepository.findByProgramId(later.getId())).isEmpty();
 	}
@@ -152,13 +152,13 @@ class ProgramAttendanceIntegrationTest {
 	@Test
 	void onlyApprovedParticipantsCheckIn() throws Exception {
 		AppUser mentor = user("Leyla Aksoy", UserRole.MENTOR, null);
-		asProxy(get(MINE), mentor).andExpect(jsonPath("$.state").value("NO_PROGRAM"));
+		asUser(get(MINE), mentor).andExpect(jsonPath("$.state").value("NO_PROGRAM"));
 		checkIn(mentor, 2).andExpect(status().isForbidden());
 
 		teammate.setStatus(UserAccountStatus.PENDING);
 		userRepository.saveAndFlush(teammate);
 		checkIn(teammate, 2).andExpect(status().isForbidden());
-		asProxy(get(MINE), teammate).andExpect(status().isForbidden());
+		asUser(get(MINE), teammate).andExpect(status().isForbidden());
 		assertThat(attendanceRepository.findByProgramId(program.getId())).isEmpty();
 	}
 
@@ -176,7 +176,7 @@ class ProgramAttendanceIntegrationTest {
 	void theCoordinatorSeesEachWeekPerParticipantWithTheRate() throws Exception {
 		checkIn(founder, 2).andExpect(status().isCreated());
 
-		asProxy(get(REPORT, program.getId()), coordinator)
+		asUser(get(REPORT, program.getId()), coordinator)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.weeks.length()").value(2))
 				.andExpect(jsonPath("$.weeks[0].number").value(1))
@@ -201,39 +201,36 @@ class ProgramAttendanceIntegrationTest {
 		mockMvc.perform(get(REPORT, program.getId())
 				.param("from", secondWeek.toString())
 				.param("to", today.toString())
-				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.weeks.length()").value(1))
 				.andExpect(jsonPath("$.weeks[0].number").value(2));
 		mockMvc.perform(get(REPORT, program.getId())
 				.param("from", today.toString())
 				.param("to", today.minusDays(1).toString())
-				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isBadRequest());
 	}
 
 	@Test
 	void onlyTheProgramsCoordinatorsAndAdminsReadTheReport() throws Exception {
-		asProxy(get(REPORT, program.getId()), admin).andExpect(status().isOk());
-		asProxy(get(REPORT, program.getId()), otherCoordinator).andExpect(status().isForbidden());
-		asProxy(get(REPORT, program.getId()), founder).andExpect(status().isForbidden());
-		asProxy(get(REPORT + "/export", program.getId()), otherCoordinator).andExpect(status().isForbidden());
+		asUser(get(REPORT, program.getId()), admin).andExpect(status().isOk());
+		asUser(get(REPORT, program.getId()), otherCoordinator).andExpect(status().isForbidden());
+		asUser(get(REPORT, program.getId()), founder).andExpect(status().isForbidden());
+		asUser(get(REPORT + "/export", program.getId()), otherCoordinator).andExpect(status().isForbidden());
 	}
 
 	@Test
 	void exportsTheReportAsExcelOrCsv() throws Exception {
 		checkIn(founder, 2).andExpect(status().isCreated());
 
-		asProxy(get(REPORT + "/export", program.getId()), coordinator)
+		asUser(get(REPORT + "/export", program.getId()), coordinator)
 				.andExpect(status().isOk())
 				.andExpect(header().string("Content-Type",
 						"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
 		String csv = new String(mockMvc.perform(get(REPORT + "/export", program.getId())
 				.param("format", "CSV")
-				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
 		assertThat(csv).contains("Ad Soyad,E-posta,Takım,Hafta 1 (", "Hafta 2 (", "Katıldığı hafta");
@@ -248,9 +245,9 @@ class ProgramAttendanceIntegrationTest {
 		program.setStatus(ProgramStatus.COMPLETED);
 		programRepository.saveAndFlush(program);
 
-		asProxy(get(MINE), founder).andExpect(jsonPath("$.state").value("UNSCHEDULED"));
+		asUser(get(MINE), founder).andExpect(jsonPath("$.state").value("UNSCHEDULED"));
 		checkIn(teammate, 2).andExpect(status().isConflict());
-		asProxy(get(REPORT, program.getId()), coordinator)
+		asUser(get(REPORT, program.getId()), coordinator)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.weeks.length()").value(2))
 				.andExpect(jsonPath("$.weeks[1].checkedIn").value(1));
@@ -260,7 +257,7 @@ class ProgramAttendanceIntegrationTest {
 	void anUpcomingProgramHasAnEmptyReportNotAnError() throws Exception {
 		Program later = program("Gelecek Program", admin, today.plusDays(5), today.plusDays(60));
 
-		asProxy(get(REPORT, later.getId()), admin)
+		asUser(get(REPORT, later.getId()), admin)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.weeks.length()").value(0))
 				.andExpect(jsonPath("$.participants.length()").value(0));
@@ -282,7 +279,7 @@ class ProgramAttendanceIntegrationTest {
 		userRepository.saveAndFlush(teamless);
 
 		checkIn(student, 2).andExpect(status().isCreated());
-		asProxy(get(REPORT, program.getId()), coordinator)
+		asUser(get(REPORT, program.getId()), coordinator)
 				.andExpect(jsonPath("$.participants[?(@.name == 'Ayşe Yılmaz')].attended[1]").value(true))
 				.andExpect(jsonPath("$.participants[?(@.name == 'Ayşe Yılmaz')].teamName").value(
 						org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())))
@@ -306,7 +303,7 @@ class ProgramAttendanceIntegrationTest {
 		earlier.setCheckedInAt(Instant.now());
 		rows.saveAndFlush(earlier);
 
-		asProxy(get(REPORT, program.getId()), coordinator)
+		asUser(get(REPORT, program.getId()), coordinator)
 				.andExpect(jsonPath("$.weeks[0].participants").value(2))
 				.andExpect(jsonPath("$.weeks[0].rate").value(50))
 				.andExpect(jsonPath("$.weeks[1].participants").value(1))
@@ -322,23 +319,22 @@ class ProgramAttendanceIntegrationTest {
 
 		String csv = new String(mockMvc.perform(get(REPORT + "/export", program.getId())
 				.param("format", "CSV")
-				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
 		assertThat(csv).contains("\"'=HYPERLINK(\"\"x\"\")\"");
 	}
 
 	private ResultActions checkIn(AppUser actor, int week) throws Exception {
 		return mockMvc.perform(post(MINE)
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"actorId\":\"" + actor.getId() + "\",\"week\":" + week + "}"));
+				.content("{\"week\":" + week + "}"));
 	}
 
-	private ResultActions asProxy(
+	private ResultActions asUser(
 			org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, AppUser actor)
 			throws Exception {
-		return mockMvc.perform(request.param("actorId", actor.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(request.with(signedInAs(actor)));
 	}
 
 	private AppUser user(String name, UserRole role, Organization organization) {

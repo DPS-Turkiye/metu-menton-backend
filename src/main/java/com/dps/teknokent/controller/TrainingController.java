@@ -27,7 +27,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-/** Reached through the Next.js proxy on the service credentials, with the caller taken from its session. */
+/**
+ * The browser calls these on the caller's own session; the student side is always the caller's own training, and
+ * the editor is the program's coordinators' (and admins').
+ */
 @RestController
 @RequiredArgsConstructor
 @Tag(name = "Training")

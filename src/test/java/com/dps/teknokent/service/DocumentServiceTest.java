@@ -536,14 +536,6 @@ class DocumentServiceTest {
 	}
 
 	@Test
-	void rejectsAnUploadWithoutASignedInUser() {
-		assertThatThrownBy(() -> documentService.storeForUser(null, "cv", pdfFile(), null))
-				.isInstanceOf(InvalidRequestException.class)
-				.hasMessageContaining("signed-in user");
-		verifyNoInteractions(appUserRepository, objectStorage, storedDocumentRepository);
-	}
-
-	@Test
 	void reportsAnUploaderWhoDoesNotExist() {
 		UUID userId = UUID.randomUUID();
 		when(appUserRepository.findById(userId)).thenReturn(Optional.empty());
@@ -650,14 +642,6 @@ class DocumentServiceTest {
 		verify(objectStorage).delete(lowerId.getS3Key());
 		verify(objectStorage).delete(saved.get().getS3Key());
 		verify(objectStorage, never()).delete(greaterId.getS3Key());
-	}
-
-	@Test
-	void rejectsReadingACvWithoutASignedInUser() {
-		assertThatThrownBy(() -> documentService.readOwnCv(null, UUID.randomUUID()))
-				.isInstanceOf(InvalidRequestException.class)
-				.hasMessageContaining("signed-in user");
-		verifyNoInteractions(storedDocumentRepository, objectStorage);
 	}
 
 	@Test

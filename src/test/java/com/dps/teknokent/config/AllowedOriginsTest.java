@@ -24,9 +24,20 @@ class AllowedOriginsTest {
 				.filter(line -> line.contains("_ALLOWED_ORIGINS="))
 				.toList();
 
-		assertThat(originLines).hasSize(2);
+		assertThat(originLines).hasSize(3);
 		assertThat(exampleLines).hasSize(2);
 		assertThat(originLines).noneMatch(line -> line.contains("*"));
 		assertThat(exampleLines).noneMatch(line -> line.contains("*"));
+	}
+
+	// Only the dev and local profiles default the frontend to localhost; a server must say where its frontend is.
+	@Test
+	void theFrontendsOriginsHaveALocalhostDefaultForDevAndLocalOnly() throws Exception {
+		String[] documents = Files.readString(Path.of("src/main/resources/application.yml")).split("\n---\n");
+
+		assertThat(documents).hasSize(2);
+		assertThat(documents[0]).contains("allowed-origins: ${BROWSER_ALLOWED_ORIGINS:}\n");
+		assertThat(documents[1]).contains("on-profile: dev | local")
+				.contains("allowed-origins: ${BROWSER_ALLOWED_ORIGINS:http://localhost:3000}");
 	}
 }

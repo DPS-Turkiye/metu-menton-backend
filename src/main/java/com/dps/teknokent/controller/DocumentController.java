@@ -5,8 +5,6 @@ import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -17,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.dps.teknokent.dto.responses.StoredDocumentResponse;
-import com.dps.teknokent.security.AppUserPrincipal;
+import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.DocumentService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,19 +36,11 @@ public class DocumentController {
 			@RequestParam(required = false) UUID userId,
 			@RequestParam(required = false) UUID meetingId,
 			@RequestPart("file") MultipartFile file) {
-		return documentService.storeForUser(resolveUserId(userId), kind, file, meetingId);
+		return documentService.storeForUser(CurrentActor.resolve(userId), kind, file, meetingId);
 	}
 
 	@GetMapping
 	public List<StoredDocumentResponse> list(@RequestParam(required = false) UUID userId) {
-		return documentService.listForUser(resolveUserId(userId));
-	}
-
-	private static UUID resolveUserId(UUID requestedUserId) {
-		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-		if (authentication != null && authentication.getPrincipal() instanceof AppUserPrincipal principal) {
-			return principal.id();
-		}
-		return requestedUserId;
+		return documentService.listForUser(CurrentActor.resolve(userId));
 	}
 }
