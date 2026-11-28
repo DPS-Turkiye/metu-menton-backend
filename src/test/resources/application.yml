@@ -40,6 +40,8 @@ app:
     cleanup:
       enabled: false
   office-hours:
+    # The Office Hours tests run it open; OfficeHoursComingSoonFilterTest closes it.
+    enabled: true
     expiry:
       enabled: false
   realtime:

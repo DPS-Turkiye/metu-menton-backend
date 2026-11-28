@@ -24,6 +24,7 @@ import org.springframework.web.filter.CorsFilter;
 
 import com.dps.teknokent.domain.Edition;
 import com.dps.teknokent.filter.EditionPathFilter;
+import com.dps.teknokent.filter.OfficeHoursComingSoonFilter;
 import com.dps.teknokent.filter.RateLimitingFilter;
 import com.dps.teknokent.security.FirebaseBearerFilter;
 
@@ -144,6 +145,7 @@ public class SecurityConfig {
 			HttpSecurity http,
 			ObjectProvider<FirebaseBearerFilter> firebaseBearerFilter,
 			@Value("${app.edition:}") String edition,
+			@Value("${app.office-hours.enabled:false}") boolean officeHoursEnabled,
 			JsonMapper jsonMapper) throws Exception {
 		http
 				.csrf(csrf -> csrf.disable())
@@ -174,7 +176,10 @@ public class SecurityConfig {
 						.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.cors(Customizer.withDefaults())
 				// Not a bean: as one, Spring Boot would also register it as a servlet filter outside this chain.
-				.addFilterBefore(new EditionPathFilter(Edition.parse(edition), jsonMapper), CorsFilter.class);
+				.addFilterBefore(new EditionPathFilter(Edition.parse(edition), jsonMapper), CorsFilter.class)
+				// After sign-in, before authorization: it needs to know who is calling. Not a bean, as above.
+				.addFilterAfter(new OfficeHoursComingSoonFilter(officeHoursEnabled, jsonMapper),
+						AnonymousAuthenticationFilter.class);
 
 		FirebaseBearerFilter bearerFilter = firebaseBearerFilter.getIfAvailable();
 		if (bearerFilter != null) {

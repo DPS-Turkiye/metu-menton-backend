@@ -187,6 +187,9 @@ app:
     document-ttl-hours: ${REALTIME_DOCUMENT_TTL_HOURS:12}
     seed-lock-seconds: ${REALTIME_SEED_LOCK_SECONDS:30}
   office-hours:
+    # Off ("coming soon") unless a deployment sets it: Office Hours endpoints then answer only the admin. The web's
+    # OFFICE_HOURS_ENABLED must match.
+    enabled: ${OFFICE_HOURS_ENABLED:false}
     # Calendar links Moodle subscribes to (FR-OH-23). Off until a deployment turns them on: while off, every link
     # and feed route answers 404.
     calendar-feed:
