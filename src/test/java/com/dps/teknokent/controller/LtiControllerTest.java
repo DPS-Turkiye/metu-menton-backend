@@ -228,6 +228,26 @@ class LtiControllerTest {
 		verifyNoInteractions(courseService, availabilityService);
 	}
 
+	// A cancel names the person in its path; only that person's own office-hours session may send it.
+	@Test
+	void cancelsOnlyForThePersonOnTheSession() throws Exception {
+		UUID requestId = UUID.randomUUID();
+		String cancel = "/api/office-hours/users/{userId}/courses/{courseId}/requests/{requestId}/cancel";
+
+		mockMvc.perform(post(cancel, USER_ID, COURSE_ID, requestId).with(officeHours(UUID.randomUUID()))
+				.contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(post(cancel, USER_ID, COURSE_ID, requestId).with(authentication(mentonMentee()))
+				.contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isForbidden());
+		verifyNoInteractions(bookingService);
+
+		mockMvc.perform(post(cancel, USER_ID, COURSE_ID, requestId).with(officeHours(USER_ID))
+				.contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isOk());
+		verify(bookingService).cancel(eq(USER_ID), eq(COURSE_ID), eq(requestId), any());
+	}
+
 	@Test
 	void tellsTheSessionWhoItIs() throws Exception {
 		when(courseService.session(USER_ID)).thenReturn(new OfficeHoursSessionResponse(USER_ID, "Ayşe Yılmaz"));

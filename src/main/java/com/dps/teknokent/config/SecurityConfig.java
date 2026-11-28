@@ -53,7 +53,7 @@ public class SecurityConfig {
 	 * Called before anyone is signed in: "Şifremi unuttum" (the same answer for known and unknown addresses,
 	 * rate-limited per address), the invite-code check on /invite, the one-click unsubscribe link in mail (its
 	 * token is the proof), which AI features are on (the sign-up CV step reads it), and the program names the
-	 * sign-up picker lists.
+	 * sign-up picker lists, and an office-hours calendar link.
 	 */
 	private static final String[] SIGNED_OUT_PATHS = {
 			"/api/auth/password-reset",
@@ -61,6 +61,7 @@ public class SecurityConfig {
 			"/api/email-center/unsubscribe",
 			"/api/ai-features",
 			"/api/programs/names",
+			"/api/office-hours/calendar-feeds/*",
 	};
 
 	/**
@@ -80,8 +81,12 @@ public class SecurityConfig {
 			"/api/lti/launch",
 	};
 
-	/** Signing in through an institution happens before anyone is signed in (see InstitutionLoginController). */
+	/**
+	 * Signing in through an institution happens before anyone is signed in (see InstitutionLoginController); the
+	 * login page first asks which institution logins are on, to show only buttons that work.
+	 */
 	private static final String[] INSTITUTION_LOGIN_PATHS = {
+			"/api/auth/institution/providers",
 			"/api/auth/institution/*/start",
 			"/api/auth/institution/*/complete",
 			"/api/auth/institution/*/dev-personas",

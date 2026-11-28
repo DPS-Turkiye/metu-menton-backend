@@ -103,6 +103,17 @@ class InstitutionLoginControllerTest {
 		verifyNoInteractions(institutionLoginService);
 	}
 
+	// The login page asks this before anyone is signed in, to show only the buttons that work; ids only.
+	@Test
+	void namesTheLoginsThatAreOnToASignedOutVisitor() throws Exception {
+		when(institutionLoginService.enabledProviders()).thenReturn(List.of("odtu-cas"));
+
+		mockMvc.perform(get("/api/auth/institution/providers"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.providers.length()").value(1))
+				.andExpect(jsonPath("$.providers[0]").value("odtu-cas"));
+	}
+
 	@Test
 	void thePersonaListDoesNotExistWhenTheStubIsOff() throws Exception {
 		mockMvc.perform(get("/api/auth/institution/odtu/dev-personas"))

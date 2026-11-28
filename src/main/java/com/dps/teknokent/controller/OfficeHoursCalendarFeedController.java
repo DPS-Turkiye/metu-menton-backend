@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.dto.responses.OfficeHoursCalendarFeedResponse;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.OfficeHoursCalendarFeedService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -45,18 +46,21 @@ public class OfficeHoursCalendarFeedController {
 	@GetMapping("/users/{userId}/calendar-feed")
 	public OfficeHoursCalendarFeedResponse personalFeed(@PathVariable UUID userId) {
 		requireEnabled();
+		CurrentActor.requireOfficeHoursUser(userId);
 		return feedService.personalFeed(userId);
 	}
 
 	@PostMapping("/users/{userId}/calendar-feed/reset")
 	public OfficeHoursCalendarFeedResponse resetPersonalFeed(@PathVariable UUID userId) {
 		requireEnabled();
+		CurrentActor.requireOfficeHoursUser(userId);
 		return feedService.resetPersonalFeed(userId);
 	}
 
 	@GetMapping("/users/{userId}/courses/{courseId}/calendar-feed")
 	public OfficeHoursCalendarFeedResponse courseFeed(@PathVariable UUID userId, @PathVariable UUID courseId) {
 		requireEnabled();
+		CurrentActor.requireOfficeHoursUser(userId);
 		return feedService.courseFeed(userId, courseId);
 	}
 
@@ -64,6 +68,7 @@ public class OfficeHoursCalendarFeedController {
 	@PostMapping("/users/{userId}/courses/{courseId}/calendar-feed/reset")
 	public OfficeHoursCalendarFeedResponse resetCourseFeed(@PathVariable UUID userId, @PathVariable UUID courseId) {
 		requireEnabled();
+		CurrentActor.requireOfficeHoursUser(userId);
 		return feedService.resetCourseFeed(userId, courseId);
 	}
 

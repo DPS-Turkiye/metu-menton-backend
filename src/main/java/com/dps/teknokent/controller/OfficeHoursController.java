@@ -133,6 +133,7 @@ public class OfficeHoursController {
 	@PostMapping(COURSE + "/requests/{requestId}/cancel")
 	public OfficeHoursRequestResponse cancel(@PathVariable UUID userId, @PathVariable UUID courseId,
 			@PathVariable UUID requestId, @Valid @RequestBody CancelOfficeHoursMeetingRequest cancellation) {
+		CurrentActor.requireOfficeHoursUser(userId);
 		return bookingService.cancel(userId, courseId, requestId, cancellation);
 	}
 
