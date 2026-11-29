@@ -58,7 +58,7 @@ class SecurityConfigTest {
 			assertThat(cors.getAllowedMethods()).contains("GET", "POST", "PUT", "PATCH", "DELETE");
 			assertThat(cors.getAllowedHeaders()).containsExactly("Authorization", "Content-Type");
 			assertThat(cors.getExposedHeaders()).contains(RateLimitingFilter.RETRY_AFTER_HEADER, "X-Matching-Method",
-					"X-Matching-Model", "X-Recommendation-Generated-At");
+					"X-Matching-Model", "X-Recommendation-Generated-At", "Content-Disposition");
 		}
 		assertThat(source.getCorsConfiguration(request("/ws"))).isNull();
 	}

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.Customizer;
@@ -133,8 +134,10 @@ public class SecurityConfig {
 		browser.setAllowedHeaders(List.of("Authorization", "Content-Type"));
 		browser.setAllowCredentials(true);
 		// The rate limiter's wait, and how a mentor recommendation was made (the recommendation screen reads them).
+		// Content-Disposition: the browser saves a download under the backend's own file name, which a cross-origin
+		// script can only read when it is exposed.
 		browser.setExposedHeaders(List.of(RateLimitingFilter.RETRY_AFTER_HEADER, "X-Matching-Method",
-				"X-Matching-Model", "X-Recommendation-Generated-At"));
+				"X-Matching-Model", "X-Recommendation-Generated-At", HttpHeaders.CONTENT_DISPOSITION));
 		source.registerCorsConfiguration("/api/**", browser);
 
 		return source;
