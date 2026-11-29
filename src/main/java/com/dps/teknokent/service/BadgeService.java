@@ -114,6 +114,7 @@ public class BadgeService {
 	private final MentorProfileRepository mentorProfiles;
 	private final MentorshipRepository mentorships;
 	private final PrismTrainingReviewRepository prismReviews;
+	private final PersonPhotoService personPhotoService;
 	private final IskurInternService iskurInterns;
 	private final PeerTrainingProperties peerTraining;
 
@@ -129,7 +130,19 @@ public class BadgeService {
 		return own.stream().map(award -> BadgeAwardResponse.of(award, names.get(award.getProgramId()))).toList();
 	}
 
-	/** What anyone who can see the person sees (D5): active badges only. */
+	/**
+	 * Another person's active badges for the caller, if the caller may see that person at all (the photo rule,
+	 * {@link PersonPhotoService#canSeePhoto}). Otherwise "not found", the same as for an unknown id.
+	 */
+	@Transactional(readOnly = true)
+	public List<PublicBadgeResponse> publicFor(UUID actorId, UUID userId) {
+		if (!personPhotoService.canSee(actorId, userId)) {
+			throw new ResourceNotFoundException("Person not found: " + userId);
+		}
+		return publicOf(userId);
+	}
+
+	/** What anyone who can see the person sees (D5): active badges only. Callers check who that is. */
 	@Transactional(readOnly = true)
 	public List<PublicBadgeResponse> publicOf(UUID userId) {
 		return awards.findByUserIdAndStatusOrderByAwardedAtDesc(userId, BadgeStatus.ACTIVE).stream()
