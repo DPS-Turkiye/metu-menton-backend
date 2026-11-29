@@ -2,9 +2,10 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -13,7 +14,7 @@ import jakarta.validation.constraints.Size;
  * never wipe the status.
  */
 public record UpdateOrganizationStatusRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@Size(max = 32) String statusVersion,
 		@Size(max = 5000) String statusSummary,
 		@Min(0) @Max(100) Integer completionPercent) {

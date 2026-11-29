@@ -2,6 +2,8 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.IskurTeamRole;
 
 import jakarta.validation.constraints.Max;
@@ -13,7 +15,7 @@ import jakarta.validation.constraints.NotNull;
  * {@code mentoringMinutes} overrides the default share and needs {@code weeklyDays}.
  */
 public record IskurPlacementRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@NotNull UUID teamId,
 		@NotNull IskurTeamRole role,
 		UUID leaderId,

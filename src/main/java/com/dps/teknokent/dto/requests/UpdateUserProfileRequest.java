@@ -3,6 +3,8 @@ package com.dps.teknokent.dto.requests;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.ContactPreference;
 import com.dps.teknokent.util.ValidationPatterns;
 
@@ -14,7 +16,7 @@ import jakarta.validation.constraints.Size;
 // Email is absent: FirebaseBearerFilter matches accounts by it, so changing it
 // here would break sign-in. Role/status are the coordinator's, not the owner's.
 public record UpdateUserProfileRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@NotBlank @Size(max = 255) String fullName,
 		@Size(max = 255) String jobTitle,
 		@Size(max = 32) @Pattern(regexp = "^\\+?[0-9]{8,15}$") String phone,

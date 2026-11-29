@@ -12,6 +12,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -36,6 +37,7 @@ import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.DecideAccountStatusRequest;
+import com.dps.teknokent.dto.requests.UpdateUserProfileRequest;
 import com.dps.teknokent.dto.responses.AccountDecisionResponse;
 import com.dps.teknokent.dto.responses.PersonSummaryResponse;
 import com.dps.teknokent.dto.responses.TeamHistoryResponse;
@@ -157,6 +159,24 @@ class AppUserControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].email").value("admin@teknokent.demo"))
 				.andExpect(jsonPath("$[1].role").value("MENTOR"));
+	}
+
+	// The browser names nobody: a body without actorId is the signed-in caller's own save.
+	@Test
+	void savesTheCallersProfileFromABodyThatNamesNoActor() throws Exception {
+		UUID callerId = UUID.fromString("00000000-0000-0000-0000-000000000812");
+		when(appUserService.updateProfile(eq(callerId), any(UpdateUserProfileRequest.class)))
+				.thenReturn(new UserProfileResponse(callerId, "Ayşe Demir", "ayse@startup.com", "Kurucu", null, "",
+						"", List.of(), List.of()));
+
+		mockMvc.perform(put("/api/users/{id}/profile", callerId)
+				.with(signedInAs(callerId))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "fullName": "Ayşe Demir" }
+						"""))
+				.andExpect(status().isOk());
+		verify(appUserService).updateProfile(eq(callerId), argThat(request -> callerId.equals(request.actorId())));
 	}
 
 	@Test
