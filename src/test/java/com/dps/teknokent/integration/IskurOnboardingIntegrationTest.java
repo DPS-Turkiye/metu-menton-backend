@@ -372,6 +372,17 @@ class IskurOnboardingIntegrationTest {
 				.andExpect(jsonPath("$.context.editable").value(false));
 	}
 
+	// Refused on its size before it is read: the request limit is wider than a form document's.
+	@Test
+	void refusesADocumentOverTenMegabytesAndStoresNothing() throws Exception {
+		when(objectStorage.isConfigured()).thenReturn(true);
+		MockMultipartFile tooLarge = new MockMultipartFile("file", "cv.pdf", "application/pdf",
+				new byte[10 * 1024 * 1024 + 1]);
+		mockMvc.perform(multipart(ONBOARDING + "/documents/{slot}", "CV").file(tooLarge).with(signedInAs(mert)))
+				.andExpect(status().isBadRequest());
+		assertThat(storedDocumentRepository.findAll()).isEmpty();
+	}
+
 	@Test
 	void keepsIskurFilesOffTheGeneralUploadAndFileList() throws Exception {
 		when(objectStorage.isConfigured()).thenReturn(true);

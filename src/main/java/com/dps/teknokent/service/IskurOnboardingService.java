@@ -145,6 +145,10 @@ public class IskurOnboardingService {
 		if (file == null || file.isEmpty()) {
 			throw invalid("error.iskurDocumentMissing");
 		}
+		// Before reading it: the request limit is wider than a form document's, and the bytes would sit in memory.
+		if (file.getSize() > DocumentKind.ISKUR_DOCUMENT.maxBytes()) {
+			throw invalid("error.iskurDocumentTooLarge");
+		}
 		IskurOnboarding form = editableForm(program, actorId);
 		byte[] bytes;
 		try {
