@@ -2,6 +2,7 @@ package com.dps.teknokent.controller;
 
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -45,8 +46,9 @@ public class IskurWorkspaceController {
 
 	@PostMapping("/structure/default")
 	public IskurWorkspaceResponse createDefaultStructure(@PathVariable UUID programId,
-			@Valid @RequestBody ActorRequest request) {
-		return iskurWorkspaceService.createDefaultStructure(CurrentActor.resolve(request.actorId()), programId);
+			@RequestBody(required = false) @Nullable ActorRequest request) {
+		return iskurWorkspaceService
+				.createDefaultStructure(CurrentActor.resolve(request == null ? null : request.actorId()), programId);
 	}
 
 	@PostMapping("/units")

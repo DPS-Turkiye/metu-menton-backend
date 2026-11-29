@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -107,7 +108,7 @@ public class AppUserController {
 	@PostMapping("/{id}/sign-ins/revoke")
 	public UserResponse revokeSignIns(
 			@PathVariable UUID id,
-			@Valid @RequestBody RevokeSignInsRequest request) {
-		return appUserService.revokeSignIns(id, CurrentActor.resolve(request.actorId()));
+			@RequestBody(required = false) @Nullable RevokeSignInsRequest request) {
+		return appUserService.revokeSignIns(id, CurrentActor.resolve(request == null ? null : request.actorId()));
 	}
 }

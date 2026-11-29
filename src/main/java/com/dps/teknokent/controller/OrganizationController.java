@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -203,7 +204,8 @@ public class OrganizationController {
 	@PostMapping("/{id}/invite-code")
 	public OrganizationInviteResponse regenerateInviteCode(
 			@PathVariable UUID id,
-			@Valid @RequestBody ActorRequest request) {
-		return organizationService.regenerateInviteCode(id, CurrentActor.resolve(request.actorId()));
+			@RequestBody(required = false) @Nullable ActorRequest request) {
+		return organizationService.regenerateInviteCode(id,
+				CurrentActor.resolve(request == null ? null : request.actorId()));
 	}
 }

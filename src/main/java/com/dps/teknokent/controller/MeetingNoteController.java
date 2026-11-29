@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -124,14 +125,16 @@ public class MeetingNoteController {
 	@PostMapping("/assistant-share/transcript-upload")
 	public TranscriptUploadUrlResponse createTranscriptUpload(
 			@PathVariable UUID meetingId,
-			@RequestBody CreateTranscriptUploadRequest request) {
-		return meetingAssistantShareService.createTranscriptUpload(meetingId, CurrentActor.resolve(request.actorId()));
+			@RequestBody(required = false) @Nullable CreateTranscriptUploadRequest request) {
+		return meetingAssistantShareService.createTranscriptUpload(meetingId,
+				CurrentActor.resolve(request == null ? null : request.actorId()));
 	}
 
 	@PostMapping("/assistant-share/report-upload")
 	public TranscriptUploadUrlResponse createReportUpload(
 			@PathVariable UUID meetingId,
-			@RequestBody CreateTranscriptUploadRequest request) {
-		return meetingAssistantShareService.createReportUpload(meetingId, CurrentActor.resolve(request.actorId()));
+			@RequestBody(required = false) @Nullable CreateTranscriptUploadRequest request) {
+		return meetingAssistantShareService.createReportUpload(meetingId,
+				CurrentActor.resolve(request == null ? null : request.actorId()));
 	}
 }
