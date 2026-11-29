@@ -1,10 +1,10 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -134,7 +134,7 @@ class IskurOnboardingIntegrationTest {
 		mert = user("Mert Demir", UserRole.MENTEE, program);
 		record(mert, "Endüstri Mühendisliği", 3);
 
-		mockMvc.perform(post(COORDINATOR + "/structure/default", program.getId()).with(httpBasic("test", "test"))
+		mockMvc.perform(post(COORDINATOR + "/structure/default", program.getId()).with(signedInAs(coordinator))
 				.contentType(MediaType.APPLICATION_JSON).content(actor(coordinator)))
 				.andExpect(status().isOk());
 		List<IskurUnit> units = unitRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId());
@@ -336,7 +336,7 @@ class IskurOnboardingIntegrationTest {
 
 		upload(mert, "TRANSCRIPT").andExpect(status().isOk());
 		mockMvc.perform(delete(ONBOARDING + "/documents/TRANSCRIPT").param("actorId", mert.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(mert)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.form.documents.transcript").doesNotExist());
 
@@ -344,7 +344,7 @@ class IskurOnboardingIntegrationTest {
 		// A sent form keeps a CV: it can be replaced, not removed.
 		upload(mert, "CV").andExpect(status().isOk());
 		mockMvc.perform(delete(ONBOARDING + "/documents/CV").param("actorId", mert.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(mert)))
 				.andExpect(status().isBadRequest());
 	}
 
@@ -367,9 +367,20 @@ class IskurOnboardingIntegrationTest {
 		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
 		submit(mert, complete()).andExpect(status().isConflict());
 		upload(mert, "CV").andExpect(status().isConflict());
-		mockMvc.perform(get(ONBOARDING).param("actorId", mert.getId().toString()).with(httpBasic("test", "test")))
+		mockMvc.perform(get(ONBOARDING).param("actorId", mert.getId().toString()).with(signedInAs(mert)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.context.editable").value(false));
+	}
+
+	// Refused on its size before it is read: the request limit is wider than a form document's.
+	@Test
+	void refusesADocumentOverTenMegabytesAndStoresNothing() throws Exception {
+		when(objectStorage.isConfigured()).thenReturn(true);
+		MockMultipartFile tooLarge = new MockMultipartFile("file", "cv.pdf", "application/pdf",
+				new byte[10 * 1024 * 1024 + 1]);
+		mockMvc.perform(multipart(ONBOARDING + "/documents/{slot}", "CV").file(tooLarge).with(signedInAs(mert)))
+				.andExpect(status().isBadRequest());
+		assertThat(storedDocumentRepository.findAll()).isEmpty();
 	}
 
 	@Test
@@ -495,7 +506,7 @@ class IskurOnboardingIntegrationTest {
 		applications(otherCoordinator).andExpect(status().isBadRequest());
 		document(mert, mert, "CV").andExpect(status().isBadRequest());
 		mockMvc.perform(put(COORDINATOR + "/units/{unitId}/skills", program.getId(), kreatif.getId())
-				.with(httpBasic("test", "test")).contentType(MediaType.APPLICATION_JSON)
+				.with(signedInAs(mert)).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + mert.getId() + "\",\"names\":[\"Yeni\"]}"))
 				.andExpect(status().isBadRequest());
 	}
@@ -519,7 +530,7 @@ class IskurOnboardingIntegrationTest {
 		submit(mert, complete()).andExpect(status().isOk());
 
 		mockMvc.perform(put(COORDINATOR + "/units/{unitId}/skills", program.getId(), kreatif.getId())
-				.with(httpBasic("test", "test")).contentType(MediaType.APPLICATION_JSON)
+				.with(signedInAs(coordinator)).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + coordinator.getId()
 						+ "\",\"names\":[\"  web ve ux \",\"Etkinlik organizasyonu\",\"Fotoğraf\",\"Fotoğraf\"]}"))
 				.andExpect(status().isOk())
@@ -594,19 +605,20 @@ class IskurOnboardingIntegrationTest {
 
 	private ResultActions read(AppUser actor) throws Exception {
 		return mockMvc.perform(get(ONBOARDING).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions save(AppUser actor, IskurOnboardingRequest request) throws Exception {
-		return send(put(ONBOARDING), withActor(request, actor.getId()));
+		return send(actor, put(ONBOARDING), withActor(request, actor.getId()));
 	}
 
 	private ResultActions submit(AppUser actor, IskurOnboardingRequest request) throws Exception {
-		return send(post(ONBOARDING + "/submit"), withActor(request, actor.getId()));
+		return send(actor, post(ONBOARDING + "/submit"), withActor(request, actor.getId()));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, IskurOnboardingRequest body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test")).contentType(MediaType.APPLICATION_JSON)
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, IskurOnboardingRequest body)
+			throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor)).contentType(MediaType.APPLICATION_JSON)
 				.content(json(body)));
 	}
 
@@ -614,25 +626,25 @@ class IskurOnboardingIntegrationTest {
 		MockMultipartFile file = new MockMultipartFile("file", "cv.pdf", "application/pdf", PDF);
 		return mockMvc.perform(multipart(ONBOARDING + "/documents/{slot}", slot).file(file)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions me(AppUser actor) throws Exception {
 		return mockMvc.perform(get("/api/iskur/me").param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions applications(AppUser actor) throws Exception {
 		return mockMvc.perform(get(COORDINATOR + "/applications", program.getId())
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions document(AppUser actor, AppUser intern, String slot) throws Exception {
 		return mockMvc.perform(get(COORDINATOR + "/applications/{userId}/documents/{slot}", program.getId(),
 				intern.getId(), slot)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private String json(IskurOnboardingRequest request) {

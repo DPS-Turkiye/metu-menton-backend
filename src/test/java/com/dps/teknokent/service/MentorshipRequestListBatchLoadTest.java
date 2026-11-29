@@ -68,7 +68,8 @@ class MentorshipRequestListBatchLoadTest {
 
 		Statistics statistics = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
 		statistics.clear();
-		List<MentorshipRequestResponse> responses = mentorshipRequestService.findAll(null, null, organization.getId());
+		List<MentorshipRequestResponse> responses = mentorshipRequestService.findAll(mentee.getId(), null, null,
+				organization.getId());
 
 		assertThat(responses).hasSize(REQUESTS);
 		for (MentorshipRequestResponse response : responses) {

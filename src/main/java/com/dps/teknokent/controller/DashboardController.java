@@ -26,6 +26,6 @@ public class DashboardController {
 	public DashboardSummaryResponse getSummary(
 			@RequestParam UUID organizationId,
 			@RequestParam(required = false) UUID actorId) {
-		return dashboardService.getSummary(organizationId, CurrentActor.resolveOptional(actorId));
+		return dashboardService.getSummary(organizationId, CurrentActor.resolve(actorId));
 	}
 }

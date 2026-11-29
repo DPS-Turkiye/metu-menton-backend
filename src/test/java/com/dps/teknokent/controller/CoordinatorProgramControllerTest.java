@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -8,7 +9,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -99,8 +99,7 @@ class CoordinatorProgramControllerTest {
 		when(coordinatorProgramService.list(ACTOR_ID)).thenReturn(List.of(summary()));
 
 		mockMvc.perform(get("/api/coordinator/programs")
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].name").value("METU Stars 2026"))
 				.andExpect(jsonPath("$[0].lifecycle").value("ACTIVE"))

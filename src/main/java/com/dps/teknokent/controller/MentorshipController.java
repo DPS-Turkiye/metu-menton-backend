@@ -41,33 +41,41 @@ public class MentorshipController {
 
 	private final MentorshipService mentorshipService;
 
+	/**
+	 * A mentor's own running mentorships ({@code mentorId}), a startup's for its team and staff
+	 * ({@code organizationId}), or every one for an admin. The caller is always the signed-in account;
+	 * {@code actorId} is ignored.
+	 */
 	@GetMapping
 	public List<MentorshipResponse> findAll(
 			@RequestParam(required = false) UUID mentorId,
 			@RequestParam(required = false) UUID organizationId,
-			@RequestParam(required = false, defaultValue = "false") boolean activeOnly) {
+			@RequestParam(required = false, defaultValue = "false") boolean activeOnly,
+			@RequestParam(required = false) UUID actorId) {
+		UUID caller = CurrentActor.resolve(actorId);
 		if (activeOnly || mentorId != null || organizationId != null) {
-			return mentorshipService.findActive(mentorId, organizationId);
+			return mentorshipService.findActive(caller, mentorId, organizationId);
 		}
-		return mentorshipService.findAll();
+		return mentorshipService.findAll(caller);
 	}
 
+	/** The caller's own week; {@code mentorId} is ignored. */
 	@GetMapping("/week-checks")
 	public List<MentorshipWeekCheckResponse> listWeekChecks(
-			@RequestParam UUID mentorId,
+			@RequestParam(required = false) UUID mentorId,
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart) {
-		return mentorshipService.listWeekChecks(mentorId, weekStart);
+		return mentorshipService.listWeekChecks(CurrentActor.resolve(mentorId), weekStart);
 	}
 
 	@GetMapping("/{id}")
 	public MentorshipResponse findById(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
-		return mentorshipService.findById(id, CurrentActor.resolveOptional(actorId));
+		return mentorshipService.findById(id, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public MentorshipResponse create(@Valid @RequestBody CreateMentorshipRequest request) {
-		return mentorshipService.create(request);
+		return mentorshipService.create(request.withMentor(CurrentActor.resolve(request.mentorId())));
 	}
 
 	@PatchMapping("/{id}")

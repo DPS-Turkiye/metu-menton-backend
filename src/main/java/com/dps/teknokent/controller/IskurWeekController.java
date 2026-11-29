@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -61,8 +62,8 @@ public class IskurWeekController {
 
 	@PostMapping("/week/{weekStart}/submit")
 	public IskurWeekResponse submit(@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart,
-			@Valid @RequestBody ActorRequest request) {
-		return iskurWorkWeekService.submit(CurrentActor.resolve(request.actorId()), weekStart);
+			@RequestBody(required = false) @Nullable ActorRequest request) {
+		return iskurWorkWeekService.submit(CurrentActor.resolve(request == null ? null : request.actorId()), weekStart);
 	}
 
 	@PostMapping("/week/{weekStart}/objection")

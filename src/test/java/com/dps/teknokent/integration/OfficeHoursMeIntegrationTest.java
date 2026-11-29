@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -21,7 +21,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.IdentityKind;
@@ -82,35 +81,26 @@ class OfficeHoursMeIntegrationTest {
 		return account;
 	}
 
-	private static RequestPostProcessor frontendServer() {
-		return user("frontend").roles("SERVICE");
-	}
-
-	private String as(AppUser account) {
-		return account.getId().toString();
-	}
-
 	@Test
 	void anAcademicianSetsHoursAndProfileAsOnePerson() throws Exception {
 		String hours = """
 				{"rules":[{"dayOfWeek":"TUESDAY","startTime":"10:00","endTime":"12:00","slotMinutes":30}],
 				 "exceptions":[],"studentCapacity":null,"defaultMeetingDurationMinutes":30,"meetingBufferMinutes":0}
 				""";
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(hours))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(hours))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.rules.length()").value(1));
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"listed\":true,\"defaultPlace\":\"A-204\",\"onlineLink\":\"https://meet.example.com/x\"}"))
 				.andExpect(status().isOk());
 
-		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", as(academician)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/profile").with(signedInAs(academician)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.listed").value(true))
 				.andExpect(jsonPath("$.defaultPlace").value("A-204"));
-		mockMvc.perform(get("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/availability").with(signedInAs(academician)))
 				.andExpect(jsonPath("$.defaultMeetingDurationMinutes").value(30))
 				.andExpect(jsonPath("$.rules[0].dayOfWeek").value("TUESDAY"));
 		OfficeHoursUser person = officeHoursUsers.findByAppUserId(academician.getId()).orElseThrow();
@@ -120,8 +110,8 @@ class OfficeHoursMeIntegrationTest {
 
 	@Test
 	void anAcademicianAnswersAMentonRequestAndSeesWhoAsked() throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content("{\"listed\":true}"))
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"listed\":true}"))
 				.andExpect(status().isOk());
 		UUID instructorId = officeHoursUsers.findByAppUserId(academician.getId()).orElseThrow().getId();
 		OfficeHoursUser asker = new OfficeHoursUser();
@@ -144,7 +134,7 @@ class OfficeHoursMeIntegrationTest {
 		request.setUpdatedAt(Instant.now());
 		requests.saveAndFlush(request);
 
-		mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", as(academician)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/inbox").with(signedInAs(academician)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].student.fullName").value("Ali Kaya"))
 				.andExpect(jsonPath("$[0].student.department").value("Bilgisayar Mühendisliği"))
@@ -152,12 +142,12 @@ class OfficeHoursMeIntegrationTest {
 				.andExpect(jsonPath("$[0].courseName").doesNotExist())
 				.andExpect(jsonPath("$[0].allowedActions.length()").value(3));
 		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", request.getId())
-				.param("actorId", as(academician)).with(frontendServer())
+				.with(signedInAs(academician))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"action\":\"ASK_QUESTION\",\"message\":\"Hangi ders?\"}"))
 				.andExpect(status().isBadRequest());
 		mockMvc.perform(post("/api/office-hours/me/requests/{id}/decision", request.getId())
-				.param("actorId", as(academician)).with(frontendServer())
+				.with(signedInAs(academician))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"action\":\"DECLINE\",\"message\":\"Bu hafta dolu\"}"))
 				.andExpect(status().isOk())
@@ -172,8 +162,8 @@ class OfficeHoursMeIntegrationTest {
 				.map(day -> "{\"dayOfWeek\":\"" + day
 						+ "\",\"startTime\":\"10:00\",\"endTime\":\"12:00\",\"slotMinutes\":20}")
 				.toList());
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"rules\":[" + everyDay + "],\"exceptions\":[],\"studentCapacity\":null,"
 						+ "\"defaultMeetingDurationMinutes\":45,\"meetingBufferMinutes\":0}"))
 				.andExpect(status().isOk());
@@ -197,8 +187,7 @@ class OfficeHoursMeIntegrationTest {
 		request.setUpdatedAt(Instant.now());
 		requests.saveAndFlush(request);
 
-		String inbox = mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", as(academician))
-				.with(frontendServer()))
+		String inbox = mockMvc.perform(get("/api/office-hours/me/inbox").with(signedInAs(academician)))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 		java.time.OffsetDateTime startsAt = java.time.OffsetDateTime
 				.parse(com.jayway.jsonpath.JsonPath.<String>read(inbox, "$[0].requestedTimes[0].startsAt"));
@@ -217,8 +206,8 @@ class OfficeHoursMeIntegrationTest {
 			""";
 
 	private void saveProfile(String body) throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(body))
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpect(status().isOk());
 	}
 
@@ -226,7 +215,7 @@ class OfficeHoursMeIntegrationTest {
 	void anAcademicianSavesWhatStudentsReadAndWhichEmailsTheyWant() throws Exception {
 		saveProfile(DETAILS);
 
-		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", as(academician)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/profile").with(signedInAs(academician)))
 				.andExpect(jsonPath("$.details.about").value("Yapay zeka ve veri bilimi üzerine çalışıyorum."))
 				.andExpect(jsonPath("$.details.topics[0].title").value("Araştırma projeleri"))
 				.andExpect(jsonPath("$.details.topics[1].title").value("Staj"))
@@ -246,7 +235,7 @@ class OfficeHoursMeIntegrationTest {
 		// What today's screen and the "listed" switch send: only the four top fields.
 		saveProfile("{\"listed\":false,\"defaultPlace\":\"B-101\"}");
 
-		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", as(academician)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/profile").with(signedInAs(academician)))
 				.andExpect(jsonPath("$.listed").value(false))
 				.andExpect(jsonPath("$.defaultPlace").value("B-101"))
 				.andExpect(jsonPath("$.details.topics.length()").value(2))
@@ -262,7 +251,7 @@ class OfficeHoursMeIntegrationTest {
 				{"listed":true,"details":{"about":"","topics":[],"courses":[],"expertise":[],"responseDays":null}}
 				""");
 
-		mockMvc.perform(get("/api/office-hours/me/profile").param("actorId", as(academician)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/profile").with(signedInAs(academician)))
 				.andExpect(jsonPath("$.details.about").doesNotExist())
 				.andExpect(jsonPath("$.details.topics.length()").value(0))
 				.andExpect(jsonPath("$.details.courses.length()").value(0))
@@ -283,8 +272,8 @@ class OfficeHoursMeIntegrationTest {
 				"{\"topics\":[{\"title\":\" \"}]}",
 				"{\"courses\":[{\"code\":\"CENG 465\"}]}",
 				"{\"responseDays\":0}", "{\"responseDays\":15}")) {
-			mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", as(academician))
-					.with(frontendServer()).contentType(MediaType.APPLICATION_JSON)
+			mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(academician))
+					.contentType(MediaType.APPLICATION_JSON)
 					.content("{\"listed\":true,\"details\":" + details + "}"))
 					.andExpect(status().isBadRequest());
 		}
@@ -297,12 +286,11 @@ class OfficeHoursMeIntegrationTest {
 		saveProfile(DETAILS);
 		UUID academicianId = officeHoursUsers.findByAppUserId(academician.getId()).orElseThrow().getId();
 
-		mockMvc.perform(get("/api/office-hours/me/academicians").param("actorId", as(student)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/academicians").with(signedInAs(student)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].expertise[0]").value("Yapay Zeka"))
 				.andExpect(jsonPath("$[0].responseDays").value(1));
-		mockMvc.perform(get("/api/office-hours/me/academicians/{id}", academicianId).param("actorId", as(student))
-				.with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/academicians/{id}", academicianId).with(signedInAs(student)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.about").value("Yapay zeka ve veri bilimi üzerine çalışıyorum."))
 				.andExpect(jsonPath("$.topics[0].body").value("Lisans araştırması"))
@@ -313,9 +301,9 @@ class OfficeHoursMeIntegrationTest {
 
 	@Test
 	void aStudentHasNoAcademicianOfficeHours() throws Exception {
-		mockMvc.perform(get("/api/office-hours/me/inbox").param("actorId", as(student)).with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/inbox").with(signedInAs(student)))
 				.andExpect(status().isNotFound());
-		mockMvc.perform(put("/api/office-hours/me/profile").param("actorId", as(student)).with(frontendServer())
+		mockMvc.perform(put("/api/office-hours/me/profile").with(signedInAs(student))
 				.contentType(MediaType.APPLICATION_JSON).content("{\"listed\":true}"))
 				.andExpect(status().isNotFound());
 		assertThat(officeHoursUsers.findByAppUserId(student.getId())).isEmpty();
@@ -337,11 +325,11 @@ class OfficeHoursMeIntegrationTest {
 
 	@Test
 	void aRequestThatArrivesAfterThePreviewStopsTheSaveUntilTheAcademicianHasSeenIt() throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
 				.andExpect(status().isOk());
-		mockMvc.perform(post("/api/office-hours/me/availability/preview").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
+		mockMvc.perform(post("/api/office-hours/me/availability/preview").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.meetings.length()").value(0))
 				.andExpect(jsonPath("$.requests.length()").value(0));
@@ -367,16 +355,15 @@ class OfficeHoursMeIntegrationTest {
 		request.setUpdatedAt(Instant.now());
 		requests.saveAndFlush(request);
 
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.code").value("OFFICE_HOURS_AFFECTED_BOOKINGS_CHANGED"));
-		mockMvc.perform(get("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()))
+		mockMvc.perform(get("/api/office-hours/me/availability").with(signedInAs(academician)))
 				.andExpect(jsonPath("$.rules.length()").value(7));
 
 		String preview = mockMvc.perform(post("/api/office-hours/me/availability/preview")
-				.param("actorId", as(academician)).with(frontendServer())
+				.with(signedInAs(academician))
 				.contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.requests[0].requestId").value(request.getId().toString()))
@@ -387,8 +374,8 @@ class OfficeHoursMeIntegrationTest {
 				.andReturn().getResponse().getContentAsString();
 		assertThat(preview).doesNotContain("Özel not");
 
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON)
 				.content(noHours("[{\"requestId\":\"" + request.getId() + "\",\"status\":\"PENDING\"}]")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.rules.length()").value(0));
@@ -400,8 +387,8 @@ class OfficeHoursMeIntegrationTest {
 	@Test
 	void anotherAcademiciansPreviewDoesNotShowTheirRequests() throws Exception {
 		AppUser other = account(UserRole.ACADEMICIAN, "Deniz Aydın", IdentityKind.ACADEMIC, null);
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
 				.andExpect(status().isOk());
 		UUID instructorId = officeHoursUsers.findByAppUserId(academician.getId()).orElseThrow().getId();
 		OfficeHoursRequest request = new OfficeHoursRequest();
@@ -414,23 +401,23 @@ class OfficeHoursMeIntegrationTest {
 		request.setCreatedAt(Instant.now());
 		request.setUpdatedAt(Instant.now());
 		requests.saveAndFlush(request);
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(other))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(other))
+				.contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
 				.andExpect(status().isOk());
 
-		mockMvc.perform(post("/api/office-hours/me/availability/preview").param("actorId", as(other))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
+		mockMvc.perform(post("/api/office-hours/me/availability/preview").with(signedInAs(other))
+				.contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.requests.length()").value(0));
-		mockMvc.perform(post("/api/office-hours/me/availability/preview").param("actorId", as(student))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
+		mockMvc.perform(post("/api/office-hours/me/availability/preview").with(signedInAs(student))
+				.contentType(MediaType.APPLICATION_JSON).content(noHours("[]")))
 				.andExpect(status().isNotFound());
 	}
 
 	@Test
 	void aSaveThatSendsNoConfirmedListWorksAsBefore() throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(everyDayHours("")))
 				.andExpect(status().isOk());
 		UUID instructorId = officeHoursUsers.findByAppUserId(academician.getId()).orElseThrow().getId();
 		OfficeHoursRequest request = new OfficeHoursRequest();
@@ -444,8 +431,8 @@ class OfficeHoursMeIntegrationTest {
 		request.setUpdatedAt(Instant.now());
 		requests.saveAndFlush(request);
 
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON)
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"rules\":[],\"exceptions\":[],\"studentCapacity\":null,"
 						+ "\"defaultMeetingDurationMinutes\":30,\"meetingBufferMinutes\":0}"))
 				.andExpect(status().isOk());
@@ -453,8 +440,8 @@ class OfficeHoursMeIntegrationTest {
 
 	@Test
 	void aConfirmedListWithAnEmptyItemIsRefusedAsABadRequest() throws Exception {
-		mockMvc.perform(put("/api/office-hours/me/availability").param("actorId", as(academician))
-				.with(frontendServer()).contentType(MediaType.APPLICATION_JSON).content(noHours("[null]")))
+		mockMvc.perform(put("/api/office-hours/me/availability").with(signedInAs(academician))
+				.contentType(MediaType.APPLICATION_JSON).content(noHours("[null]")))
 				.andExpect(status().isBadRequest());
 	}
 }

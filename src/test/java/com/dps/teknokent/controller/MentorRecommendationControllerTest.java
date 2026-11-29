@@ -1,7 +1,9 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,6 +41,8 @@ import com.dps.teknokent.service.MentorRecommendationService;
 @Import(SecurityConfig.class)
 class MentorRecommendationControllerTest {
 
+	private static final UUID CALLER = UUID.fromString("00000000-0000-0000-0000-000000000777");
+
 	@Autowired
 	private MockMvc mockMvc;
 
@@ -63,7 +67,7 @@ class MentorRecommendationControllerTest {
 		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
 		Instant generatedAt = Instant.parse("2026-09-01T12:00:00Z");
 
-		when(mentorRecommendationService.recommendFor(any(), any(RecommendMentorsRequest.class)))
+		when(mentorRecommendationService.recommendFor(eq(CALLER), any(RecommendMentorsRequest.class)))
 				.thenReturn(new MentorRecommendationResult(
 						MentorMatchingMethod.PGVECTOR_SEMANTIC,
 						"text-embedding-3-small",
@@ -94,7 +98,7 @@ class MentorRecommendationControllerTest {
 										"v1"))))));
 
 		mockMvc.perform(post("/api/mentor-recommendations")
-				.with(user("test-user"))
+				.with(signedInAs(CALLER))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -118,7 +122,7 @@ class MentorRecommendationControllerTest {
 				.andExpect(jsonPath("$[0].fullName").value("Dr. Kemal Arslan"))
 				.andExpect(jsonPath("$[0].specialties[0]").value("Kullanıcı araştırması"));
 		ArgumentCaptor<RecommendMentorsRequest> sent = ArgumentCaptor.forClass(RecommendMentorsRequest.class);
-		verify(mentorRecommendationService).recommendFor(any(), sent.capture());
+		verify(mentorRecommendationService).recommendFor(eq(CALLER), sent.capture());
 		assertThat(sent.getValue().urgency()).isEqualTo(MentorshipRequestUrgency.THIS_WEEK);
 		assertThat(sent.getValue().mentorshipFormat()).isEqualTo(MentorshipRequestFormat.SINGLE_MEETING);
 		assertThat(sent.getValue().meetingMode()).isEqualTo(MeetingMode.ONLINE);
@@ -174,5 +178,28 @@ class MentorRecommendationControllerTest {
 						}
 						"""))
 				.andExpect(status().isBadRequest());
+	}
+
+	// Signed in to Spring, but not as an account (no session cookie or Firebase account): nobody to check.
+	@Test
+	void refusesACallerWithoutAnAccountSession() throws Exception {
+		mockMvc.perform(post("/api/mentor-recommendations")
+				.with(user("test-user"))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "supportArea": "Product strategy",
+						  "summary": "We need guidance on product experimentation",
+						  "urgency": "THIS_WEEK",
+						  "mentorshipFormat": "SINGLE_MEETING",
+						  "meetingMode": "ONLINE",
+						  "startupSector": "SaaS",
+						  "startupStage": "Erken aşama",
+						  "startupSummary": "We are building a B2B analytics product",
+						  "startupTechnologies": ["Java", "Spring Boot"]
+						}
+						"""))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(mentorRecommendationService);
 	}
 }

@@ -3,6 +3,8 @@ package com.dps.teknokent.dto.requests;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.IskurTaskKind;
 
 import jakarta.validation.constraints.Max;
@@ -13,7 +15,7 @@ import jakarta.validation.constraints.Size;
 
 /** The leader's "Görev ata" form (2.1). The estimate is in half-hour steps, checked by the service. */
 public record IskurTaskRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@NotNull UUID assigneeId,
 		@NotBlank @Size(max = 200) String title,
 		@NotNull IskurTaskKind kind,

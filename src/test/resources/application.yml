@@ -40,10 +40,14 @@ app:
     cleanup:
       enabled: false
   office-hours:
+    # The Office Hours tests run it open; OfficeHoursComingSoonFilterTest closes it.
+    enabled: true
     expiry:
       enabled: false
   realtime:
     token-secret: test-secret
+    allowed-origins: http://localhost:3000
+  browser:
     allowed-origins: http://localhost:3000
   documents:
     allowed-origins: http://localhost:3000

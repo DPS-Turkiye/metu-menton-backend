@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -72,8 +73,7 @@ class BottleneckControllerTest {
 				Instant.parse("2026-08-20T09:00:00Z"))));
 
 		mockMvc.perform(get("/api/organizations/{organizationId}/bottlenecks", organizationId)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(bottleneckId.toString()))
 				.andExpect(jsonPath("$[0].title").value("Mentor onboarding delay"))
@@ -102,8 +102,7 @@ class BottleneckControllerTest {
 						Instant.parse("2026-08-20T10:15:00Z")));
 
 		mockMvc.perform(post("/api/organizations/{organizationId}/bottlenecks", organizationId)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user"))
+				.with(signedInAs(ACTOR_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -160,8 +159,7 @@ class BottleneckControllerTest {
 						Instant.parse("2026-08-20T11:05:00Z")));
 
 		mockMvc.perform(patch("/api/bottlenecks/{id}", bottleneckId)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user"))
+				.with(signedInAs(ACTOR_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{

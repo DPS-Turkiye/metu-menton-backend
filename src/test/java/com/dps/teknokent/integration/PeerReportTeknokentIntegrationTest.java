@@ -1,6 +1,6 @@
 package com.dps.teknokent.integration;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -62,7 +62,7 @@ class PeerReportTeknokentIntegrationTest {
 				get(base + "/review").param("status", "APPROVED").param("actorId", actorId));
 		for (AbstractMockHttpServletRequestBuilder<?> request : requests) {
 			mockMvc.perform(request).andExpect(status().isNotFound());
-			mockMvc.perform(request.with(httpBasic("test", "test"))).andExpect(status().isNotFound());
+			mockMvc.perform(request.with(user("someone"))).andExpect(status().isNotFound());
 		}
 	}
 }

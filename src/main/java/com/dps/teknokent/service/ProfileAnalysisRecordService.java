@@ -32,7 +32,7 @@ public class ProfileAnalysisRecordService {
 	@Transactional(readOnly = true)
 	public ProfileAnalysisResponse latest(UUID actorId, ProfileAnalysisRecordScope scope) {
 		AppUser actor = requireMember(actorId);
-		// The proxy names the caller; neither organization nor another person's id is an input.
+		// The caller is the signed-in account; neither organization nor another person's id is an input.
 		var record = scope.personal()
 				? records.findFirstByOrganizationIdAndAppUserIdAndProfileTypeOrderByCreatedAtDescIdDesc(
 						actor.getOrganization().getId(), actorId, scope.profileType())

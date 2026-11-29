@@ -29,7 +29,7 @@ public class MentorRecommendationController {
 			@Valid @RequestBody RecommendMentorsRequest request,
 			@RequestParam(required = false) UUID actorId) {
 		MentorRecommendationResult result = mentorRecommendationService.recommendFor(
-				CurrentActor.resolveOptional(actorId),
+				CurrentActor.resolve(actorId),
 				request);
 		return ResponseEntity.ok()
 				.header("X-Matching-Method", result.matchingMethod().name())

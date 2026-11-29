@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -43,10 +44,11 @@ public class AdminInterventionController {
 		return adminInterventionService.open(CurrentActor.resolve(request.actorId()), request);
 	}
 
+	/** The browser sends no body: it never names the caller. */
 	@PutMapping("/{id}/resolve")
 	public AdminInterventionResponse resolve(
 			@PathVariable UUID id,
-			@Valid @RequestBody ResolveInterventionRequest request) {
-		return adminInterventionService.resolve(CurrentActor.resolve(request.actorId()), id);
+			@RequestBody(required = false) @Nullable ResolveInterventionRequest request) {
+		return adminInterventionService.resolve(CurrentActor.resolve(request == null ? null : request.actorId()), id);
 	}
 }

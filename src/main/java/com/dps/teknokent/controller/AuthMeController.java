@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dps.teknokent.config.OfficeHoursSwitch;
 import com.dps.teknokent.dto.requests.SaveLanguageRequest;
 import com.dps.teknokent.dto.responses.UserResponse;
 import com.dps.teknokent.exception.InvalidRequestException;
@@ -33,13 +34,15 @@ public class AuthMeController {
 	private final AppUserService appUserService;
 	private final InstitutionDirectoryService institutionDirectoryService;
 	private final EditionService editionService;
+	private final OfficeHoursSwitch officeHoursSwitch;
 
 	@GetMapping("/me")
 	public UserResponse me() {
 		UUID userId = signedInUserId();
-		return appUserService.findSignedIn(userId)
+		UserResponse user = appUserService.findSignedIn(userId)
 				.withInstitutionKinds(institutionDirectoryService.kindsOf(userId))
 				.withEdition(editionService.current());
+		return user.withOfficeHoursOpen(officeHoursSwitch.openFor(user.permissions()));
 	}
 
 	/** The language this user's notifications and e-mails are written in. */

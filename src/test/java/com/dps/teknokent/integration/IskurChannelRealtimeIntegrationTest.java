@@ -1,9 +1,9 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -242,7 +242,7 @@ class IskurChannelRealtimeIntegrationTest {
 	@Test
 	void aPostedMessageIsPushedToItsChannelAsIdsOnly() throws Exception {
 		String messageId = JsonPath.read(mockMvc.perform(post("/api/iskur/channels/{id}/messages", direct.getId())
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(burak))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"%s\",\"body\":\"Danışanım Zeynep Kaya ile görüşme notum\"}"
 						.formatted(burak.getId())))
@@ -268,7 +268,7 @@ class IskurChannelRealtimeIntegrationTest {
 	void confirmingAnImportantAnnouncementIsPushedOnceAndReadingAChannelNever() throws Exception {
 		String messageId = JsonPath.read(mockMvc.perform(post("/api/iskur/channels/{id}/messages",
 				announcements.getId())
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(selin))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"%s\",\"body\":\"Yarın toplantı var\",\"important\":true}"
 						.formatted(selin.getId())))
@@ -276,13 +276,13 @@ class IskurChannelRealtimeIntegrationTest {
 				.andReturn().getResponse().getContentAsString(), "$.id");
 		for (int attempt = 0; attempt < 2; attempt++) {
 			mockMvc.perform(post("/api/iskur/messages/{id}/acknowledge", messageId)
-					.with(httpBasic("test", "test"))
+					.with(signedInAs(burak))
 					.contentType(MediaType.APPLICATION_JSON)
 					.content("{\"actorId\":\"%s\"}".formatted(burak.getId())))
 					.andExpect(status().isOk());
 		}
 		mockMvc.perform(post("/api/iskur/channels/{id}/read", announcements.getId())
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(burak))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"%s\"}".formatted(burak.getId())))
 				.andExpect(status().is2xxSuccessful());

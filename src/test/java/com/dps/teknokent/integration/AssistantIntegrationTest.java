@@ -620,14 +620,14 @@ class AssistantIntegrationTest {
 	}
 
 	@Test
-	void theSharedServiceCredentialsCannotActForAnybody() throws Exception {
+	void aLoginWithoutAnAccountCannotActForAnybody() throws Exception {
 		mockMvc.perform(get("/api/assistant/transcripts/google_meet/abc-defg-hij")
 				.param("actorId", member.getId().toString())
-				.with(sharedServiceCredentials()))
+				.with(withoutAnAccount()))
 				.andExpect(status().isForbidden());
 		mockMvc.perform(post("/api/assistant/bots/google_meet/abc-defg-hij/report")
 				.param("actorId", member.getId().toString())
-				.with(sharedServiceCredentials()))
+				.with(withoutAnAccount()))
 				.andExpect(status().isForbidden());
 
 		verify(meetingProviderClient, never()).getTranscript(anyString(), anyString());
@@ -702,7 +702,7 @@ class AssistantIntegrationTest {
 				.andExpect(jsonPath("$.message").value("Only a participant of this meeting can use its assistant."));
 	}
 
-	private static RequestPostProcessor sharedServiceCredentials() {
+	private static RequestPostProcessor withoutAnAccount() {
 		return org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
 				.user("service");
 	}

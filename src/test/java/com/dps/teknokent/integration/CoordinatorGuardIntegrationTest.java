@@ -1,6 +1,6 @@
 package com.dps.teknokent.integration;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -108,15 +108,14 @@ class CoordinatorGuardIntegrationTest {
 
 	private ResultActions read(AppUser actor) throws Exception {
 		return mockMvc.perform(get("/api/coordinator/programs/{id}", program.getId())
-				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions rename(AppUser actor) throws Exception {
 		return mockMvc.perform(put("/api/coordinator/programs/{id}", program.getId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + actor.getId() + "\",\"name\":\"Renamed program\"}")
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private AppUser user(String name, UserRole role, UserAccountStatus accountStatus) {

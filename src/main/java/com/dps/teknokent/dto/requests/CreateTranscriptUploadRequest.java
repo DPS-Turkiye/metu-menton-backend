@@ -2,6 +2,6 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
-/** {@code actorId} names the caller on the proxy's service credentials; a bearer caller is always themselves. */
+/** {@code actorId} is ignored: the caller is always the signed-in account. */
 public record CreateTranscriptUploadRequest(UUID actorId) {
 }

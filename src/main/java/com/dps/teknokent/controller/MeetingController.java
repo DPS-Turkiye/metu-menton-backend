@@ -37,46 +37,56 @@ public class MeetingController {
 
 	private final MeetingService meetingService;
 
+	/**
+	 * The caller's own meetings as a mentor ({@code mentorId}), or a startup's ({@code organizationId}) for its team
+	 * and staff. The caller is always the signed-in account; {@code actorId} is ignored.
+	 */
 	@GetMapping
 	public List<MeetingResponse> findAll(
 			@RequestParam(required = false) UUID organizationId,
-			@RequestParam(required = false) UUID mentorId) {
-		return meetingService.findAll(organizationId, mentorId);
+			@RequestParam(required = false) UUID mentorId,
+			@RequestParam(required = false) UUID actorId) {
+		return meetingService.findAll(CurrentActor.resolve(actorId), organizationId, mentorId);
 	}
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	public MeetingResponse create(@Valid @RequestBody CreateMeetingRequest request) {
-		return meetingService.create(request);
+	public MeetingResponse create(
+			@RequestParam(required = false) UUID actorId,
+			@Valid @RequestBody CreateMeetingRequest request) {
+		return meetingService.create(CurrentActor.resolve(actorId), request);
 	}
 
+	/** The author is the signed-in caller; {@code authorId} is ignored. */
 	@PostMapping("/{id}/feedback")
 	@ResponseStatus(HttpStatus.CREATED)
 	public MeetingFeedbackResponse submitFeedback(
 			@PathVariable UUID id,
-			@RequestParam UUID authorId,
+			@RequestParam(required = false) UUID authorId,
 			@Valid @RequestBody SubmitMeetingFeedbackRequest request) {
-		return meetingService.submitFeedback(id, authorId, request);
+		return meetingService.submitFeedback(id, CurrentActor.resolve(authorId), request);
 	}
 
-	/** The ids, among these meetings, that the author has already rated: one call for the home page's list. */
+	/** The ids, among these meetings, that the caller has already rated: one call for the home page's list. */
 	@GetMapping("/feedback")
-	public List<UUID> ratedMeetingIds(@RequestParam List<UUID> meetingIds, @RequestParam UUID authorId) {
-		return meetingService.ratedMeetingIds(meetingIds, authorId);
+	public List<UUID> ratedMeetingIds(
+			@RequestParam List<UUID> meetingIds,
+			@RequestParam(required = false) UUID authorId) {
+		return meetingService.ratedMeetingIds(meetingIds, CurrentActor.resolve(authorId));
 	}
 
-	/** 204 until the author has rated the meeting. */
+	/** 204 until the caller has rated the meeting. */
 	@GetMapping("/{id}/feedback")
 	public ResponseEntity<MeetingFeedbackResponse> findFeedback(
-			@PathVariable UUID id, @RequestParam UUID authorId) {
-		return meetingService.findFeedback(id, authorId)
+			@PathVariable UUID id, @RequestParam(required = false) UUID authorId) {
+		return meetingService.findFeedback(id, CurrentActor.resolve(authorId))
 				.map(ResponseEntity::ok)
 				.orElseGet(() -> ResponseEntity.noContent().build());
 	}
 
 	/**
 	 * The mentor confirms the meeting was held; only confirmed meetings count in the program's sessions report.
-	 * A bearer caller is always themselves; {@code mentorId} is read only on the proxy's service credentials.
+	 * The mentor is the signed-in caller; {@code mentorId} is ignored.
 	 */
 	@PostMapping("/{id}/held")
 	public MeetingResponse confirmHeld(@PathVariable UUID id, @RequestParam(required = false) UUID mentorId) {
@@ -89,20 +99,19 @@ public class MeetingController {
 	}
 
 	/**
-	 * A bearer caller is always themselves. On the proxy's service credentials {@code actorId} names the caller;
-	 * the proxy does not send it yet, and without it the service relies on the proxy's own check.
+	 * The caller is always the signed-in account; {@code actorId} is ignored.
 	 */
 	@PatchMapping("/{id}")
 	public MeetingResponse update(
 			@PathVariable UUID id,
 			@RequestParam(required = false) UUID actorId,
 			@Valid @RequestBody UpdateMeetingRequest request) {
-		return meetingService.update(id, CurrentActor.resolveOptional(actorId), request);
+		return meetingService.update(id, CurrentActor.resolve(actorId), request);
 	}
 
 	@GetMapping("/{id}/room")
 	public List<MeetingResponse> findRoom(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
-		return meetingService.findRoom(id, CurrentActor.resolveOptional(actorId));
+		return meetingService.findRoom(id, CurrentActor.resolve(actorId));
 	}
 
 	@PostMapping("/{id}/guests")
@@ -111,12 +120,12 @@ public class MeetingController {
 			@PathVariable UUID id,
 			@RequestParam(required = false) UUID actorId,
 			@RequestBody InviteMeetingGuestRequest request) {
-		return meetingService.inviteGuest(id, CurrentActor.resolveOptional(actorId), request);
+		return meetingService.inviteGuest(id, CurrentActor.resolve(actorId), request);
 	}
 
 	@DeleteMapping("/{id}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void delete(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
-		meetingService.deleteRoom(id, CurrentActor.resolveOptional(actorId));
+		meetingService.deleteRoom(id, CurrentActor.resolve(actorId));
 	}
 }

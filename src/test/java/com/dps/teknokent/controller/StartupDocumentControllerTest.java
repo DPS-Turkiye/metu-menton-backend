@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -70,8 +71,7 @@ class StartupDocumentControllerTest {
 						List.of())));
 
 		mockMvc.perform(get("/api/organizations/{id}/document-requests", ORG_ID)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(itemId.toString()))
 				.andExpect(jsonPath("$[0].dueDate").value("2026-09-30"))
@@ -83,8 +83,7 @@ class StartupDocumentControllerTest {
 		when(startupDocumentService.review(DOCUMENT_ID, MENTOR_ID)).thenReturn(deck());
 
 		mockMvc.perform(post("/api/documents/{id}/review", DOCUMENT_ID)
-				.param("actorId", MENTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(MENTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.id").value(DOCUMENT_ID.toString()));
 	}
@@ -100,17 +99,16 @@ class StartupDocumentControllerTest {
 		when(startupDocumentService.listForOrganization(ORG_ID, ACTOR_ID)).thenReturn(List.of(deck()));
 
 		mockMvc.perform(get("/api/organizations/{id}/documents", ORG_ID)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].originalFilename").value("Pitch Deck v2.pdf"))
 				.andExpect(jsonPath("$[0].shares[0].mentorName").value("Nihan Öztürk"));
 	}
 
 	@Test
-	void rejectsAListWithoutAnActor() throws Exception {
+	void refusesAListWithoutAnAccountSession() throws Exception {
 		mockMvc.perform(get("/api/organizations/{id}/documents", ORG_ID).with(user("test-user")))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isUnauthorized());
 
 		verifyNoInteractions(startupDocumentService);
 	}
@@ -122,8 +120,7 @@ class StartupDocumentControllerTest {
 						new DocumentDownloadResponse("https://bucket.s3/deck.pdf?sig", "deck.pdf", "application/pdf"));
 
 		mockMvc.perform(get("/api/documents/{id}/download-url", DOCUMENT_ID)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.url").value("https://bucket.s3/deck.pdf?sig"));
 	}
@@ -133,7 +130,7 @@ class StartupDocumentControllerTest {
 		when(startupDocumentService.share(eq(DOCUMENT_ID), any(ShareDocumentRequest.class))).thenReturn(deck());
 
 		mockMvc.perform(post("/api/documents/{id}/shares", DOCUMENT_ID)
-				.with(user("test-user"))
+				.with(signedInAs(ACTOR_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{ "actorId": "%s", "mentorId": "%s" }
@@ -149,8 +146,7 @@ class StartupDocumentControllerTest {
 		when(startupDocumentService.unshare(DOCUMENT_ID, MENTOR_ID, ACTOR_ID)).thenReturn(deck());
 
 		mockMvc.perform(delete("/api/documents/{id}/shares/{mentorId}", DOCUMENT_ID, MENTOR_ID)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isOk());
 
 		verify(startupDocumentService).unshare(DOCUMENT_ID, MENTOR_ID, ACTOR_ID);
@@ -159,8 +155,7 @@ class StartupDocumentControllerTest {
 	@Test
 	void deletesADocument() throws Exception {
 		mockMvc.perform(delete("/api/documents/{id}", DOCUMENT_ID)
-				.param("actorId", ACTOR_ID.toString())
-				.with(user("test-user")))
+				.with(signedInAs(ACTOR_ID)))
 				.andExpect(status().isNoContent());
 
 		verify(startupDocumentService).delete(DOCUMENT_ID, ACTOR_ID);

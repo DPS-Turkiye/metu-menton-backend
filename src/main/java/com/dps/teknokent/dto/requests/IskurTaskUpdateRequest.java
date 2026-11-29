@@ -2,11 +2,12 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.IskurTaskStatus;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -14,7 +15,7 @@ import jakarta.validation.constraints.Size;
  * next week; a leader may reopen it. A null {@code status} saves the fields and keeps the status.
  */
 public record IskurTaskUpdateRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		IskurTaskStatus status,
 		@Min(1) @Max(1350) Integer actualMinutes,
 		@Size(max = 500) String outputLink,

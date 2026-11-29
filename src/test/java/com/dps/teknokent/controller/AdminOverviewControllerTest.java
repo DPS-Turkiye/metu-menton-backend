@@ -1,5 +1,8 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -27,6 +30,7 @@ import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
+import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.ProgramCountsResponse;
 import com.dps.teknokent.service.AdminOverviewService;
@@ -69,7 +73,7 @@ class AdminOverviewControllerTest {
 				1,
 				List.of(new AdminOverviewResponse.MeetingMark(MENTOR_ID, ORG_ID, AT, MeetingStatus.COMPLETED))));
 
-		mockMvc.perform(get("/api/admin/overview").param("actorId", ACTOR_ID.toString()).with(user("test-user")))
+		mockMvc.perform(get("/api/admin/overview").with(signedInAs(ACTOR_ID, UserRole.ADMIN)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.programs[0].status").value("ACTIVE"))
 				.andExpect(jsonPath("$.programs[0].type").value("STARTUP_MENTORING"))
@@ -83,5 +87,26 @@ class AdminOverviewControllerTest {
 				.andExpect(jsonPath("$.bottlenecks[0].severity").value("HIGH"))
 				.andExpect(jsonPath("$.bottlenecks[0].status").value("IN_PROGRESS"))
 				.andExpect(jsonPath("$.meetings[0].status").value("COMPLETED"));
+	}
+
+	// The browser calls this with its own session: the admin is the principal, whatever actorId it sends.
+	@Test
+	void readsTheOverviewAsTheSignedInPersonNotTheActorIdSent() throws Exception {
+		UUID signedIn = UUID.fromString("20000000-0000-0000-0000-000000000002");
+
+		mockMvc.perform(get("/api/admin/overview").param("actorId", ACTOR_ID.toString())
+				.with(signedInAs(signedIn, UserRole.ADMIN)))
+				.andExpect(status().isOk());
+
+		verify(adminOverviewService).overview(signedIn);
+	}
+
+	@Test
+	void refusesACallerWithoutAnAccountSessionWhateverActorItNames() throws Exception {
+		mockMvc.perform(get("/api/admin/overview").param("actorId", ACTOR_ID.toString())
+				.with(user("test-user").roles("ADMIN")))
+				.andExpect(status().isUnauthorized());
+
+		verifyNoInteractions(adminOverviewService);
 	}
 }

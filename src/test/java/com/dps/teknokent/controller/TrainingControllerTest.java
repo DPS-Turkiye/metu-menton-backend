@@ -1,9 +1,9 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -56,12 +56,12 @@ class TrainingControllerTest {
 
 		mockMvc.perform(get("/api/coordinator/programs/" + PROGRAM + "/training/prism")
 				.param("actorId", ACTOR.toString())
-				.with(user("proxy")))
+				.with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.url").value(LINK))
 				.andExpect(jsonPath("$.inAppQuiz").value(false));
 		mockMvc.perform(put("/api/coordinator/programs/" + PROGRAM + "/training/prism")
-				.with(user("proxy"))
+				.with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + ACTOR + "\",\"url\":\"" + LINK + "\"}"))
 				.andExpect(status().isOk())
@@ -72,7 +72,7 @@ class TrainingControllerTest {
 	@Test
 	void anEmptyLinkNeverReachesTheService() throws Exception {
 		mockMvc.perform(put("/api/coordinator/programs/" + PROGRAM + "/training/prism")
-				.with(user("proxy"))
+				.with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + ACTOR + "\",\"url\":\" \"}"))
 				.andExpect(status().isBadRequest());
@@ -86,7 +86,7 @@ class TrainingControllerTest {
 				Instant.parse("2026-11-20T08:00:00Z")));
 
 		mockMvc.perform(post("/api/training/peer/prism-completed")
-				.with(user("proxy"))
+				.with(signedInAs(ACTOR))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + ACTOR + "\"}"))
 				.andExpect(status().isOk())

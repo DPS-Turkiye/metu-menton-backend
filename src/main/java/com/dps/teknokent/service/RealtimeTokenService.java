@@ -11,10 +11,17 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.dto.responses.RealtimeTokenResponse;
+import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.util.Texts;
 
 @Service
 public class RealtimeTokenService {
@@ -35,6 +42,27 @@ public class RealtimeTokenService {
 	private String tokenSecret;
 	@Value("${app.realtime.token-ttl-seconds:60}")
 	private long tokenTtlSeconds;
+
+	private final AppUserRepository appUserRepository;
+
+	public RealtimeTokenService(AppUserRepository appUserRepository) {
+		this.appUserRepository = appUserRepository;
+	}
+
+	/**
+	 * A token for {@code userId} in the team they belong to now, never one the request names. The meeting rooms only
+	 * ever open for a member of the meeting's team, so an account without a team (ODTÜ's students and coordinators)
+	 * gets a token that opens no meeting room; it still reaches the İŞKUR channels, which check the person, not a
+	 * team.
+	 */
+	@Transactional(readOnly = true)
+	public RealtimeTokenResponse issueForOwnTeam(UUID userId, @Nullable Instant signedInAt) {
+		AppUser user = appUserRepository.findById(userId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+						Texts.forRequest("error.signInRequired")));
+		Organization team = user.getOrganization();
+		return issue(userId, team == null ? null : team.getId(), signedInAt);
+	}
 
 	public RealtimeTokenResponse issue(UUID userId, @Nullable UUID organizationId, @Nullable Instant signedInAt) {
 		Instant expiresAt = Instant.now().plusSeconds(tokenTtlSeconds);

@@ -6,14 +6,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -27,6 +30,9 @@ import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.OfficeHoursUserRepository;
+
+import jakarta.servlet.http.Cookie;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -41,8 +47,21 @@ class FirebaseBearerFilterTest {
 	@Mock
 	private AppUserRepository appUserRepository;
 
-	@InjectMocks
+	@Mock
+	private OfficeHoursUserRepository officeHoursUsers;
+
+	private static final String APP_ORIGIN = "https://menton.com.tr";
+	private final SessionTokenService sessions = new SessionTokenService(
+			"a-test-signing-key-of-at-least-32-bytes!", Duration.ofHours(12), Clock.systemUTC());
+
 	private FirebaseBearerFilter filter;
+
+	@BeforeEach
+	void buildFilter() {
+		filter = new FirebaseBearerFilter(firebaseTokenVerifier, appUserRepository, sessions, List.of(APP_ORIGIN),
+				officeHoursUsers::existsById);
+		when(officeHoursUsers.existsById(USER_ID)).thenReturn(true);
+	}
 
 	@AfterEach
 	void clearContext() {
@@ -324,7 +343,7 @@ class FirebaseBearerFilterTest {
 
 	// The deletion takes its actor from the token alone, so it is the one admin path a token may reach.
 	@Test
-	void anAdminsOwnTokenReachesTheUserDeletionAndNoOtherAdminPath() throws Exception {
+	void anAdminsOwnTokenReachesTheUserDeletion() throws Exception {
 		AppUser admin = user(UserAccountStatus.APPROVED);
 		admin.setRole(UserRole.ADMIN);
 		signsInAs(admin);
@@ -339,22 +358,6 @@ class FirebaseBearerFilterTest {
 		assertThat(((AppUserPrincipal) principal).id()).isEqualTo(USER_ID);
 		SecurityContextHolder.clearContext();
 
-		for (String[] call : new String[][] {
-				{ "GET", "/api/admin/users/" + OTHER_USER_ID + "/delete" },
-				{ "POST", "/api/admin/users/" + OTHER_USER_ID + "/delete/extra" },
-				{ "POST", "/api/admin/users/not-an-id/delete" },
-				{ "POST", "/api/admin/users/" + OTHER_USER_ID },
-				{ "GET", "/api/admin/overview" },
-				{ "POST", "/api/admin/programs/" + OTHER_USER_ID + "/mentors/" + OTHER_USER_ID } }) {
-			MockHttpServletResponse refused = new MockHttpServletResponse();
-			MockFilterChain stopped = new MockFilterChain();
-
-			filter.doFilter(request(call[0], call[1], "Bearer good"), refused, stopped);
-
-			assertThat(refused.getStatus()).as(call[0] + " " + call[1]).isEqualTo(403);
-			assertThat(stopped.getRequest()).isNull();
-			SecurityContextHolder.clearContext();
-		}
 	}
 
 	// Moving or removing a student takes its actor from the token alone; the GET of the same path stays off.
@@ -372,21 +375,13 @@ class FirebaseBearerFilterTest {
 			assertThat(chain.getRequest()).as(method).isNotNull();
 			SecurityContextHolder.clearContext();
 		}
-		for (String[] call : new String[][] { { "GET", path }, { "POST", path }, { "PUT", path + "/extra" },
-				{ "PUT", "/api/admin/users/not-an-id/program" } }) {
-			MockHttpServletResponse refused = new MockHttpServletResponse();
-			MockFilterChain stopped = new MockFilterChain();
-			filter.doFilter(request(call[0], call[1], "Bearer good"), refused, stopped);
-			assertThat(refused.getStatus()).as(call[0] + " " + call[1]).isEqualTo(403);
-			assertThat(stopped.getRequest()).isNull();
-			SecurityContextHolder.clearContext();
-		}
+
 	}
 
 	// The read takes its actor from the token, so the coordinator's own token may reach it and be counted
 	// against their own parse budget. Nothing else under /api/coordinator opens up.
 	@Test
-	void aTokenReachesTheWeeklyProgramReadAndNoOtherCoordinatorPath() throws Exception {
+	void aTokenReachesTheWeeklyProgramRead() throws Exception {
 		AppUser coordinator = user(UserAccountStatus.APPROVED);
 		coordinator.setRole(UserRole.COORDINATOR);
 		signsInAs(coordinator);
@@ -400,49 +395,31 @@ class FirebaseBearerFilterTest {
 		assertThat(((AppUserPrincipal) principal).id()).isEqualTo(USER_ID);
 		SecurityContextHolder.clearContext();
 
-		for (String[] call : new String[][] {
-				{ "GET", read },
-				{ "POST", read + "/extra" },
-				{ "POST", "/api/coordinator/programs/not-an-id/weekly-program/read" },
-				{ "PUT", "/api/coordinator/programs/" + OTHER_USER_ID + "/weekly-program" },
-				{ "POST", "/api/coordinator/programs/syllabus/phases" },
-				{ "GET", "/api/coordinator/programs" },
-				{ "PATCH", "/api/coordinator/programs/" + OTHER_USER_ID } }) {
-			MockHttpServletResponse refused = new MockHttpServletResponse();
-			MockFilterChain stopped = new MockFilterChain();
-
-			filter.doFilter(request(call[0], call[1], "Bearer good"), refused, stopped);
-
-			assertThat(refused.getStatus()).as(call[0] + " " + call[1]).isEqualTo(403);
-			assertThat(stopped.getRequest()).isNull();
-			SecurityContextHolder.clearContext();
-		}
 	}
 
-	// Endpoints off the browser's own paths trust ids sent in the request, so a token, even an
-	// admin's, must not reach them directly; the proxy sets identity from its session instead.
+	// With the proxy gone every API path is the browser's: the filter only says who is calling, and each service
+	// decides what that caller may do.
 	@Test
-	void refusesATokenOutsideTheBrowserPaths() throws Exception {
-		for (UserRole role : new UserRole[] { UserRole.MENTEE, UserRole.ADMIN }) {
-			AppUser user = user(UserAccountStatus.APPROVED);
-			user.setRole(role);
-			signsInAs(user);
-			for (String[] call : new String[][] {
-					{ "GET", "/api/users" },
-					{ "GET", "/api/users/" + OTHER_USER_ID + "/profile" },
-					{ "PATCH", "/api/users/" + OTHER_USER_ID + "/status" },
-					{ "GET", "/api/meetings" },
-					{ "DELETE", "/api/meetings/" + OTHER_USER_ID },
-					{ "GET", "/api/profile-analyses/latest" } }) {
-				MockHttpServletResponse response = new MockHttpServletResponse();
-				MockFilterChain chain = new MockFilterChain();
+	void anApprovedAccountsTokenOrSessionReachesAnyPath() throws Exception {
+		AppUser user = user(UserAccountStatus.APPROVED);
+		signsInAs(user);
+		when(appUserRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+		String session = sessions.issue(USER_ID, Instant.now());
+		for (String[] call : new String[][] {
+				{ "GET", "/api/users" },
+				{ "GET", "/api/users/" + OTHER_USER_ID + "/profile" },
+				{ "GET", "/api/meetings" },
+				{ "GET", "/api/coordinator/programs/" + OTHER_USER_ID + "/attendance" } }) {
+			MockFilterChain withToken = new MockFilterChain();
+			filter.doFilter(request(call[0], call[1], "Bearer good"), new MockHttpServletResponse(), withToken);
+			assertThat(withToken.getRequest()).as("token " + call[1]).isNotNull();
+			SecurityContextHolder.clearContext();
 
-				filter.doFilter(request(call[0], call[1], "Bearer good"), response, chain);
-
-				assertThat(response.getStatus()).as(role + " " + call[0] + " " + call[1]).isEqualTo(403);
-				assertThat(chain.getRequest()).isNull();
-				SecurityContextHolder.clearContext();
-			}
+			MockFilterChain withCookie = new MockFilterChain();
+			filter.doFilter(withSession(request(call[0], call[1], null), session), new MockHttpServletResponse(),
+					withCookie);
+			assertThat(withCookie.getRequest()).as("session " + call[1]).isNotNull();
+			SecurityContextHolder.clearContext();
 		}
 	}
 
@@ -462,7 +439,18 @@ class FirebaseBearerFilterTest {
 				{ "DELETE", "/api/assistant/bots/google_meet/abc-defg-hij" },
 				{ "POST", "/api/assistant/bots/google_meet/abc-defg-hij/report" },
 				{ "GET", "/api/users/" + USER_ID + "/profile" },
-				{ "PUT", "/api/users/" + USER_ID + "/profile" } }) {
+				{ "PUT", "/api/users/" + USER_ID + "/profile" },
+				{ "GET", "/api/mentors/" + USER_ID },
+				{ "PUT", "/api/mentors/" + USER_ID },
+				{ "GET", "/api/mentors/" + USER_ID + "/availability" },
+				{ "POST", "/api/mentors/" + USER_ID + "/availability" },
+				{ "DELETE", "/api/mentors/" + USER_ID + "/availability/" + OTHER_USER_ID },
+				{ "GET", "/api/mentors/" + USER_ID + "/availability-rules" },
+				{ "POST", "/api/mentors/" + USER_ID + "/availability-rules" },
+				{ "GET", "/api/mentors/" + USER_ID + "/availability-settings" },
+				{ "PUT", "/api/mentors/" + USER_ID + "/availability-settings" },
+				{ "GET", "/api/student/profile-completion" },
+				{ "PUT", "/api/student/profile-completion" } }) {
 			MockFilterChain chain = new MockFilterChain();
 
 			filter.doFilter(request(call[0], call[1], "Bearer good"), new MockHttpServletResponse(), chain);
@@ -597,7 +585,6 @@ class FirebaseBearerFilterTest {
 		assertThat(chain.getRequest()).isNotNull();
 		Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 		assertThat(principal).isEqualTo(new FirebaseIdentity("uid-1", "yeni@startup.com", true));
-		verify(appUserRepository, never()).findByFirebaseUid(any());
 	}
 
 	@Test
@@ -614,7 +601,42 @@ class FirebaseBearerFilterTest {
 		assertThat(chain.getRequest()).isNotNull();
 		Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 		assertThat(principal).isEqualTo(new FirebaseIdentity("uid-1", "yeni@startup.com", true));
-		verify(appUserRepository, never()).findByFirebaseUid(any());
+	}
+
+	// Sign-up and onboarding need no account, but must not be a way around "end all sign-ins" or a deletion.
+	@Test
+	void anEndedSignInOrADeletedAccountsLoginGetsNoFurtherThroughSignUp() throws Exception {
+		Instant endedAt = Instant.now().minusSeconds(600);
+		AppUser ended = user(UserAccountStatus.PENDING);
+		ended.setSignInsRevokedAt(endedAt);
+		AppUser deleted = user(UserAccountStatus.DELETED);
+		when(firebaseTokenVerifier.enabled()).thenReturn(true);
+		when(firebaseTokenVerifier.verify("old")).thenReturn(Optional.of(
+				new FirebaseIdentity("uid-1", ended.getEmail(), true, endedAt.minusSeconds(60))));
+		when(firebaseTokenVerifier.verify("later")).thenReturn(Optional.of(
+				new FirebaseIdentity("uid-1", ended.getEmail(), true, endedAt.plusSeconds(60))));
+
+		for (String path : List.of("/api/auth/register/founder", "/api/onboarding/draft")) {
+			when(appUserRepository.findByFirebaseUid("uid-1")).thenReturn(Optional.of(ended));
+			MockHttpServletResponse old = new MockHttpServletResponse();
+			MockFilterChain oldChain = new MockFilterChain();
+			filter.doFilter(request(path, "Bearer old"), old, oldChain);
+			assertThat(old.getStatus()).as(path).isEqualTo(401);
+			assertThat(oldChain.getRequest()).as(path).isNull();
+
+			MockFilterChain laterChain = new MockFilterChain();
+			filter.doFilter(request(path, "Bearer later"), new MockHttpServletResponse(), laterChain);
+			assertThat(laterChain.getRequest()).as(path + ", signed in again since").isNotNull();
+			SecurityContextHolder.clearContext();
+
+			when(appUserRepository.findByFirebaseUid("uid-1")).thenReturn(Optional.of(deleted));
+			MockHttpServletResponse gone = new MockHttpServletResponse();
+			MockFilterChain goneChain = new MockFilterChain();
+			filter.doFilter(request(path, "Bearer later"), gone, goneChain);
+			assertThat(gone.getStatus()).as(path).isEqualTo(401);
+			assertThat(goneChain.getRequest()).as(path).isNull();
+			assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+		}
 	}
 
 	@Test
@@ -813,6 +835,211 @@ class FirebaseBearerFilterTest {
 		filter.doFilter(request("PUT", "/api/users/" + OTHER_USER_ID + "/profile", "Bearer good"), response, other);
 		assertThat(response.getStatus()).isEqualTo(403);
 		assertThat(other.getRequest()).isNull();
+	}
+
+	// --- The session cookie: the backend's own token, traded once for a Firebase sign-in. ---
+
+	@Test
+	void aSessionCookieSignsInAsItsAccount() throws Exception {
+		Instant signedInAt = Instant.now().minusSeconds(60);
+		when(appUserRepository.findById(USER_ID)).thenReturn(Optional.of(user(UserAccountStatus.APPROVED)));
+		MockFilterChain chain = new MockFilterChain();
+
+		filter.doFilter(withSession(request("/api/auth/me", null), sessions.issue(USER_ID, signedInAt)),
+				new MockHttpServletResponse(), chain);
+
+		assertThat(chain.getRequest()).isNotNull();
+		AppUserPrincipal principal = (AppUserPrincipal) SecurityContextHolder.getContext().getAuthentication()
+				.getPrincipal();
+		assertThat(principal.id()).isEqualTo(USER_ID);
+		assertThat(principal.signedInAt()).isEqualTo(Instant.ofEpochMilli(signedInAt.toEpochMilli()));
+	}
+
+	// A stale cookie must not break the public paths (finishing an institution sign-in, say); the protected ones
+	// still answer 401 from the security chain's entry point.
+	@Test
+	void clearsACookieItDidNotSignAndGoesOnSignedOut() throws Exception {
+		SessionTokenService elsewhere = new SessionTokenService(
+				"another-key-of-at-least-thirty-two-bytes", Duration.ofHours(12), Clock.systemUTC());
+		for (String token : List.of(elsewhere.issue(USER_ID, Instant.now()), "not-a-jwt")) {
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			MockFilterChain chain = new MockFilterChain();
+
+			filter.doFilter(withSession(request("POST", "/api/auth/institution/odtu/complete", null), token),
+					response, chain);
+
+			assertSignedOutWithCleared(response, chain, SessionTokenService.COOKIE_NAME);
+		}
+	}
+
+	@Test
+	void endAllSignInsEndsEarlierSessionsAndTokensButNotLaterOnes() throws Exception {
+		Instant endedAt = Instant.now().minusSeconds(600);
+		AppUser user = user(UserAccountStatus.APPROVED);
+		user.setSignInsRevokedAt(endedAt);
+		when(appUserRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+		when(firebaseTokenVerifier.enabled()).thenReturn(true);
+		when(firebaseTokenVerifier.verify("old")).thenReturn(Optional.of(
+				new FirebaseIdentity("uid-1", user.getEmail(), true, endedAt.minusSeconds(60))));
+		when(appUserRepository.findByFirebaseUid("uid-1")).thenReturn(Optional.of(user));
+
+		MockHttpServletResponse oldSession = new MockHttpServletResponse();
+		MockFilterChain oldSessionChain = new MockFilterChain();
+		filter.doFilter(withSession(request("/api/auth/me", null), sessions.issue(USER_ID, endedAt.minusSeconds(60))),
+				oldSession, oldSessionChain);
+		assertSignedOutWithCleared(oldSession, oldSessionChain, SessionTokenService.COOKIE_NAME);
+
+		MockHttpServletResponse oldToken = new MockHttpServletResponse();
+		filter.doFilter(request("/api/auth/me", "Bearer old"), oldToken, new MockFilterChain());
+		assertThat(oldToken.getStatus()).isEqualTo(401);
+
+		MockFilterChain later = new MockFilterChain();
+		filter.doFilter(withSession(request("/api/auth/me", null), sessions.issue(USER_ID, endedAt.plusSeconds(60))),
+				new MockHttpServletResponse(), later);
+		assertThat(later.getRequest()).isNotNull();
+	}
+
+	@Test
+	void aDeletedAccountsSessionIsOver() throws Exception {
+		when(appUserRepository.findById(USER_ID)).thenReturn(Optional.of(user(UserAccountStatus.DELETED)));
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		MockFilterChain chain = new MockFilterChain();
+
+		filter.doFilter(withSession(request("/api/auth/me", null), sessions.issue(USER_ID, Instant.now())),
+				response, chain);
+
+		assertSignedOutWithCleared(response, chain, SessionTokenService.COOKIE_NAME);
+	}
+
+	// The cookie rides on every request to the API host, whichever page sent it; a change must come from the app.
+	@Test
+	void aChangeOnTheCookieMustComeFromTheAppsOrigin() throws Exception {
+		when(appUserRepository.findById(USER_ID)).thenReturn(Optional.of(user(UserAccountStatus.APPROVED)));
+		String session = sessions.issue(USER_ID, Instant.now());
+		String ownProfile = "/api/users/" + USER_ID + "/profile";
+
+		for (String origin : new String[] { "https://evil.example", "https://mail.menton.com.tr", null }) {
+			MockHttpServletRequest put = withSession(request("PUT", ownProfile, null), session);
+			if (origin != null) {
+				put.addHeader("Origin", origin);
+			}
+			MockHttpServletResponse response = new MockHttpServletResponse();
+			MockFilterChain chain = new MockFilterChain();
+
+			filter.doFilter(put, response, chain);
+
+			assertThat(response.getStatus()).as(String.valueOf(origin)).isEqualTo(403);
+			assertThat(chain.getRequest()).isNull();
+			SecurityContextHolder.clearContext();
+		}
+
+		MockHttpServletRequest fromApp = withSession(request("PUT", ownProfile, null), session);
+		fromApp.addHeader("Origin", APP_ORIGIN);
+		MockFilterChain allowed = new MockFilterChain();
+		filter.doFilter(fromApp, new MockHttpServletResponse(), allowed);
+		assertThat(allowed.getRequest()).isNotNull();
+
+		MockFilterChain read = new MockFilterChain();
+		filter.doFilter(withSession(request("GET", ownProfile, null), session), new MockHttpServletResponse(), read);
+		assertThat(read.getRequest()).as("a read needs no Origin").isNotNull();
+	}
+
+	@Test
+	void signingOutGoesThroughEvenWithADeadCookie() throws Exception {
+		MockFilterChain chain = new MockFilterChain();
+
+		filter.doFilter(withSession(request("DELETE", "/api/auth/session", null), "expired-or-forged"),
+				new MockHttpServletResponse(), chain);
+
+		assertThat(chain.getRequest()).isNotNull();
+		assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+	}
+
+	@Test
+	void withoutASigningKeyTheCookieIsIgnored() throws Exception {
+		FirebaseBearerFilter tokensOnly = new FirebaseBearerFilter(firebaseTokenVerifier, appUserRepository);
+		MockFilterChain chain = new MockFilterChain();
+
+		tokensOnly.doFilter(withSession(request("/api/auth/me", null), sessions.issue(USER_ID, Instant.now())),
+				new MockHttpServletResponse(), chain);
+
+		assertThat(chain.getRequest()).isNotNull();
+		assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+	}
+
+	// --- The office-hours session from an LTI launch. ---
+
+	@Test
+	void anOfficeHoursSessionReachesItsOwnOfficeHoursOnly() throws Exception {
+		String token = sessions.issueOfficeHours(USER_ID);
+		for (String own : new String[] { "/api/office-hours/session",
+				"/api/office-hours/users/" + USER_ID + "/availability" }) {
+			MockFilterChain chain = new MockFilterChain();
+			filter.doFilter(withOfficeHours(request(own, null), token), new MockHttpServletResponse(), chain);
+			assertThat(chain.getRequest()).as(own).isNotNull();
+			assertThat(SecurityContextHolder.getContext().getAuthentication().getPrincipal())
+					.isEqualTo(new OfficeHoursPrincipal(USER_ID));
+			SecurityContextHolder.clearContext();
+		}
+
+		MockHttpServletResponse other = new MockHttpServletResponse();
+		filter.doFilter(withOfficeHours(request("/api/office-hours/users/" + OTHER_USER_ID + "/availability", null),
+				token), other, new MockFilterChain());
+		assertThat(other.getStatus()).isEqualTo(403);
+
+		// Anywhere else it is not a sign-in at all.
+		MockFilterChain elsewhere = new MockFilterChain();
+		filter.doFilter(withOfficeHours(request("/api/auth/me", null), token), new MockHttpServletResponse(),
+				elsewhere);
+		assertThat(elsewhere.getRequest()).isNotNull();
+		assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+	}
+
+	@Test
+	void aMentonSessionIsNoOfficeHoursSessionAndAChangeMustComeFromTheApp() throws Exception {
+		MockHttpServletResponse menton = new MockHttpServletResponse();
+		MockFilterChain mentonChain = new MockFilterChain();
+		filter.doFilter(withOfficeHours(request("/api/office-hours/session", null), sessions.issue(USER_ID,
+				Instant.now())), menton, mentonChain);
+		assertSignedOutWithCleared(menton, mentonChain, SessionTokenService.OFFICE_HOURS_COOKIE_NAME);
+
+		MockHttpServletRequest put = withOfficeHours(request("PUT", "/api/office-hours/users/" + USER_ID
+				+ "/availability", null), sessions.issueOfficeHours(USER_ID));
+		put.addHeader("Origin", "https://evil.example");
+		MockHttpServletResponse crossSite = new MockHttpServletResponse();
+		filter.doFilter(put, crossSite, new MockFilterChain());
+		assertThat(crossSite.getStatus()).isEqualTo(403);
+	}
+
+	@Test
+	void anOfficeHoursSessionEndsWhenItsPersonIsGone() throws Exception {
+		when(officeHoursUsers.existsById(OTHER_USER_ID)).thenReturn(false);
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		MockFilterChain chain = new MockFilterChain();
+
+		filter.doFilter(withOfficeHours(request("/api/office-hours/users/" + OTHER_USER_ID + "/availability", null),
+				sessions.issueOfficeHours(OTHER_USER_ID)), response, chain);
+
+		assertSignedOutWithCleared(response, chain, SessionTokenService.OFFICE_HOURS_COOKIE_NAME);
+	}
+
+	/** Passed on unauthenticated, for the security chain to decide, with the dead cookie cleared. */
+	private static void assertSignedOutWithCleared(MockHttpServletResponse response, MockFilterChain chain,
+			String cookie) {
+		assertThat(response.getStatus()).isEqualTo(200);
+		assertThat(chain.getRequest()).isNotNull();
+		assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+		assertThat(response.getHeader("Set-Cookie")).startsWith(cookie + "=;").contains("Max-Age=0");
+	}
+
+	private static MockHttpServletRequest withOfficeHours(MockHttpServletRequest request, String token) {
+		request.setCookies(new Cookie(SessionTokenService.OFFICE_HOURS_COOKIE_NAME, token));
+		return request;
+	}
+
+	private static MockHttpServletRequest withSession(MockHttpServletRequest request, String token) {
+		request.setCookies(new Cookie(SessionTokenService.COOKIE_NAME, token));
+		return request;
 	}
 
 	private static MockHttpServletRequest request(String uri, String authorization) {

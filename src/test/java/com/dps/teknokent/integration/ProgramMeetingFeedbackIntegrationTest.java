@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -108,7 +108,7 @@ class ProgramMeetingFeedbackIntegrationTest {
 
 	@Test
 	void theProgramsCoordinatorSeesWhoRatedWhomNewestMeetingFirst() throws Exception {
-		asProxy(coordinator)
+		asUser(coordinator)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.totalElements").value(3))
 				.andExpect(jsonPath("$.content.length()").value(3))
@@ -151,22 +151,21 @@ class ProgramMeetingFeedbackIntegrationTest {
 			feedback(meeting, founder, List.of(3, 3, 3, 3), List.of());
 		}
 
-		asProxy(coordinator)
+		asUser(coordinator)
 				.andExpect(jsonPath("$.totalElements").value(4))
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Bu program')]").isNotEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Diğer program')]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'İptal')]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Gelecek')]").isEmpty());
 		mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", other.getId())
-				.param("actorId", otherCoordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(otherCoordinator)))
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Diğer program')]").isNotEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Bu program')]").isEmpty());
 	}
 
 	@Test
 	void eachSideKeepsItsOwnRatingsQualitiesAndNote() throws Exception {
-		asProxy(coordinator)
+		asUser(coordinator)
 				.andExpect(jsonPath("$.content[?(@.side == 'MENTOR')].authorName").value("Leyla Aksoy"))
 				.andExpect(jsonPath("$.content[?(@.side == 'MENTOR')].note").value("Ekip net hedeflerle geldi."))
 				.andExpect(jsonPath("$.content[?(@.side == 'MENTOR')].qualities[0]").value("Hazırlıklı"))
@@ -177,10 +176,9 @@ class ProgramMeetingFeedbackIntegrationTest {
 	@Test
 	void pagesThroughTheFeedback() throws Exception {
 		mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", program.getId())
-				.param("actorId", coordinator.getId().toString())
 				.param("page", "1")
 				.param("size", "2")
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.page").value(1))
 				.andExpect(jsonPath("$.size").value(2))
@@ -191,18 +189,18 @@ class ProgramMeetingFeedbackIntegrationTest {
 
 	@Test
 	void anAdminReadsAnyProgram() throws Exception {
-		asProxy(admin).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3));
+		asUser(admin).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(3));
 	}
 
 	@Test
 	void aCoordinatorOfAnotherProgramIsRefused() throws Exception {
-		asProxy(otherCoordinator).andExpect(status().isForbidden());
+		asUser(otherCoordinator).andExpect(status().isForbidden());
 	}
 
 	@Test
 	void theMeetingsOwnMentorAndMenteeAreRefused() throws Exception {
-		asProxy(mentor).andExpect(status().isForbidden());
-		asProxy(founder).andExpect(status().isForbidden());
+		asUser(mentor).andExpect(status().isForbidden());
+		asUser(founder).andExpect(status().isForbidden());
 	}
 
 	// A signed-in token is always the caller itself, whatever actorId it sends.
@@ -217,18 +215,16 @@ class ProgramMeetingFeedbackIntegrationTest {
 	@Test
 	void anUnknownProgramIsNotFoundAndNoSignInIsUnauthorized() throws Exception {
 		mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", UUID.randomUUID())
-				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isNotFound());
 		mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", program.getId())
 				.param("actorId", coordinator.getId().toString()))
 				.andExpect(status().isUnauthorized());
 	}
 
-	private ResultActions asProxy(AppUser actor) throws Exception {
+	private ResultActions asUser(AppUser actor) throws Exception {
 		return mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", program.getId())
-				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private AppUser user(String name, UserRole role, Organization organization) {

@@ -225,12 +225,26 @@ class AppUserServiceTest {
 		when(domainLookupService.requireOrganization(organizationId)).thenReturn(organization);
 		when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId)).thenReturn(List.of(member));
 
-		var result = appUserService.findByOrganization(organizationId);
+		var result = appUserService.findByOrganization(member.getId(), organizationId);
 
 		assertThat(result).hasSize(1);
 		assertThat(result.get(0).fullName()).isEqualTo("Ekip Üyesi");
 		assertThat(result.get(0).organizationId()).isEqualTo(organizationId);
 		assertThat(result.get(0).founder()).isTrue();
+	}
+
+	@Test
+	void findByOrganization_refusesSomeoneOutsideTheStartupItsStaffAndItsMentors() {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000501");
+		UUID outsider = UUID.fromString("00000000-0000-0000-0000-000000000599");
+		when(domainLookupService.requireOrganization(organizationId))
+				.thenReturn(organization(organizationId, "GreenLoop"));
+		when(startupAccessService.requireTeamStaffOrMentor(outsider, organizationId))
+				.thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN));
+
+		assertThatThrownBy(() -> appUserService.findByOrganization(outsider, organizationId))
+				.isInstanceOf(ResponseStatusException.class);
+		verify(appUserRepository, never()).findByOrganizationIdOrderByFullNameAsc(organizationId);
 	}
 
 	@Test

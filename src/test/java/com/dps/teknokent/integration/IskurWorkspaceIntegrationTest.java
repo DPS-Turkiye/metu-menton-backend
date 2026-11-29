@@ -1,8 +1,8 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -172,7 +172,7 @@ class IskurWorkspaceIntegrationTest {
 
 	@Test
 	void createsTheOrgChartsFourUnitsAndEightTeamsOnlyOnce() throws Exception {
-		send(post(BASE + "/structure/default", program.getId()), actor(coordinator))
+		send(coordinator, post(BASE + "/structure/default", program.getId()), actor(coordinator))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units.length()").value(4))
 				.andExpect(jsonPath("$.units[0].name").value("Kreatif ve Dijital Üretim"))
@@ -181,7 +181,7 @@ class IskurWorkspaceIntegrationTest {
 				.andExpect(jsonPath("$.units[3].teams[1].name").value("Etkinlik ve Topluluk Yönetimi"))
 				.andExpect(jsonPath("$.units[0].teams[0].warnings").value(Matchers.contains("TEAM_SIZE", "NO_LEADER")));
 
-		send(post(BASE + "/structure/default", program.getId()), actor(coordinator))
+		send(coordinator, post(BASE + "/structure/default", program.getId()), actor(coordinator))
 				.andExpect(status().isConflict());
 		assertThat(teamRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId())).hasSize(8);
 	}
@@ -295,7 +295,7 @@ class IskurWorkspaceIntegrationTest {
 		assertThat(leaderOf(deniz)).isNull();
 
 		place(coordinator, burak, second, IskurTeamRole.MEMBER, ceren, 3, null).andExpect(status().isOk());
-		send(delete(BASE + "/placements/{userId}", program.getId(), ceren.getId())
+		send(coordinator, delete(BASE + "/placements/{userId}", program.getId(), ceren.getId())
 				.param("actorId", coordinator.getId().toString()), null)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.pool[*].fullName").value(Matchers.contains("Ceren Su", "Zeynep Kaya")));
@@ -314,9 +314,9 @@ class IskurWorkspaceIntegrationTest {
 		IskurTeam team = team(unit("Etki"), "Etkinlik");
 		place(coordinator, ayse, team, IskurTeamRole.MEMBER, null, 3, null).andExpect(status().isOk());
 
-		send(delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
+		send(coordinator, delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isOk());
-		send(delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
+		send(coordinator, delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isNotFound());
 	}
 
@@ -364,17 +364,17 @@ class IskurWorkspaceIntegrationTest {
 		place(coordinator, burak, digital, IskurTeamRole.MEMBER, null, 3, null).andExpect(status().isOk());
 		place(coordinator, ceren, impact, IskurTeamRole.MEMBER, null, 3, null).andExpect(status().isOk());
 
-		finalize("{\"actorId\":\"%s\",\"teamId\":\"%s\"}".formatted(coordinator.getId(), media.getId()))
+		finalize(coordinator, "{\"actorId\":\"%s\",\"teamId\":\"%s\"}".formatted(coordinator.getId(), media.getId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.counts.finalized").value(1));
 		assertThat(statusOf(ayse)).isEqualTo(IskurPlacementStatus.FINAL);
 		assertThat(statusOf(burak)).isEqualTo(IskurPlacementStatus.PROVISIONAL);
 
-		finalize("{\"actorId\":\"%s\",\"unitId\":\"%s\"}".formatted(coordinator.getId(), creative.getId()))
+		finalize(coordinator, "{\"actorId\":\"%s\",\"unitId\":\"%s\"}".formatted(coordinator.getId(), creative.getId()))
 				.andExpect(jsonPath("$.counts.finalized").value(2));
 		assertThat(statusOf(ceren)).isEqualTo(IskurPlacementStatus.PROVISIONAL);
 
-		finalize("{\"actorId\":\"%s\"}".formatted(coCoordinator.getId()))
+		finalize(coCoordinator, "{\"actorId\":\"%s\"}".formatted(coCoordinator.getId()))
 				.andExpect(jsonPath("$.counts.finalized").value(3))
 				.andExpect(jsonPath("$.units[1].teams[0].people[0].finalizedAt").isNotEmpty());
 		IskurPlacement finalized = placementRepository.findByProgramIdAndUserId(program.getId(), ceren.getId())
@@ -387,13 +387,13 @@ class IskurWorkspaceIntegrationTest {
 		place(coordinator, ceren, media, IskurTeamRole.MEMBER, ayse, 3, null).andExpect(status().isOk());
 		assertThat(statusOf(ceren)).isEqualTo(IskurPlacementStatus.FINAL);
 
-		finalize("{\"actorId\":\"%s\",\"teamId\":\"%s\",\"unitId\":\"%s\"}".formatted(coordinator.getId(),
+		finalize(coordinator, "{\"actorId\":\"%s\",\"teamId\":\"%s\",\"unitId\":\"%s\"}".formatted(coordinator.getId(),
 				media.getId(), creative.getId())).andExpect(status().isBadRequest());
 	}
 
 	@Test
 	void unitsAndTeamsAreNamedOnceAndGoOnlyWhenEmpty() throws Exception {
-		send(post(BASE + "/units", program.getId()),
+		send(coordinator, post(BASE + "/units", program.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"  Etki ve Organizasyon \",\"coordinatorId\":\"%s\"}"
 						.formatted(coordinator.getId(), coCoordinator.getId()))
 				.andExpect(status().isOk())
@@ -401,41 +401,42 @@ class IskurWorkspaceIntegrationTest {
 				.andExpect(jsonPath("$.units[0].coordinator.fullName").value("Kaan Yurt"));
 		IskurUnit unit = unitRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).getFirst();
 
-		send(post(BASE + "/units", program.getId()),
+		send(coordinator, post(BASE + "/units", program.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"ETKİ VE ORGANİZASYON\"}".formatted(coordinator.getId()))
 				.andExpect(status().isConflict());
-		send(post(BASE + "/units", program.getId()), "{\"actorId\":\"%s\",\"name\":\"Kampüs\",\"coordinatorId\":\"%s\"}"
-				.formatted(coordinator.getId(), otherCoordinator.getId()))
+		send(coordinator, post(BASE + "/units", program.getId()),
+				"{\"actorId\":\"%s\",\"name\":\"Kampüs\",\"coordinatorId\":\"%s\"}"
+						.formatted(coordinator.getId(), otherCoordinator.getId()))
 				.andExpect(status().isBadRequest());
-		send(post(BASE + "/units", program.getId()), "{\"actorId\":\"%s\",\"name\":\" \"}"
+		send(coordinator, post(BASE + "/units", program.getId()), "{\"actorId\":\"%s\",\"name\":\" \"}"
 				.formatted(coordinator.getId()))
 				.andExpect(status().isBadRequest());
-		send(post(BASE + "/units", program.getId()), "{\"actorId\":\"%s\",\"name\":\"Kampüs\"}"
+		send(coordinator, post(BASE + "/units", program.getId()), "{\"actorId\":\"%s\",\"name\":\"Kampüs\"}"
 				.formatted(coordinator.getId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units[1].sortOrder").value(1))
 				.andExpect(jsonPath("$.units[1].coordinator").doesNotExist());
 
-		send(put(BASE + "/units/{unitId}", program.getId(), unit.getId()),
+		send(coordinator, put(BASE + "/units/{unitId}", program.getId(), unit.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Etki\"}".formatted(coordinator.getId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units[0].name").value("Etki"))
 				.andExpect(jsonPath("$.units[0].coordinator").doesNotExist());
-		send(put(BASE + "/units/{unitId}", program.getId(), unit.getId()),
+		send(coordinator, put(BASE + "/units/{unitId}", program.getId(), unit.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Kampüs\"}".formatted(coordinator.getId()))
 				.andExpect(status().isConflict());
-		send(put(BASE + "/units/{unitId}", program.getId(), UUID.randomUUID()),
+		send(coordinator, put(BASE + "/units/{unitId}", program.getId(), UUID.randomUUID()),
 				"{\"actorId\":\"%s\",\"name\":\"Yok\"}".formatted(coordinator.getId()))
 				.andExpect(status().isNotFound());
 
-		send(post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
+		send(coordinator, post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Etkinlik\"}".formatted(coordinator.getId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units[0].teams[0].name").value("Etkinlik"));
-		send(post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
+		send(coordinator, post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Sosyal Etki\"}".formatted(coordinator.getId()))
 				.andExpect(jsonPath("$.units[0].teams[1].sortOrder").value(1));
-		send(post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
+		send(coordinator, post(BASE + "/units/{unitId}/teams", program.getId(), unit.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"etkinlik\"}".formatted(coordinator.getId()))
 				.andExpect(status().isConflict());
 		List<IskurTeam> teams = teamRepository.findByUnitId(unit.getId());
@@ -443,33 +444,33 @@ class IskurWorkspaceIntegrationTest {
 				.orElseThrow();
 		IskurTeam social = teams.stream().filter(team -> team.getName().equals("Sosyal Etki")).findFirst()
 				.orElseThrow();
-		send(put(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId()),
+		send(coordinator, put(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Sosyal Etki\"}".formatted(coordinator.getId()))
 				.andExpect(status().isConflict());
-		send(put(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId()),
+		send(coordinator, put(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId()),
 				"{\"actorId\":\"%s\",\"name\":\"Etkinlik Yönetimi\"}".formatted(coordinator.getId()))
 				.andExpect(jsonPath("$.units[0].teams[0].name").value("Etkinlik Yönetimi"));
 
 		place(coordinator, ayse, eventsTeam, IskurTeamRole.MEMBER, null, 3, null).andExpect(status().isOk());
-		send(delete(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId())
+		send(coordinator, delete(BASE + "/teams/{teamId}", program.getId(), eventsTeam.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isConflict());
-		send(delete(BASE + "/units/{unitId}", program.getId(), unit.getId())
+		send(coordinator, delete(BASE + "/units/{unitId}", program.getId(), unit.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isConflict());
-		send(delete(BASE + "/teams/{teamId}", program.getId(), social.getId())
+		send(coordinator, delete(BASE + "/teams/{teamId}", program.getId(), social.getId())
 				.param("actorId", coordinator.getId().toString()), null)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units[0].teams.length()").value(1));
 
-		send(delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
+		send(coordinator, delete(BASE + "/placements/{userId}", program.getId(), ayse.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isOk());
-		send(delete(BASE + "/units/{unitId}", program.getId(), unit.getId())
+		send(coordinator, delete(BASE + "/units/{unitId}", program.getId(), unit.getId())
 				.param("actorId", coordinator.getId().toString()), null)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.units[*].name").value(Matchers.contains("Kampüs")));
 		assertThat(teamRepository.findByUnitId(unit.getId())).isEmpty();
 
 		IskurUnit empty = unit("Boş Birim");
-		send(delete(BASE + "/units/{unitId}", program.getId(), empty.getId())
+		send(coordinator, delete(BASE + "/units/{unitId}", program.getId(), empty.getId())
 				.param("actorId", coordinator.getId().toString()), null).andExpect(status().isOk());
 	}
 
@@ -486,7 +487,7 @@ class IskurWorkspaceIntegrationTest {
 	void theAdminManagesItTooButNoOtherProgramsCoordinator() throws Exception {
 		workspace(admin).andExpect(status().isOk());
 		workspace(otherCoordinator).andExpect(status().isBadRequest());
-		send(post(BASE + "/structure/default", program.getId()), actor(otherCoordinator))
+		send(otherCoordinator, post(BASE + "/structure/default", program.getId()), actor(otherCoordinator))
 				.andExpect(status().isBadRequest());
 		assertThat(unitRepository.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId())).isEmpty();
 	}
@@ -518,7 +519,7 @@ class IskurWorkspaceIntegrationTest {
 		Program startups = program("Kuluçka", ProgramType.STARTUP_MENTORING, coordinator);
 		mockMvc.perform(get(BASE + "/workspace", startups.getId())
 				.param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isBadRequest());
 
 		IskurTeam team = team(unit("Etki"), "Etkinlik");
@@ -531,23 +532,23 @@ class IskurWorkspaceIntegrationTest {
 	private ResultActions workspace(AppUser actor) throws Exception {
 		return mockMvc.perform(get(BASE + "/workspace", program.getId())
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions place(AppUser actor, AppUser who, IskurTeam team, IskurTeamRole role, AppUser leader,
 			Integer days, Integer mentoring) throws Exception {
-		return send(put(BASE + "/placements/{userId}", program.getId(), who.getId()),
+		return send(actor, put(BASE + "/placements/{userId}", program.getId(), who.getId()),
 				"{\"actorId\":\"%s\",\"teamId\":\"%s\",\"role\":\"%s\",\"leaderId\":%s,\"weeklyDays\":%s,\"mentoringMinutes\":%s}"
 						.formatted(actor.getId(), team.getId(), role,
 								leader == null ? "null" : "\"" + leader.getId() + "\"", days, mentoring));
 	}
 
-	private ResultActions finalize(String body) throws Exception {
-		return send(post(BASE + "/placements/finalize", program.getId()), body);
+	private ResultActions finalize(AppUser actor, String body) throws Exception {
+		return send(actor, post(BASE + "/placements/finalize", program.getId()), body);
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		MockHttpServletRequestBuilder withAuth = request.with(httpBasic("test", "test"));
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		MockHttpServletRequestBuilder withAuth = request.with(signedInAs(actor));
 		if (body != null) {
 			withAuth = withAuth.contentType(MediaType.APPLICATION_JSON).content(body);
 		}

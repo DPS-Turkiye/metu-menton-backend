@@ -4,36 +4,52 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 class PlaceholderSecretCheckTest {
 
 	@Test
-	void aReleaseWithThePlaceholderBasicPasswordRefusesToStart() {
+	void aReleaseWithThePlaceholderSessionKeyRefusesToStart() {
 		MockEnvironment environment = realSecrets()
 				.withProperty("APP_VERSION", "v1.42.0")
-				.withProperty("spring.security.user.password", "change-me");
+				.withProperty("app.session.signing-key", "change-me");
 
 		assertThatThrownBy(() -> new PlaceholderSecretCheck(environment))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("v1.42.0")
-				.hasMessageContaining("SECURITY_PASSWORD")
+				.hasMessageContaining("SESSION_SIGNING_KEY")
 				.hasMessageNotContaining("change-me");
+	}
+
+	// Both are public: .env.example's session key now, and the one it had before. A copy must never sign sessions.
+	@Test
+	void aReleaseRefusesTheTemplatesSessionKeys() {
+		for (String publicKey : List.of("change-me-local-dev-session-signing-key-32-bytes",
+				"local-dev-session-signing-key-at-least-32-bytes")) {
+			MockEnvironment environment = realSecrets()
+					.withProperty("APP_VERSION", "v1.42.0")
+					.withProperty("app.session.signing-key", publicKey);
+
+			assertThat(PlaceholderSecretCheck.placeholderSecrets(environment)).as(publicKey)
+					.containsExactly("SESSION_SIGNING_KEY");
+		}
 	}
 
 	@Test
 	void everyPlaceholderSecretIsNamedWhateverItsCaseOrSpacing() {
 		MockEnvironment environment = new MockEnvironment()
 				.withProperty("APP_VERSION", "v1.42.0")
-				.withProperty("spring.security.user.password", " Change-Me ")
+				.withProperty("app.session.signing-key", " Change-Me ")
 				.withProperty("spring.datasource.password", "CHANGEME")
 				.withProperty("app.realtime.token-secret", "change_me");
 
 		assertThat(PlaceholderSecretCheck.placeholderSecrets(environment))
-				.containsExactly("DATABASE_PASSWORD", "REALTIME_TOKEN_SECRET", "SECURITY_PASSWORD");
+				.containsExactly("DATABASE_PASSWORD", "REALTIME_TOKEN_SECRET", "SESSION_SIGNING_KEY");
 		assertThatThrownBy(() -> new PlaceholderSecretCheck(environment))
-				.hasMessageContaining("DATABASE_PASSWORD, REALTIME_TOKEN_SECRET, SECURITY_PASSWORD");
+				.hasMessageContaining("DATABASE_PASSWORD, REALTIME_TOKEN_SECRET, SESSION_SIGNING_KEY");
 	}
 
 	@Test
@@ -62,7 +78,7 @@ class PlaceholderSecretCheckTest {
 		assertThatThrownBy(() -> new PlaceholderSecretCheck(placeholders()))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("without APP_VERSION")
-				.hasMessageContaining("DATABASE_PASSWORD, REALTIME_TOKEN_SECRET, SECURITY_PASSWORD")
+				.hasMessageContaining("DATABASE_PASSWORD, REALTIME_TOKEN_SECRET, SESSION_SIGNING_KEY")
 				.hasMessageNotContaining("change-me");
 		MockEnvironment test = placeholders().withProperty("APP_VERSION", "local");
 		test.setActiveProfiles("test");
@@ -93,28 +109,28 @@ class PlaceholderSecretCheckTest {
 	}
 
 	@Test
-	void aBlankBasicPasswordOrRealtimeSecretIsRefusedButABlankDatabasePasswordIsNot() {
+	void aBlankRealtimeSecretIsRefusedButABlankDatabasePasswordOrSessionKeyIsNot() {
+		// A blank session key only turns browser sessions off (503), as on a deployment that has none yet.
 		MockEnvironment blanks = new MockEnvironment()
-				.withProperty("spring.security.user.password", " ")
+				.withProperty("app.session.signing-key", " ")
 				.withProperty("spring.datasource.password", "")
 				.withProperty("app.realtime.token-secret", "");
 
-		assertThat(PlaceholderSecretCheck.placeholderSecrets(blanks))
-				.containsExactly("REALTIME_TOKEN_SECRET", "SECURITY_PASSWORD");
+		assertThat(PlaceholderSecretCheck.placeholderSecrets(blanks)).containsExactly("REALTIME_TOKEN_SECRET");
 		assertThatThrownBy(() -> new PlaceholderSecretCheck(blanks))
-				.hasMessageContaining("REALTIME_TOKEN_SECRET, SECURITY_PASSWORD");
+				.hasMessageContaining("REALTIME_TOKEN_SECRET");
 	}
 
 	private static MockEnvironment placeholders() {
 		return new MockEnvironment()
-				.withProperty("spring.security.user.password", "change-me")
+				.withProperty("app.session.signing-key", "change-me")
 				.withProperty("spring.datasource.password", "change-me")
 				.withProperty("app.realtime.token-secret", "change-me");
 	}
 
 	private static MockEnvironment realSecrets() {
 		return new MockEnvironment()
-				.withProperty("spring.security.user.password", "q8V2-long-random-value")
+				.withProperty("app.session.signing-key", "q8V2-long-random-value")
 				.withProperty("spring.datasource.password", "another-real-one")
 				.withProperty("app.realtime.token-secret", "and-a-third");
 	}

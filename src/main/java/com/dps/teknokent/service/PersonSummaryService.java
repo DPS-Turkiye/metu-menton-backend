@@ -68,7 +68,7 @@ public class PersonSummaryService {
 		boolean mentor = person.has(UserRole.MENTOR);
 		boolean mentee = person.has(UserRole.MENTEE);
 		boolean admin = actor.has(UserRole.ADMIN);
-		// The proxy's session cookie can outlive an approval being withdrawn, so the status is checked here.
+		// A session can outlive an approval being withdrawn, so the status is checked here.
 		boolean approvedStaff = actor.getStatus() == UserAccountStatus.APPROVED
 				&& (admin || actor.has(UserRole.COORDINATOR));
 		boolean staffTarget = person.has(UserRole.ADMIN) || person.has(UserRole.COORDINATOR);

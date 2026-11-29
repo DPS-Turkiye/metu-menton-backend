@@ -4,6 +4,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.IskurWorkEntryKind;
 
 import jakarta.validation.Valid;
@@ -14,7 +16,7 @@ import jakarta.validation.constraints.Size;
 
 /** The whole draft of a weekly log; it replaces the lines saved before. */
 public record IskurWorkEntriesRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@NotNull @Size(max = 60) List<@Valid @NotNull Entry> entries) {
 
 	/**

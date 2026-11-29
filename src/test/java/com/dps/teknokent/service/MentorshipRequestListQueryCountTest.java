@@ -55,7 +55,7 @@ class MentorshipRequestListQueryCountTest {
 
 		Statistics statistics = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
 		statistics.clear();
-		var requests = mentorshipRequestService.findAll(null, null, organization.getId());
+		var requests = mentorshipRequestService.findAll(mentee.getId(), null, null, organization.getId());
 
 		assertThat(requests).hasSize(REQUESTS);
 		// The list, then messages and the recommendation run per request, then one batch of users and one organization.

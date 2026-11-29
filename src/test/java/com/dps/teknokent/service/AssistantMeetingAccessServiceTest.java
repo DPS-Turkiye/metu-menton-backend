@@ -132,13 +132,11 @@ class AssistantMeetingAccessServiceTest {
 	}
 
 	@Test
-	void answersNotFoundForACodeWithoutAMeetingAndRefusesAnUnnamedCaller() {
+	void answersNotFoundForACodeWithoutAMeeting() {
 		when(meetingRepository.findByMeetLinkContainingIgnoreCase(CODE)).thenReturn(List.of());
 
 		assertThatThrownBy(() -> service().requireAccess(UUID.randomUUID(), "google_meet", CODE))
 				.isInstanceOf(ResourceNotFoundException.class);
-		assertThatThrownBy(() -> service().requireAccess(null, "google_meet", CODE))
-				.isInstanceOf(ResponseStatusException.class);
 	}
 
 	private void inTheRoom(Meeting... meetings) {

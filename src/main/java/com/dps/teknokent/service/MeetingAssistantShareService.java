@@ -56,13 +56,11 @@ public class MeetingAssistantShareService {
 	/**
 	 * The meeting's notebook: everything stored for its mentor, only what was published for its team.
 	 *
-	 * @param organizationId the team side's startup; trusted as it is only when {@code viewerId} is null, which only
-	 *                       the proxy's service credentials can send
-	 * @param viewerId       who is looking: a bearer caller always, or the mentor the proxy names
+	 * @param organizationId the team side's startup, when the caller names it; it must be the meeting's
+	 * @param viewerId       who is looking: the signed-in caller, its mentor or on its team
 	 */
 	@Transactional(readOnly = true)
-	public MeetingAssistantShareResponse find(UUID meetingId, @Nullable UUID organizationId,
-			@Nullable UUID viewerId) {
+	public MeetingAssistantShareResponse find(UUID meetingId, @Nullable UUID organizationId, UUID viewerId) {
 		Meeting meeting = requireVisibleMeeting(meetingId, organizationId, viewerId);
 		boolean mentorViewer = isMeetingMentor(meeting, viewerId);
 		MeetingAssistantShare share = shareRepository.findByMeetingId(meeting.getId()).orElse(null);
@@ -440,10 +438,8 @@ public class MeetingAssistantShareService {
 		}
 	}
 
-	private boolean isMeetingMentor(Meeting meeting, @Nullable UUID viewerId) {
-		return viewerId != null
-				&& meeting.getMentor() != null
-				&& meeting.getMentor().getId().equals(viewerId);
+	private boolean isMeetingMentor(Meeting meeting, UUID viewerId) {
+		return meeting.getMentor() != null && meeting.getMentor().getId().equals(viewerId);
 	}
 
 	private boolean isMemberOf(UUID userId, UUID organizationId) {
@@ -463,10 +459,7 @@ public class MeetingAssistantShareService {
 		return new MentorMeeting(actor, meeting);
 	}
 
-	private AppUser requireApprovedMentor(@Nullable UUID actorId) {
-		if (actorId == null) {
-			throw new InvalidRequestException("A signed-in user is required.");
-		}
+	private AppUser requireApprovedMentor(UUID actorId) {
 		AppUser actor = domainLookupService.requireUser(actorId);
 		if (!actor.has(UserRole.MENTOR)) {
 			throw new InvalidRequestException("Only a mentor can do this.");
@@ -477,13 +470,13 @@ public class MeetingAssistantShareService {
 		return actor;
 	}
 
-	private Meeting requireVisibleMeeting(UUID meetingId, @Nullable UUID organizationId, @Nullable UUID viewerId) {
+	private Meeting requireVisibleMeeting(UUID meetingId, @Nullable UUID scope, UUID viewerId) {
 		Meeting meeting = domainLookupService.requireMeeting(meetingId);
-		boolean meetingMentor = isMeetingMentor(meeting, viewerId);
-		boolean inOrganization = organizationId != null
-				&& meeting.getOrganization().getId().equals(organizationId)
-				&& (meetingMentor || viewerId == null || isMemberOf(viewerId, organizationId));
-		if (!inOrganization && !meetingMentor) {
+		// The viewer may leave the startup out: then it is the meeting's, and the viewer must be on its team.
+		UUID organizationId = scope == null ? meeting.getOrganization().getId() : scope;
+		boolean visible = isMeetingMentor(meeting, viewerId)
+				|| (meeting.getOrganization().getId().equals(organizationId) && isMemberOf(viewerId, organizationId));
+		if (!visible) {
 			throw new ResourceNotFoundException("Meeting not found: " + meetingId);
 		}
 		return meeting;

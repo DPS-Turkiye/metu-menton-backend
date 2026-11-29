@@ -1,8 +1,8 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -272,7 +272,7 @@ class IskurChannelIntegrationTest {
 				.andExpect(jsonPath("$.channels[3].unreadCount").value(1))
 				.andExpect(jsonPath("$.totalUnread").value(1));
 		channels(burak).andExpect(jsonPath("$.totalUnread").value(0));
-		send(post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
+		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
 		channels(ayse)
 				.andExpect(jsonPath("$.channels[3].unreadCount").value(0))
 				.andExpect(jsonPath("$.channels[3].unopened").value(false));
@@ -285,7 +285,7 @@ class IskurChannelIntegrationTest {
 
 		messages(ceren, team).andExpect(status().isNotFound());
 		postMessage(ceren, team, "{\"body\":\"Merhaba\"}").andExpect(status().isNotFound());
-		send(post(CHANNELS + "/{id}/read", team), actor(ceren)).andExpect(status().isNotFound());
+		send(ceren, post(CHANNELS + "/{id}/read", team), actor(ceren)).andExpect(status().isNotFound());
 		messages(unplaced, team).andExpect(status().isNotFound());
 		messages(UUID.randomUUID(), team).andExpect(status().isNotFound());
 		messages(selin, direct).andExpect(status().isNotFound());
@@ -404,13 +404,14 @@ class IskurChannelIntegrationTest {
 		assertThat(recorded.stream(IskurMessagePostedEvent.class)).extracting(IskurMessagePostedEvent::messageId)
 				.containsExactly(UUID.fromString(id));
 
-		send(post("/api/iskur/messages/{id}/acknowledge", id), actor(burak))
+		send(burak, post("/api/iskur/messages/{id}/acknowledge", id), actor(burak))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.acknowledgedAt").isNotEmpty())
 				.andExpect(jsonPath("$.receipts").doesNotExist());
-		send(post("/api/iskur/messages/{id}/acknowledge", id), actor(burak)).andExpect(status().isOk());
-		send(post("/api/iskur/messages/{id}/acknowledge", id), actor(unplaced)).andExpect(status().isNotFound());
-		send(post("/api/iskur/messages/{id}/acknowledge", id), actor(selin)).andExpect(status().isBadRequest());
+		send(burak, post("/api/iskur/messages/{id}/acknowledge", id), actor(burak)).andExpect(status().isOk());
+		send(unplaced, post("/api/iskur/messages/{id}/acknowledge", id), actor(unplaced))
+				.andExpect(status().isNotFound());
+		send(selin, post("/api/iskur/messages/{id}/acknowledge", id), actor(selin)).andExpect(status().isBadRequest());
 
 		receipts(selin, id)
 				.andExpect(status().isOk())
@@ -437,7 +438,8 @@ class IskurChannelIntegrationTest {
 				postMessage(selin, announcements, "{\"title\":\"Hatırlatma\",\"body\":\"Yarın görüşürüz.\"}")
 						.andExpect(status().isOk())
 						.andExpect(jsonPath("$.receipts").doesNotExist()));
-		send(post("/api/iskur/messages/{id}/acknowledge", plain), actor(burak)).andExpect(status().isBadRequest());
+		send(burak, post("/api/iskur/messages/{id}/acknowledge", plain), actor(burak))
+				.andExpect(status().isBadRequest());
 		receipts(selin, plain).andExpect(status().isBadRequest());
 		postMessage(kaan, channelOf(IskurChannelKind.UNIT, creative.getId()).getId(),
 				"{\"title\":\"Başlık\",\"body\":\"Birim duyurusu\"}").andExpect(status().isBadRequest());
@@ -447,23 +449,23 @@ class IskurChannelIntegrationTest {
 	@Test
 	void internsMuteKindsOfChannelButNeverGenelDuyurular() throws Exception {
 		String path = "/api/iskur/channel-preferences";
-		send(put(path), preferences(burak, "\"LEADER_DIRECT\",\"TEAM\""))
+		send(burak, put(path), preferences(burak, "\"LEADER_DIRECT\",\"TEAM\""))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.contains("TEAM", "LEADER_DIRECT")));
 		mockMvc.perform(get(path).param("programId", program.getId().toString())
 				.param("actorId", burak.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(burak)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.contains("TEAM", "LEADER_DIRECT")));
-		send(put(path), preferences(burak, "\"UNIT\""))
+		send(burak, put(path), preferences(burak, "\"UNIT\""))
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.contains("UNIT")));
-		send(put(path), preferences(burak, "\"ANNOUNCEMENTS\"")).andExpect(status().isBadRequest());
-		send(put(path), preferences(ayse, "\"LEADERS\",\"UNIT\""))
+		send(burak, put(path), preferences(burak, "\"ANNOUNCEMENTS\"")).andExpect(status().isBadRequest());
+		send(ayse, put(path), preferences(ayse, "\"LEADERS\",\"UNIT\""))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.containsInAnyOrder("UNIT", "LEADERS")));
-		send(put(path), preferences(unplaced, "")).andExpect(status().isNotFound());
-		send(put(path), preferences(kaan, "\"UNIT\"")).andExpect(status().isOk());
-		send(put(path), preferences(otherCoordinator, "")).andExpect(status().isNotFound());
+		send(unplaced, put(path), preferences(unplaced, "")).andExpect(status().isNotFound());
+		send(kaan, put(path), preferences(kaan, "\"UNIT\"")).andExpect(status().isOk());
+		send(otherCoordinator, put(path), preferences(otherCoordinator, "")).andExpect(status().isNotFound());
 	}
 
 	@Test
@@ -486,7 +488,7 @@ class IskurChannelIntegrationTest {
 		mockMvc.perform(get(CHANNELS + "/{id}/messages", team)
 				.param("actorId", burak.getId().toString())
 				.param("before", String.valueOf(sixth))
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(burak)))
 				.andExpect(jsonPath("$.messages[*].body").value(Matchers.contains(
 						"Mesaj 1", "Mesaj 2", "Mesaj 3", "Mesaj 4", "Mesaj 5")))
 				.andExpect(jsonPath("$.hasMore").value(false));
@@ -505,7 +507,7 @@ class IskurChannelIntegrationTest {
 		String second = mockMvc.perform(get(CHANNELS + "/{id}/messages", team)
 				.param("actorId", burak.getId().toString())
 				.param("before", oldest)
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(burak)))
 				.andExpect(jsonPath("$.hasMore").value(false))
 				.andReturn().getResponse().getContentAsString();
 		List<String> secondPage = JsonPath.read(second, "$.messages[*].id");
@@ -522,7 +524,7 @@ class IskurChannelIntegrationTest {
 		mockMvc.perform(get(CHANNELS + "/{id}/messages", team)
 				.param("actorId", burak.getId().toString())
 				.param("before", other.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(burak)))
 				.andExpect(status().isBadRequest());
 	}
 
@@ -539,8 +541,8 @@ class IskurChannelIntegrationTest {
 	void readingMarksTheNewestMessageAndKeepsLaterOnesUnread() throws Exception {
 		UUID team = channelOf(IskurChannelKind.TEAM, media.getId()).getId();
 		postMessage(burak, team, "{\"body\":\"Bir\"}").andExpect(status().isOk());
-		send(post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
-		send(post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
+		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
+		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
 		postMessage(burak, team, "{\"body\":\"İki\"}").andExpect(status().isOk());
 		channels(ayse).andExpect(jsonPath("$.channels[3].unreadCount").value(1));
 	}
@@ -564,14 +566,14 @@ class IskurChannelIntegrationTest {
 	private ResultActions channels(AppUser actor) throws Exception {
 		return mockMvc.perform(get(CHANNELS)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions channels(AppUser actor, UUID programId) throws Exception {
 		return mockMvc.perform(get(CHANNELS)
 				.param("actorId", actor.getId().toString())
 				.param("programId", programId.toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions messages(AppUser actor, UUID channelId) throws Exception {
@@ -581,22 +583,22 @@ class IskurChannelIntegrationTest {
 	private ResultActions messages(UUID actorId, UUID channelId) throws Exception {
 		return mockMvc.perform(get(CHANNELS + "/{id}/messages", channelId)
 				.param("actorId", actorId.toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actorId)));
 	}
 
 	private ResultActions receipts(AppUser actor, String messageId) throws Exception {
 		return mockMvc.perform(get("/api/iskur/messages/{id}/receipts", messageId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions postMessage(AppUser actor, UUID channelId, String json) throws Exception {
 		String body = "{\"actorId\":\"" + actor.getId() + "\"," + json.strip().substring(1);
-		return send(post(CHANNELS + "/{id}/messages", channelId), body);
+		return send(actor, post(CHANNELS + "/{id}/messages", channelId), body);
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test"))
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body));
 	}

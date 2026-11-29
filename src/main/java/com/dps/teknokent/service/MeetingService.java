@@ -44,6 +44,9 @@ import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
 
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
 @Service
 public class MeetingService {
 
@@ -58,6 +61,8 @@ public class MeetingService {
 	private final DocumentRequestService documentRequestService;
 	private final TranscriptBotCapacityService transcriptBotCapacity;
 	private final ApplicationEventPublisher eventPublisher;
+	private final MentorMeetingTargets mentorMeetingTargets;
+	private final StartupAccessService startupAccessService;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -68,7 +73,9 @@ public class MeetingService {
 			NotificationService notificationService,
 			DocumentRequestService documentRequestService,
 			TranscriptBotCapacityService transcriptBotCapacity,
-			ApplicationEventPublisher eventPublisher) {
+			ApplicationEventPublisher eventPublisher,
+			MentorMeetingTargets mentorMeetingTargets,
+			StartupAccessService startupAccessService) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -78,26 +85,94 @@ public class MeetingService {
 		this.documentRequestService = documentRequestService;
 		this.transcriptBotCapacity = transcriptBotCapacity;
 		this.eventPublisher = eventPublisher;
+		this.mentorMeetingTargets = mentorMeetingTargets;
+		this.startupAccessService = startupAccessService;
 	}
 
+	/**
+	 * A mentor's own meetings, or a startup's for its team and staff (admins, its program's coordinators).
+	 */
 	@Transactional(readOnly = true)
-	public List<MeetingResponse> findAll(UUID organizationId, UUID mentorId) {
-		List<Meeting> meetings;
-		if (mentorId != null) {
-			meetings = meetingRepository.findByMentorIdOrderByScheduledAtDesc(mentorId);
-		} else if (organizationId != null) {
-			meetings = meetingRepository.findByOrganizationIdOrderByScheduledAtDesc(organizationId);
-		} else {
-			// A session without a startup sends a blank organization, which arrives as null: not "every meeting".
-			throw new InvalidRequestException("mentorId or organizationId is required");
+	public List<MeetingResponse> findAll(UUID actorId, @Nullable UUID organizationId, @Nullable UUID mentorId) {
+		UUID scope = organizationId;
+		UUID mentor = mentorId;
+		AppUser actor = domainLookupService.requireUser(actorId);
+		if (mentor == null && scope == null) {
+			// No scope named: the caller's own meetings on their default side, and none for a teamless member.
+			if (MentoringSide.mentorByDefault(actor)) {
+				mentor = actorId;
+			} else if (actor.getOrganization() == null) {
+				return List.of();
+			} else {
+				scope = actor.getOrganization().getId();
+			}
 		}
+		requireMayList(actor, scope, mentor);
+		// Without a mentor, the scope was named or defaulted above: never "every meeting".
+		List<Meeting> meetings = mentor != null
+				? meetingRepository.findByMentorIdOrderByScheduledAtDesc(mentor)
+				: meetingRepository.findByOrganizationIdOrderByScheduledAtDesc(Objects.requireNonNull(scope));
 		return meetings.stream()
 				.map(MeetingResponse::fromEntity)
 				.toList();
 	}
 
+	private void requireMayList(AppUser actor, @Nullable UUID organizationId, @Nullable UUID mentorId) {
+		if (mentorId != null) {
+			if (!mentorId.equals(actor.getId()) && !actor.has(UserRole.ADMIN)) {
+				throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.ownRecordsOnly"));
+			}
+		} else if (organizationId != null && !startupAccessService.isTeamOrStaff(actor, organizationId)) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.startupTeamOnly"));
+		}
+	}
+
+	/**
+	 * A mentor's meeting with a startup they may plan one with (see {@link MentorMeetingTargets}), or a meeting of
+	 * the caller's own team without a mentor. A program meeting is copied onto the calendar of each other mentor of
+	 * the program; a copy that finds no free recording bot is left out rather than failing the meeting.
+	 */
 	@Transactional
-	public MeetingResponse create(CreateMeetingRequest request) {
+	public MeetingResponse create(UUID actorId, CreateMeetingRequest request) {
+		if (request.mentorId() == null) {
+			AppUser actor = domainLookupService.requireUser(actorId);
+			UUID own = actor.getOrganization() == null ? null : actor.getOrganization().getId();
+			if (own == null || (request.organizationId() != null && !own.equals(request.organizationId()))) {
+				throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.startupTeamOnly"));
+			}
+			return MeetingResponse.fromEntity(createMeeting(request.withParties(own, null), true));
+		}
+		if (!request.mentorId().equals(actorId)) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.ownRecordsOnly"));
+		}
+		MentorMeetingTargets.Target target = mentorMeetingTargets.resolve(actorId, request.mentorshipRequestId(),
+				request.programId(), request.organizationId());
+		Meeting created = createMeeting(request.withParties(target.organizationId(), actorId), true);
+		for (UUID otherMentorId : target.otherMentorIds()) {
+			try {
+				createMeeting(request.withParties(target.organizationId(), otherMentorId), false);
+			} catch (ConflictException noFreeBot) {
+				log.warn("Program meeting {} not copied to mentor {}: {}", created.getId(), otherMentorId,
+						noFreeBot.getMessage());
+			}
+		}
+		return MeetingResponse.fromEntity(created);
+	}
+
+	/**
+	 * A meeting whose startup and mentor the calling service has already settled and checked (an accepted meeting
+	 * proposal); no request reaches it, so it checks nobody.
+	 */
+	@Transactional
+	public MeetingResponse createSettled(CreateMeetingRequest request) {
+		if (request.organizationId() == null) {
+			throw new InvalidRequestException("organizationId is required");
+		}
+		return MeetingResponse.fromEntity(createMeeting(request, true));
+	}
+
+	// The team hears about a program meeting once, not once for every mentor's copy.
+	private Meeting createMeeting(CreateMeetingRequest request, boolean notifyTeam) {
 		AppUser mentor = null;
 		if (request.mentorId() != null) {
 			mentor = domainLookupService.requireUser(request.mentorId());
@@ -113,11 +188,13 @@ public class MeetingService {
 		copyBotDispatchIfSameLink(meeting);
 		transcriptBotCapacity.requireSlot(meeting);
 		Meeting saved = meetingRepository.save(meeting);
-		notifyOrgMentees(saved);
+		if (notifyTeam) {
+			notifyOrgMentees(saved);
+		}
 		if (mentor != null) {
 			documentRequestService.saveTitlesOnMeeting(saved, mentor, request.requestedDocuments());
 		}
-		return MeetingResponse.fromEntity(saved);
+		return saved;
 	}
 
 	private void notifyOrgMentees(Meeting meeting) {
@@ -177,12 +254,9 @@ public class MeetingService {
 
 	/**
 	 * Every copy of the meeting's session, for its mentor or an admin.
-	 *
-	 * @param actorId who asks; null only on the proxy's service credentials when it names nobody, which the proxy
-	 *                has already checked to be the meeting's mentor
 	 */
 	@Transactional(readOnly = true)
-	public List<MeetingResponse> findRoom(UUID meetingId, @Nullable UUID actorId) {
+	public List<MeetingResponse> findRoom(UUID meetingId, UUID actorId) {
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
 		return roommates(meeting).stream()
@@ -191,12 +265,15 @@ public class MeetingService {
 	}
 
 	@Transactional
-	public MeetingResponse inviteGuest(UUID meetingId, @Nullable UUID actorId, InviteMeetingGuestRequest request) {
+	public MeetingResponse inviteGuest(UUID meetingId, UUID actorId, InviteMeetingGuestRequest request) {
 		if (request.organizationId() == null && request.mentorId() == null) {
 			throw new InvalidRequestException("A startup or mentor is required.");
 		}
 		Meeting source = requireMeeting(meetingId);
 		requireMentorOrAdmin(source, actorId);
+		if (isMeetingMentor(source, actorId)) {
+			requireMayInvite(source, actorId, request);
+		}
 		Organization organization = request.organizationId() == null
 				? source.getOrganization()
 				: domainLookupService.requireOrganization(request.organizationId());
@@ -215,16 +292,37 @@ public class MeetingService {
 		return MeetingResponse.fromEntity(meetingRepository.save(copy));
 	}
 
+	// What the mentor may bring in: a mentor they share a program with, and a startup they may plan a meeting with.
+	private void requireMayInvite(Meeting source, UUID mentorId, InviteMeetingGuestRequest request) {
+		if (request.mentorId() != null) {
+			mentorMeetingTargets.requireGuestMentor(mentorId, request.mentorId());
+		}
+		UUID organizationId = request.organizationId();
+		boolean sameStartup = organizationId == null
+				|| (source.getOrganization() != null && organizationId.equals(source.getOrganization().getId()));
+		if (!sameStartup) {
+			mentorMeetingTargets.resolve(mentorId, null, request.programId(), organizationId);
+		}
+	}
+
 	@Transactional
-	public void deleteRoom(UUID meetingId, @Nullable UUID actorId) {
+	public void deleteRoom(UUID meetingId, UUID actorId) {
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
 		meetingRepository.deleteAll(roommates(meeting));
 	}
 
+	/**
+	 * The meetings of a request's mentor and startup, for the mentor, the startup's team and staff.
+	 */
 	@Transactional(readOnly = true)
-	public List<MeetingResponse> findTimelineForRequest(UUID mentorshipRequestId) {
+	public List<MeetingResponse> findTimelineForRequest(UUID mentorshipRequestId, UUID actorId) {
 		MentorshipRequest request = requireMentorshipRequest(mentorshipRequestId);
+		if (!actorId.equals(request.getMentor().getId())
+				&& !startupAccessService.isTeamOrStaff(domainLookupService.requireUser(actorId),
+						request.getOrganization().getId())) {
+			throw new ResourceNotFoundException("Mentorship request not found: " + mentorshipRequestId);
+		}
 		return meetingRepository
 				.findByMentorIdAndOrganizationIdOrderByScheduledAtDesc(
 						request.getMentor().getId(), request.getOrganization().getId())
@@ -306,12 +404,9 @@ public class MeetingService {
 	 * The meeting's mentor or an admin may change anything. A member of its team may write the notes and outcomes,
 	 * mark the bot sent and close the meeting, which is what the team's assistant and summary pages send; the link,
 	 * the recording choice and any other status stay the mentor's.
-	 *
-	 * @param actorId who asks; null only on the proxy's service credentials when it names nobody, which the proxy
-	 *                has already checked to be the meeting's mentor or a member of its team
 	 */
 	@Transactional
-	public MeetingResponse update(UUID meetingId, @Nullable UUID actorId, UpdateMeetingRequest request) {
+	public MeetingResponse update(UUID meetingId, UUID actorId, UpdateMeetingRequest request) {
 		Meeting meeting = meetingRepository.findById(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		requireMayUpdate(meeting, actorId, request);
@@ -550,10 +645,7 @@ public class MeetingService {
 				.ifPresent(meeting::setBotDispatchedAt);
 	}
 
-	private void requireMayUpdate(Meeting meeting, @Nullable UUID actorId, UpdateMeetingRequest request) {
-		if (actorId == null) {
-			return;
-		}
+	private void requireMayUpdate(Meeting meeting, UUID actorId, UpdateMeetingRequest request) {
 		AppUser actor = domainLookupService.requireUser(actorId);
 		if (actor.has(UserRole.ADMIN) || isMeetingMentor(meeting, actorId)) {
 			return;
@@ -570,8 +662,8 @@ public class MeetingService {
 		}
 	}
 
-	private void requireMentorOrAdmin(Meeting meeting, @Nullable UUID actorId) {
-		if (actorId == null || isMeetingMentor(meeting, actorId)) {
+	private void requireMentorOrAdmin(Meeting meeting, UUID actorId) {
+		if (isMeetingMentor(meeting, actorId)) {
 			return;
 		}
 		if (!domainLookupService.requireUser(actorId).has(UserRole.ADMIN)) {

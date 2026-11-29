@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,19 +40,14 @@ public class DashboardService {
 	private final MeetingRepository meetingRepository;
 	private final StartupAccessService startupAccessService;
 
-	/**
-	 * The startup's home page counts, for its team and staff. The proxy sends only the session's own startup and,
-	 * before it names the caller too, no actor; a named caller (or a signed-in one) is checked.
-	 */
+	/** The startup's home page counts, for its team and staff. */
 	@Transactional(readOnly = true)
-	public DashboardSummaryResponse getSummary(UUID organizationId, @Nullable UUID actorId) {
+	public DashboardSummaryResponse getSummary(UUID organizationId, UUID actorId) {
 		// Platform-wide counts are not for a startup's home page; a session without a startup sends a blank id.
 		if (organizationId == null) {
 			throw new InvalidRequestException("organizationId is required");
 		}
-		if (actorId != null) {
-			startupAccessService.requireTeamOrStaff(actorId, organizationId);
-		}
+		startupAccessService.requireTeamOrStaff(actorId, organizationId);
 		return new DashboardSummaryResponse(
 				mentorshipRepository.countByOrganizationIdAndStatus(organizationId, MentorshipStatus.ACTIVE),
 				bottleneckRepository.countByOrganizationIdAndStatusIn(organizationId, OPEN_BOTTLENECK_STATUSES),

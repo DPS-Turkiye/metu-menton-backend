@@ -37,9 +37,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Office hours for the Menton account the frontend's server names: ODTÜ-signed-in academicians and students, no
- * Moodle launch needed. Like the rest of {@code /api/office-hours}, only that server may call it; a 404 for anyone
- * ODTÜ's record doesn't back.
+ * Office hours for the signed-in Menton account: ODTÜ-signed-in academicians and students, no Moodle launch
+ * needed. A 404 for anyone ODTÜ's record doesn't back.
  */
 @RestController
 @RequestMapping("/api/office-hours/me")

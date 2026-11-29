@@ -1,9 +1,11 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -76,7 +78,7 @@ class MeetingNoteControllerTest {
 
 	@Test
 	void returnsTheNoteWithItsVersion() throws Exception {
-		when(meetingNoteService.findNote(MEETING_ID, ORGANIZATION_ID, null)).thenReturn(new MeetingNoteResponse(
+		when(meetingNoteService.findNote(MEETING_ID, ORGANIZATION_ID, CALLER)).thenReturn(new MeetingNoteResponse(
 				MEETING_ID,
 				"<p>Sprint notlari</p>",
 				7L,
@@ -86,7 +88,7 @@ class MeetingNoteControllerTest {
 
 		mockMvc.perform(get("/api/meetings/{meetingId}/note", MEETING_ID)
 				.param("organizationId", ORGANIZATION_ID.toString())
-				.with(user("test-user")))
+				.with(signedIn()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.version").value(7))
 				.andExpect(jsonPath("$.updatedByName").value("Elif Demir"));
@@ -104,7 +106,7 @@ class MeetingNoteControllerTest {
 						Instant.parse("2026-09-15T16:05:00Z")));
 
 		mockMvc.perform(put("/api/meetings/{meetingId}/note", MEETING_ID)
-				.with(user("test-user"))
+				.with(signedInAs(USER_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -133,12 +135,12 @@ class MeetingNoteControllerTest {
 
 	@Test
 	void returnsTheLiveDocumentStateForTheRoom() throws Exception {
-		when(meetingNoteDocumentService.findDocument(MEETING_ID, ORGANIZATION_ID, null))
+		when(meetingNoteDocumentService.findDocument(MEETING_ID, ORGANIZATION_ID, CALLER))
 				.thenReturn(new MeetingNoteDocumentResponse("AQID", false));
 
 		mockMvc.perform(get("/api/meetings/{meetingId}/note/document", MEETING_ID)
 				.param("organizationId", ORGANIZATION_ID.toString())
-				.with(user("test-user")))
+				.with(signedIn()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.state").value("AQID"))
 				.andExpect(jsonPath("$.seedFromSnapshot").value(false));
@@ -146,13 +148,13 @@ class MeetingNoteControllerTest {
 
 	@Test
 	void returnsAPublishedTranscriptAsJson() throws Exception {
-		when(meetingAssistantShareService.find(MEETING_ID, ORGANIZATION_ID, null)).thenReturn(
+		when(meetingAssistantShareService.find(MEETING_ID, ORGANIZATION_ID, CALLER)).thenReturn(
 				new MeetingAssistantShareResponse(MEETING_ID, transcript(), null, Instant.parse("2026-09-15T17:00:00Z"),
 						null, null, null));
 
 		mockMvc.perform(get("/api/meetings/{meetingId}/assistant-share", MEETING_ID)
 				.param("organizationId", ORGANIZATION_ID.toString())
-				.with(user("test-user")))
+				.with(signedIn()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.transcript[0].speaker").value("Elif"))
 				.andExpect(jsonPath("$.transcript[0].text").value("Merhaba"));
@@ -166,7 +168,7 @@ class MeetingNoteControllerTest {
 				.thenReturn(MeetingAssistantShareResponse.empty(MEETING_ID));
 
 		mockMvc.perform(post("/api/meetings/{meetingId}/assistant-share", MEETING_ID)
-				.with(user("test-user"))
+				.with(signedInAs(USER_ID))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"actorId":"%s","kind":"TRANSCRIPT","transcript":[{"speaker":"Elif","text":"Merhaba"}]}
@@ -264,12 +266,28 @@ class MeetingNoteControllerTest {
 	}
 
 	@Test
-	void anUploadLinkOnServiceCredentialsNeedsTheActor() throws Exception {
+	void anUploadLinkNeedsAnAccountSession() throws Exception {
 		mockMvc.perform(post("/api/meetings/{meetingId}/assistant-share/report-upload", MEETING_ID)
 				.with(user("test-user"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{}"))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isUnauthorized());
+	}
+
+	// Signed in to Spring, but not as an account (no session cookie or Firebase account): nobody to check.
+	@Test
+	void readingTheNotesNeedsAnAccountSession() throws Exception {
+		for (String path : List.of("/note", "/note/document", "/todos", "/assistant-share")) {
+			mockMvc.perform(get("/api/meetings/{meetingId}" + path, MEETING_ID)
+					.param("organizationId", ORGANIZATION_ID.toString())
+					.with(user("test-user")))
+					.andExpect(status().isUnauthorized());
+		}
+		mockMvc.perform(delete("/api/meetings/{meetingId}/todos/{todoId}", MEETING_ID, UUID.randomUUID())
+				.param("organizationId", ORGANIZATION_ID.toString())
+				.with(user("test-user")))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(meetingNoteService, meetingNoteDocumentService, meetingAssistantShareService);
 	}
 
 	private static RequestPostProcessor signedIn() {

@@ -67,8 +67,9 @@ class MeetingNoteServiceTest {
 	void returnsAnEmptyNoteWithoutPersistingTheFirstTimeAMeetingIsOpened() {
 		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting());
 		when(meetingNoteRepository.findByMeetingId(meetingId)).thenReturn(Optional.empty());
+		when(domainLookupService.requireUser(userId)).thenReturn(user());
 
-		MeetingNoteResponse response = service().findNote(meetingId, organizationId, null);
+		MeetingNoteResponse response = service().findNote(meetingId, organizationId, userId);
 
 		assertThat(response.content()).isEmpty();
 		assertThat(response.version()).isZero();
@@ -79,7 +80,7 @@ class MeetingNoteServiceTest {
 	void hidesMeetingsThatBelongToAnotherOrganization() {
 		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting());
 
-		assertThatThrownBy(() -> service().findNote(meetingId, UUID.randomUUID(), null))
+		assertThatThrownBy(() -> service().findNote(meetingId, UUID.randomUUID(), userId))
 				.isInstanceOf(ResourceNotFoundException.class);
 	}
 
@@ -175,6 +176,26 @@ class MeetingNoteServiceTest {
 		assertThatThrownBy(() -> service().deleteTodo(meetingId, todoId, organizationId, outsider.getId()))
 				.isInstanceOf(ResourceNotFoundException.class);
 		verifyNoInteractions(meetingNoteRepository, meetingTodoRepository, realtimePublisher);
+	}
+
+	// The browser does not name the startup: the meeting's own is meant, and the caller must still be in it.
+	@Test
+	void aCallerMayLeaveTheStartupOutButMustTakePartInTheMeeting() {
+		AppUser outsider = outsider();
+		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting());
+		when(domainLookupService.requireUser(outsider.getId())).thenReturn(outsider);
+
+		assertThatThrownBy(() -> service().findNote(meetingId, null, outsider.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		assertThatThrownBy(() -> service().createTodo(meetingId, outsider.getId(),
+				new CreateMeetingTodoRequest(null, null, "Sahte görev")))
+				.isInstanceOf(ResourceNotFoundException.class);
+
+		Meeting meeting = meeting();
+		meeting.setMentor(outsider);
+		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting);
+		when(meetingTodoRepository.findByMeetingIdOrderByDisplayOrderAsc(meetingId)).thenReturn(List.of());
+		assertThat(service().findTodos(meetingId, null, outsider.getId())).isEmpty();
 	}
 
 	@Test

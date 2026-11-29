@@ -61,7 +61,7 @@ public final class Texts {
 		return get(requestLanguage(), key, args);
 	}
 
-	// The frontend's proxy sends Accept-Language; outside a request (schedulers, unit tests) it is Turkish.
+	// The browser sends Accept-Language; outside a request (schedulers, unit tests) it is Turkish.
 	private static AppLanguage requestLanguage() {
 		LocaleContext context = LocaleContextHolder.getLocaleContext();
 		Locale locale = context == null ? null : context.getLocale();

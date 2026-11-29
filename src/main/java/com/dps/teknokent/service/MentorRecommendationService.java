@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 import com.dps.teknokent.config.AiProperties;
@@ -70,7 +69,7 @@ public class MentorRecommendationService {
 	}
 
 	/** What a mentee is offered: ranked among their program's accepted mentors when they are in a program. */
-	public MentorRecommendationResult recommendFor(@Nullable UUID actorId, RecommendMentorsRequest request) {
+	public MentorRecommendationResult recommendFor(UUID actorId, RecommendMentorsRequest request) {
 		return menteeProgramService.reachableMentorIds(actorId)
 				.map(ids -> {
 					Set<UUID> pool = new HashSet<>(ids);

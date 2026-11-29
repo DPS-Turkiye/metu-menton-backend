@@ -2,10 +2,10 @@ package com.dps.teknokent.dto.requests;
 
 import java.util.UUID;
 
-import jakarta.validation.constraints.NotNull;
+import org.jspecify.annotations.Nullable;
 
 /** The file is uploaded through /api/documents first; this links it to the Ödev. */
 public record SubmitProcessAssignmentRequest(
-		@NotNull UUID actorId,
-		@NotNull UUID documentId) {
+		@Nullable UUID actorId,
+		UUID documentId) {
 }

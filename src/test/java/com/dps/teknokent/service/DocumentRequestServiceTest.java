@@ -27,6 +27,7 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.DocumentKind;
@@ -83,6 +84,8 @@ class DocumentRequestServiceTest {
 	private ProgramStartupRepository programStartupRepository;
 	@Mock
 	private ProgramTeamMoveRepository programTeamMoveRepository;
+	@Mock
+	private StartupAccessService startupAccessService;
 
 	@InjectMocks
 	private DocumentRequestService documentRequestService;
@@ -474,7 +477,11 @@ class DocumentRequestServiceTest {
 		when(uploadRepository.findByItemIdInOrderByCreatedAtAsc(List.of(deck.getId(), financials.getId())))
 				.thenReturn(List.of(upload));
 
-		List<DocumentRequestItemResponse> items = documentRequestService.list(null, meeting.getId(), null);
+		when(domainLookupService.requireMeeting(meeting.getId())).thenReturn(meeting);
+		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
+
+		List<DocumentRequestItemResponse> items = documentRequestService.list(mentor.getId(), null, meeting.getId(),
+				null);
 
 		assertThat(items).extracting(DocumentRequestItemResponse::title)
 				.containsExactly("Pitch deck", "Finansal tablolar");
@@ -499,7 +506,10 @@ class DocumentRequestServiceTest {
 		when(itemRepository.findByMentorshipRequestIdOrderBySortOrderAscCreatedAtAsc(requestId))
 				.thenReturn(List.of(item));
 
-		List<DocumentRequestItemResponse> items = documentRequestService.list(requestId, null, null);
+		when(domainLookupService.requireMentorshipRequest(requestId)).thenReturn(item.getMentorshipRequest());
+		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
+
+		List<DocumentRequestItemResponse> items = documentRequestService.list(mentor.getId(), requestId, null, null);
 
 		assertThat(items).singleElement().satisfies(response -> {
 			assertThat(response.id()).isEqualTo(item.getId());
@@ -508,6 +518,68 @@ class DocumentRequestServiceTest {
 			assertThat(response.mentorshipId()).isNull();
 			assertThat(response.uploads()).isEmpty();
 		});
+	}
+
+	@Test
+	void listRefusesAnotherMentorAndAnyoneOutsideTheStartup() {
+		AppUser mentor = user(UserRole.MENTOR, "Mentor Ali");
+		AppUser otherMentor = user(UserRole.MENTOR, "Mentor Veli");
+		MentorshipRequest request = mentorRequestItem(mentor).getMentorshipRequest();
+		request.setOrganization(organization());
+		when(domainLookupService.requireMentorshipRequest(request.getId())).thenReturn(request);
+		when(domainLookupService.requireUser(otherMentor.getId())).thenReturn(otherMentor);
+		when(startupAccessService.isTeamOrStaff(otherMentor, request.getOrganization().getId())).thenReturn(false);
+
+		assertThatThrownBy(() -> documentRequestService.list(otherMentor.getId(), request.getId(), null, null))
+				.isInstanceOf(ResponseStatusException.class);
+		verifyNoInteractions(itemRepository);
+	}
+
+	@Test
+	void listRefusesAnOutsiderTheChecklistOfAMeetingOrAMentorship() {
+		Organization organization = organization();
+		AppUser mentor = user(UserRole.MENTOR, "Mentor Ali");
+		AppUser outsider = user(UserRole.MENTOR, "Mentor Veli");
+		Meeting meeting = meeting(mentor, organization);
+		Mentorship mentorship = mentorship(mentor, organization);
+		when(domainLookupService.requireMeeting(meeting.getId())).thenReturn(meeting);
+		when(mentorshipRepository.findById(mentorship.getId())).thenReturn(Optional.of(mentorship));
+		when(domainLookupService.requireUser(outsider.getId())).thenReturn(outsider);
+		when(startupAccessService.isTeamOrStaff(outsider, organization.getId())).thenReturn(false);
+
+		assertThatThrownBy(() -> documentRequestService.list(outsider.getId(), null, meeting.getId(), null))
+				.isInstanceOf(ResponseStatusException.class);
+		assertThatThrownBy(() -> documentRequestService.list(outsider.getId(), null, null, mentorship.getId()))
+				.isInstanceOf(ResponseStatusException.class);
+		verifyNoInteractions(itemRepository);
+	}
+
+	@Test
+	void listOpensToTheRequestsOwnMentorAndToTheStartupsTeam() {
+		AppUser mentor = user(UserRole.MENTOR, "Mentor Ali");
+		AppUser member = user(UserRole.MENTEE, "Gülse Buran");
+		MentorshipRequest request = mentorRequestItem(mentor).getMentorshipRequest();
+		request.setOrganization(organization());
+		when(domainLookupService.requireMentorshipRequest(request.getId())).thenReturn(request);
+		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
+		when(domainLookupService.requireUser(member.getId())).thenReturn(member);
+		when(startupAccessService.isTeamOrStaff(member, request.getOrganization().getId())).thenReturn(true);
+
+		assertThat(documentRequestService.list(mentor.getId(), request.getId(), null, null)).isEmpty();
+		assertThat(documentRequestService.list(member.getId(), request.getId(), null, null)).isEmpty();
+	}
+
+	@Test
+	void noMentorWritesDocumentRequestsOntoAMeetingWithoutAMentor() {
+		AppUser mentor = user(UserRole.MENTOR, "Mentor Ali");
+		Meeting meeting = meeting(null, organization());
+		when(domainLookupService.requireMeeting(meeting.getId())).thenReturn(meeting);
+		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
+
+		assertThatThrownBy(() -> documentRequestService.replaceOnMeeting(meeting.getId(), mentor.getId(),
+				List.of("Pitch deck"), null))
+				.isInstanceOf(InvalidRequestException.class);
+		verifyNoInteractions(itemRepository, notificationService);
 	}
 
 	@Test
@@ -520,7 +592,11 @@ class DocumentRequestServiceTest {
 		when(itemRepository.findByMentorshipIdOrderBySortOrderAscCreatedAtAsc(mentorship.getId()))
 				.thenReturn(List.of(item));
 
-		List<DocumentRequestItemResponse> items = documentRequestService.list(null, null, mentorship.getId());
+		when(mentorshipRepository.findById(mentorship.getId())).thenReturn(Optional.of(mentorship));
+		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
+
+		List<DocumentRequestItemResponse> items = documentRequestService.list(mentor.getId(), null, null,
+				mentorship.getId());
 
 		assertThat(items).singleElement().satisfies(response -> {
 			assertThat(response.title()).isEqualTo("Aylık rapor");
@@ -536,16 +612,16 @@ class DocumentRequestServiceTest {
 		UUID meetingId = UUID.randomUUID();
 		UUID mentorshipId = UUID.randomUUID();
 
-		assertThatThrownBy(() -> documentRequestService.list(null, null, null))
+		assertThatThrownBy(() -> documentRequestService.list(UUID.randomUUID(), null, null, null))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("exactly one");
-		assertThatThrownBy(() -> documentRequestService.list(requestId, meetingId, null))
+		assertThatThrownBy(() -> documentRequestService.list(UUID.randomUUID(), requestId, meetingId, null))
 				.isInstanceOf(InvalidRequestException.class);
-		assertThatThrownBy(() -> documentRequestService.list(requestId, null, mentorshipId))
+		assertThatThrownBy(() -> documentRequestService.list(null, requestId, null, mentorshipId))
 				.isInstanceOf(InvalidRequestException.class);
-		assertThatThrownBy(() -> documentRequestService.list(null, meetingId, mentorshipId))
+		assertThatThrownBy(() -> documentRequestService.list(null, null, meetingId, mentorshipId))
 				.isInstanceOf(InvalidRequestException.class);
-		assertThatThrownBy(() -> documentRequestService.list(requestId, meetingId, mentorshipId))
+		assertThatThrownBy(() -> documentRequestService.list(null, requestId, meetingId, mentorshipId))
 				.isInstanceOf(InvalidRequestException.class);
 		verifyNoInteractions(itemRepository);
 	}

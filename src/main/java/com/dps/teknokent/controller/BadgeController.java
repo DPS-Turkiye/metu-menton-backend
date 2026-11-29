@@ -29,7 +29,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-/** Reached through the Next.js proxy on the service credentials, with the caller taken from its session. */
+/** The caller is always the signed-in account; an {@code actorId} in a request is ignored. */
 @RestController
 @RequiredArgsConstructor
 @Tag(name = "Badges")

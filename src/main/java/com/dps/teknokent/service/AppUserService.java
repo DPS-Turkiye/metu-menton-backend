@@ -121,9 +121,11 @@ public class AppUserService {
 		return UserProfileResponse.fromEntity(appUserRepository.save(user));
 	}
 
+	/** The team list, with e-mails: same audience as the startup's profile. */
 	@Transactional(readOnly = true)
-	public List<OrganizationMemberResponse> findByOrganization(UUID organizationId) {
+	public List<OrganizationMemberResponse> findByOrganization(UUID actorId, UUID organizationId) {
 		Organization organization = domainLookupService.requireOrganization(organizationId);
+		startupAccessService.requireTeamStaffOrMentor(actorId, organizationId);
 		return appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId).stream()
 				.map(member -> OrganizationMemberResponse.fromEntity(member, organization))
 				.toList();

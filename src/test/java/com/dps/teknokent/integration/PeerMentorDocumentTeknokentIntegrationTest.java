@@ -1,6 +1,6 @@
 package com.dps.teknokent.integration;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -54,7 +54,7 @@ class PeerMentorDocumentTeknokentIntegrationTest {
 				get("/api/peer-mentoring/mentors/{mentorId}/documents", id).param("actorId", actorId),
 				get("/api/peer-mentoring/documents/{id}/content", id).param("actorId", actorId));
 		for (AbstractMockHttpServletRequestBuilder<?> request : requests) {
-			mockMvc.perform(request.with(httpBasic("test", "test"))).andExpect(status().isNotFound());
+			mockMvc.perform(request.with(user("someone"))).andExpect(status().isNotFound());
 		}
 	}
 }

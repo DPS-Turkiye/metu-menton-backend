@@ -7,13 +7,16 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.UserRole;
@@ -65,22 +68,44 @@ public class DocumentRequestService {
 	private final AppUserRepository appUserRepository;
 	private final DomainLookupService domainLookupService;
 	private final NotificationService notificationService;
+	private final StartupAccessService startupAccessService;
 
+	/**
+	 * The checklist of one request, meeting or mentorship, for its mentor, the startup's team and its staff.
+	 */
 	@Transactional(readOnly = true)
 	public List<DocumentRequestItemResponse> list(
-			UUID mentorshipRequestId,
-			UUID meetingId,
-			UUID mentorshipId) {
+			UUID actorId,
+			@Nullable UUID mentorshipRequestId,
+			@Nullable UUID meetingId,
+			@Nullable UUID mentorshipId) {
 		assertExactlyOneTarget(mentorshipRequestId, meetingId, mentorshipId);
 		List<DocumentRequestItem> items;
 		if (mentorshipRequestId != null) {
+			MentorshipRequest request = domainLookupService.requireMentorshipRequest(mentorshipRequestId);
+			requireCanSee(actorId, request.getMentor(), request.getOrganization());
 			items = itemRepository.findByMentorshipRequestIdOrderBySortOrderAscCreatedAtAsc(mentorshipRequestId);
 		} else if (meetingId != null) {
+			Meeting meeting = domainLookupService.requireMeeting(meetingId);
+			requireCanSee(actorId, meeting.getMentor(), meeting.getOrganization());
 			items = itemRepository.findByMeetingIdOrderBySortOrderAscCreatedAtAsc(meetingId);
 		} else {
-			items = itemRepository.findByMentorshipIdOrderBySortOrderAscCreatedAtAsc(mentorshipId);
+			UUID id = Objects.requireNonNull(mentorshipId);
+			Mentorship mentorship = mentorshipRepository.findById(id)
+					.orElseThrow(() -> new ResourceNotFoundException("Mentorship not found: " + id));
+			requireCanSee(actorId, mentorship.getMentor(), mentorship.getOrganization());
+			items = itemRepository.findByMentorshipIdOrderBySortOrderAscCreatedAtAsc(id);
 		}
 		return toResponses(items);
+	}
+
+	private void requireCanSee(UUID actorId, @Nullable AppUser mentor, @Nullable Organization organization) {
+		AppUser actor = domainLookupService.requireUser(actorId);
+		boolean theirMentor = mentor != null && mentor.getId().equals(actor.getId());
+		if (!theirMentor
+				&& (organization == null || !startupAccessService.isTeamOrStaff(actor, organization.getId()))) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.documentRequestsNotYours"));
+		}
 	}
 
 	/**
@@ -441,7 +466,8 @@ public class DocumentRequestService {
 		if (!actor.has(UserRole.MENTOR)) {
 			throw new InvalidRequestException("Only mentors can manage meeting document requests");
 		}
-		if (meeting.getMentor() != null && !meeting.getMentor().getId().equals(actor.getId())) {
+		// A meeting without a mentor has nobody to ask for documents; otherwise any mentor could write to it.
+		if (meeting.getMentor() == null || !meeting.getMentor().getId().equals(actor.getId())) {
 			throw new InvalidRequestException("Only the meeting mentor can manage document requests");
 		}
 		return actor;
@@ -471,7 +497,8 @@ public class DocumentRequestService {
 		}
 	}
 
-	private void assertExactlyOneTarget(UUID mentorshipRequestId, UUID meetingId, UUID mentorshipId) {
+	private void assertExactlyOneTarget(@Nullable UUID mentorshipRequestId, @Nullable UUID meetingId,
+			@Nullable UUID mentorshipId) {
 		int count = (mentorshipRequestId != null ? 1 : 0)
 				+ (meetingId != null ? 1 : 0)
 				+ (mentorshipId != null ? 1 : 0);

@@ -1,8 +1,8 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -422,8 +422,7 @@ class ProgramTeamMoveIntegrationTest {
 	@Test
 	void refusesABodyWithoutTheProgramToLeave() throws Exception {
 		mockMvc.perform(post(MOVE, newProgram.getId(), team.getId())
-				.param("actorId", admin.getId().toString())
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(admin))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{}"))
 				.andExpect(status().isBadRequest());
@@ -443,8 +442,7 @@ class ProgramTeamMoveIntegrationTest {
 
 	private ResultActions move(AppUser actor, Program target, Organization moved, Program from) throws Exception {
 		return mockMvc.perform(post(MOVE, target.getId(), moved.getId())
-				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test"))
+				.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body(from)));
 	}

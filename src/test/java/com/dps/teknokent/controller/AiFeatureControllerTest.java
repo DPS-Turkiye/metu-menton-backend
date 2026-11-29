@@ -36,8 +36,8 @@ class AiFeatureControllerTest {
 	}
 
 	@Test
-	void needsAnAuthenticatedCaller() throws Exception {
+	void isOpenToSignedOutCallers() throws Exception {
 		mockMvc.perform(get("/api/ai-features"))
-				.andExpect(status().isUnauthorized());
+				.andExpect(status().isOk());
 	}
 }

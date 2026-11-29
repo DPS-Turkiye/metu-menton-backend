@@ -1,5 +1,6 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -7,7 +8,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -197,7 +197,7 @@ class IskurTaskOutputIntegrationTest {
 			upload(other, taskId, pdf("x.pdf")).andExpect(status().isNotFound());
 			remove(other, taskId, outputId).andExpect(status().isNotFound());
 		}
-		// Without the service credentials or a session, nothing answers.
+		// Without a session, nothing answers.
 		mockMvc.perform(get(OUTPUT, taskId, outputId).param("actorId", mert.getId().toString()))
 				.andExpect(status().isUnauthorized());
 		assertThat(outputRepository.count()).isEqualTo(1);
@@ -237,7 +237,7 @@ class IskurTaskOutputIntegrationTest {
 
 		for (AppUser reader : List.of(coordinator, admin)) {
 			mockMvc.perform(get(COORDINATOR, program.getId()).param("actorId", reader.getId().toString())
-					.with(httpBasic("test", "test")))
+					.with(signedInAs(reader)))
 					.andExpect(status().isOk())
 					.andExpect(jsonPath("$.enabled").value(true))
 					.andExpect(jsonPath("$.tasks.length()").value(1))
@@ -254,7 +254,7 @@ class IskurTaskOutputIntegrationTest {
 		// Not a coordinator of this program: another program's, one who manages none, a leader, the uploader.
 		for (AppUser refused : List.of(otherCoordinator, second, zeynep, mert)) {
 			mockMvc.perform(get(COORDINATOR, program.getId()).param("actorId", refused.getId().toString())
-					.with(httpBasic("test", "test")))
+					.with(signedInAs(refused)))
 					.andExpect(status().is4xxClientError());
 			coordinatorDownload(refused, program, taskId, outputId).andExpect(status().is4xxClientError());
 		}
@@ -262,7 +262,7 @@ class IskurTaskOutputIntegrationTest {
 		coordinatorDownload(otherCoordinator, otherProgram, taskId, outputId).andExpect(status().isNotFound());
 		coordinatorDownload(coordinator, program, taskId, UUID.randomUUID()).andExpect(status().isNotFound());
 		mockMvc.perform(get(COORDINATOR, otherProgram.getId())
-				.param("actorId", otherCoordinator.getId().toString()).with(httpBasic("test", "test")))
+				.param("actorId", otherCoordinator.getId().toString()).with(signedInAs(otherCoordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.tasks").isEmpty());
 	}
@@ -295,7 +295,7 @@ class IskurTaskOutputIntegrationTest {
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.message").value("Yüklenecek bir dosya seç."));
 		mockMvc.perform(multipart(OUTPUTS, taskId).param("actorId", mert.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(mert)))
 				.andExpect(status().isBadRequest());
 		assertThat(outputRepository.count()).isZero();
 		verify(objectStorage, never()).put(anyString(), any(), anyString());
@@ -388,7 +388,7 @@ class IskurTaskOutputIntegrationTest {
 				.andExpect(jsonPath("$.canAttach").value(false))
 				.andExpect(jsonPath("$.outputFiles.length()").value(1));
 		mockMvc.perform(get(COORDINATOR, program.getId()).param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.enabled").value(false));
 		assertThat(outputRepository.count()).isEqualTo(1);
@@ -411,7 +411,7 @@ class IskurTaskOutputIntegrationTest {
 
 		// The leader first, then her sub-group by name: Ayşe, Mert.
 		mockMvc.perform(get("/api/iskur/team/tasks").param("actorId", zeynep.getId().toString())
-				.param("weekStart", week).with(httpBasic("test", "test")))
+				.param("weekStart", week).with(signedInAs(zeynep)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.members[2].fullName").value("Mert Demir"))
 				.andExpect(jsonPath("$.members[2].tasks[0].outputFiles[0].fileName").value("rapor.pdf"))
@@ -426,7 +426,7 @@ class IskurTaskOutputIntegrationTest {
 		UUID documentId = onlyOutput().getDocumentId();
 
 		mockMvc.perform(delete(TASK, taskId).param("actorId", zeynep.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(zeynep)))
 				.andExpect(status().isOk());
 
 		assertThat(taskRepository.findById(taskId)).isEmpty();
@@ -442,7 +442,7 @@ class IskurTaskOutputIntegrationTest {
 		outputRepository.saveAndFlush(new IskurTaskOutput(left.getId(), file.getId(), mert.getId(), Instant.now()));
 
 		mockMvc.perform(delete("/api/coordinator/programs/{programId}/iskur/teams/{teamId}", program.getId(),
-				empty.getId()).param("actorId", coordinator.getId().toString()).with(httpBasic("test", "test")))
+				empty.getId()).param("actorId", coordinator.getId().toString()).with(signedInAs(coordinator)))
 				.andExpect(status().isOk());
 
 		assertThat(outputRepository.count()).isZero();
@@ -474,29 +474,29 @@ class IskurTaskOutputIntegrationTest {
 	private ResultActions upload(AppUser actor, UUID task, MockMultipartFile file) throws Exception {
 		return mockMvc.perform(multipart(OUTPUTS, task).file(file)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions download(AppUser actor, UUID task, UUID outputId) throws Exception {
 		return mockMvc.perform(get(OUTPUT, task, outputId).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions coordinatorDownload(AppUser actor, Program of, UUID task, UUID outputId)
 			throws Exception {
 		return mockMvc.perform(get(COORDINATOR + "/{taskId}/{outputId}", of.getId(), task, outputId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions remove(AppUser actor, UUID task, UUID outputId) throws Exception {
 		return mockMvc.perform(delete(OUTPUT, task, outputId).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions task(AppUser actor, UUID task) throws Exception {
 		return mockMvc.perform(get(TASK, task).param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions complete(AppUser actor, UUID task) throws Exception {
@@ -504,7 +504,7 @@ class IskurTaskOutputIntegrationTest {
 	}
 
 	private ResultActions update(AppUser actor, UUID task, String fields) throws Exception {
-		return mockMvc.perform(patch(TASK, task).with(httpBasic("test", "test"))
+		return mockMvc.perform(patch(TASK, task).with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"" + actor.getId() + "\"," + fields + "}"));
 	}

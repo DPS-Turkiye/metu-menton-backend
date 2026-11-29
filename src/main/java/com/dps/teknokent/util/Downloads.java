@@ -30,6 +30,8 @@ public final class Downloads {
 						.build()
 						.toString())
 				.header("X-Content-Type-Options", "nosniff")
+				// Opened instead of saved after all, someone's upload still runs nothing in the app's origin.
+				.header("Content-Security-Policy", "default-src 'none'; sandbox")
 				.cacheControl(CacheControl.noStore().cachePrivate())
 				.body(body);
 	}
@@ -46,6 +48,9 @@ public final class Downloads {
 				.header("X-Content-Type-Options", "nosniff")
 				.header("Content-Security-Policy", "default-src 'none'; sandbox")
 				.cacheControl(CacheControl.maxAge(AVATAR_MAX_AGE).cachePrivate())
+				// Keyed by the session too: on a shared browser, the next account must not get a photo the last one
+				// was allowed to see from the cache.
+				.header(HttpHeaders.VARY, HttpHeaders.COOKIE)
 				.body(body);
 	}
 

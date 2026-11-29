@@ -1,6 +1,7 @@
 package com.dps.teknokent.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -14,6 +15,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.service.RealtimeTokenService;
 import com.dps.teknokent.service.RealtimeTokenService.RealtimeIdentity;
 
@@ -79,7 +81,7 @@ class RealtimeHandshakeInterceptorTest {
 	}
 
 	private static RealtimeTokenService tokens(String secret) {
-		RealtimeTokenService service = new RealtimeTokenService();
+		RealtimeTokenService service = new RealtimeTokenService(mock(AppUserRepository.class));
 		ReflectionTestUtils.setField(service, "tokenSecret", secret);
 		ReflectionTestUtils.setField(service, "tokenTtlSeconds", 60L);
 		return service;

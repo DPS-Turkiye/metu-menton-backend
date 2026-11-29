@@ -98,11 +98,8 @@ public class DocumentService {
 	 * {@code kindValue} is the kind as the upload form names it ("cv", "pitch-deck", ...); an unknown one is a 400.
 	 * With a meetingId the file is attached to that meeting, which must be the uploader's startup's.
 	 */
-	public StoredDocumentResponse storeForUser(@Nullable UUID userId, String kindValue, MultipartFile file,
+	public StoredDocumentResponse storeForUser(UUID userId, String kindValue, MultipartFile file,
 			@Nullable UUID meetingId) {
-		if (userId == null) {
-			throw new InvalidRequestException("A signed-in user is required.");
-		}
 		DocumentKind kind = DocumentKind.find(kindValue)
 				.orElseThrow(
 						() -> rejectUpload(userId, null, kindValue, file == null ? null : file.getOriginalFilename(),
@@ -198,10 +195,7 @@ public class DocumentService {
 	}
 
 	/** Another person's CV reads as missing, so its id reveals nothing. */
-	public byte[] readOwnCv(@Nullable UUID userId, UUID documentId) {
-		if (userId == null) {
-			throw new InvalidRequestException("A signed-in user is required.");
-		}
+	public byte[] readOwnCv(UUID userId, UUID documentId) {
 		StoredDocument document = storedDocumentRepository.findById(documentId)
 				.filter(found -> userId.equals(found.getUserId()) && found.getKind() == DocumentKind.CV)
 				.orElseThrow(() -> new ResourceNotFoundException("CV not found: " + documentId));

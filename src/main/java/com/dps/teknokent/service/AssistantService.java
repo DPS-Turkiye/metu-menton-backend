@@ -59,7 +59,7 @@ public class AssistantService {
 	 * booked meetings whose bots join within the hour, so booked recordings keep their slots; when the running count
 	 * is unknown it refuses. Only a participant of a Menton meeting on that link, or an admin, may send one.
 	 */
-	public AddBotResponse addAdHocBot(@Nullable UUID callerId, AddBotRequest request) {
+	public AddBotResponse addAdHocBot(UUID callerId, AddBotRequest request) {
 		MeetingUrlParser.Parsed link;
 		try {
 			link = MeetingUrlParser.parse(request.meetingUrl());
@@ -128,7 +128,7 @@ public class AssistantService {
 	}
 
 	/** Where the meeting's latest recording bot is; checked like the other assistant calls. */
-	public BotStateResponse botState(@Nullable UUID callerId, String platform, String nativeMeetingId) {
+	public BotStateResponse botState(UUID callerId, String platform, String nativeMeetingId) {
 		var parsed = accessService.requireAccess(callerId, platform, nativeMeetingId);
 		ProviderBotSummary latest = fromProvider("Could not read the bot state",
 				() -> providerClient.findLatestBot(parsed.platform(), parsed.nativeMeetingId()));
@@ -165,7 +165,7 @@ public class AssistantService {
 				body.title() != null ? body.title() : "New meeting bot");
 	}
 
-	public TranscriptResponse getTranscript(@Nullable UUID callerId, String platform, String nativeMeetingId) {
+	public TranscriptResponse getTranscript(UUID callerId, String platform, String nativeMeetingId) {
 		var parsed = accessService.requireAccess(callerId, platform, nativeMeetingId);
 		return fromProvider("Could not fetch the transcript",
 				() -> getTranscript(parsed.platform(), parsed.nativeMeetingId()));
@@ -201,7 +201,7 @@ public class AssistantService {
 	}
 
 	/** Stops the meeting's bot and closes the meeting, as its recording has ended. */
-	public void stopBot(@Nullable UUID callerId, String platform, String nativeMeetingId) {
+	public void stopBot(UUID callerId, String platform, String nativeMeetingId) {
 		var parsed = accessService.requireAccess(callerId, platform, nativeMeetingId);
 		fromProvider("Could not stop the bot", () -> {
 			stopBot(parsed.platform(), parsed.nativeMeetingId());
@@ -253,7 +253,7 @@ public class AssistantService {
 	 * The report a participant asks for. The transcript is always the provider's own for that meeting and the model
 	 * is the configured one, so nobody can push their own text or pick a model through our key.
 	 */
-	public MeetingReportResponse generateMeetingReport(@Nullable UUID callerId, String platform,
+	public MeetingReportResponse generateMeetingReport(UUID callerId, String platform,
 			String nativeMeetingId) {
 		var parsed = accessService.requireAccess(callerId, platform, nativeMeetingId);
 		aiFeatures.require(AiFeature.MEETING_REPORT);

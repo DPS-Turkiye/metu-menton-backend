@@ -28,6 +28,7 @@ import com.dps.teknokent.dto.requests.UpdateBottleneckRequest;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Bottleneck;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.BottleneckRepository;
 
@@ -83,6 +84,7 @@ class BottleneckServiceTest {
 		UUID ownerId = UUID.fromString("00000000-0000-0000-0000-000000000201");
 		Organization organization = organization(organizationId, "Teknokent");
 		AppUser owner = user(ownerId, "Ayşe Yılmaz");
+		owner.setOrganization(organization);
 
 		CreateBottleneckRequest request = new CreateBottleneckRequest(
 				ownerId,
@@ -119,6 +121,7 @@ class BottleneckServiceTest {
 		Organization organization = organization(organizationId, "Teknokent");
 		AppUser oldOwner = user(UUID.fromString("00000000-0000-0000-0000-000000000202"), "Mehmet Demir");
 		AppUser newOwner = user(ownerId, "Ayşe Yılmaz");
+		newOwner.setOrganization(organization);
 
 		Bottleneck bottleneck = new Bottleneck();
 		bottleneck.setId(bottleneckId);
@@ -196,6 +199,34 @@ class BottleneckServiceTest {
 		assertThatThrownBy(() -> bottleneckService.update(bottleneck.getId(), outsider, new UpdateBottleneckRequest(
 				null, "Başlık", null, null, BottleneckStatus.RESOLVED, null, null)))
 				.isInstanceOf(ResponseStatusException.class);
+		verify(bottleneckRepository, never()).saveAndFlush(any(Bottleneck.class));
+	}
+
+	@Test
+	void refusesAnOwnerWhoIsNotOnTheStartupsTeam() {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+		Organization organization = organization(organizationId, "Teknokent");
+		AppUser member = user(UUID.fromString("00000000-0000-0000-0000-000000000201"), "Ayşe Yılmaz");
+		member.setOrganization(organization);
+		AppUser elsewhere = user(UUID.fromString("00000000-0000-0000-0000-000000000202"), "Mehmet Demir");
+		elsewhere.setOrganization(organization(UUID.fromString("00000000-0000-0000-0000-000000000102"), "Başka"));
+		AppUser teamless = user(UUID.fromString("00000000-0000-0000-0000-000000000203"), "Zeynep Kaya");
+		Bottleneck bottleneck = new Bottleneck();
+		bottleneck.setId(UUID.fromString("00000000-0000-0000-0000-000000000301"));
+		bottleneck.setOrganization(organization);
+		when(domainLookupService.requireOrganization(organizationId)).thenReturn(organization);
+		when(bottleneckRepository.findById(bottleneck.getId())).thenReturn(Optional.of(bottleneck));
+		when(domainLookupService.requireUser(elsewhere.getId())).thenReturn(elsewhere);
+		when(domainLookupService.requireUser(teamless.getId())).thenReturn(teamless);
+
+		for (AppUser outsider : List.of(elsewhere, teamless)) {
+			assertThatThrownBy(() -> bottleneckService.create(organizationId, member.getId(),
+					new CreateBottleneckRequest(outsider.getId(), "Başlık", null, BottleneckSeverity.LOW, null)))
+					.isInstanceOf(InvalidRequestException.class);
+			assertThatThrownBy(() -> bottleneckService.update(bottleneck.getId(), member.getId(),
+					new UpdateBottleneckRequest(outsider.getId(), null, null, null, null, null, null)))
+					.isInstanceOf(InvalidRequestException.class);
+		}
 		verify(bottleneckRepository, never()).saveAndFlush(any(Bottleneck.class));
 	}
 

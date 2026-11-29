@@ -1,8 +1,8 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -268,8 +268,7 @@ class ProgramMentorRemovalIntegrationTest {
 		remove(admin, program, mentor).andExpect(status().isOk());
 
 		mockMvc.perform(post(ASSIGN, program.getId(), mentor.getId())
-				.param("actorId", admin.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(admin)))
 				.andExpect(status().isNoContent());
 
 		assertThat(membership(program, mentor).getStatus()).isEqualTo(ProgramMentorStatus.ACCEPTED);
@@ -391,8 +390,7 @@ class ProgramMentorRemovalIntegrationTest {
 
 	private ResultActions remove(AppUser actor, Program from, AppUser removed) throws Exception {
 		return mockMvc.perform(post(REMOVE, from.getId(), removed.getId())
-				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private List<Notification> notifications(AppUser recipient) {

@@ -68,7 +68,6 @@ class MeetingRoomAccessServiceTest {
 		member(UserAccountStatus.APPROVED, organizationId, null);
 		assertThat(service.isMeetingVisibleTo(meetingId, organizationId, userId)).isTrue();
 		assertThat(service.isMeetingVisibleTo(meetingId, organizationId, mentor.getId())).isTrue();
-		assertThat(service.isMeetingVisibleTo(meetingId, organizationId, null)).isTrue();
 
 		member(UserAccountStatus.APPROVED, UUID.randomUUID(), null);
 		assertThat(service.isMeetingVisibleTo(meetingId, organizationId, userId)).isFalse();

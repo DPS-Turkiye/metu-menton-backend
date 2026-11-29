@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
  * asks the intern to take the Prism test again; {@code note} goes to the intern.
  */
 public record IskurAssessmentDecisionRequest(
-		@NotNull UUID actorId,
+		@Nullable UUID actorId,
 		@NotNull IskurMentoringDecision mentoring,
 		@Min(0) @Max(1350) @Nullable Integer mentoringMinutes,
 		boolean openRetake,

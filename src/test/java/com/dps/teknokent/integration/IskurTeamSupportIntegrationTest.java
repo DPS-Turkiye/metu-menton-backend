@@ -1,7 +1,7 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -212,24 +212,24 @@ class IskurTeamSupportIntegrationTest {
 	}
 
 	private ResultActions mine(AppUser actor) throws Exception {
-		return mockMvc.perform(get(BASE).param("actorId", actor.getId().toString()).with(httpBasic("test", "test")));
+		return mockMvc.perform(get(BASE).param("actorId", actor.getId().toString()).with(signedInAs(actor)));
 	}
 
 	private ResultActions taskSupport(AppUser actor, UUID taskId) throws Exception {
 		return mockMvc.perform(get("/api/iskur/tasks/{taskId}/team-support", taskId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions open(AppUser actor, IskurTeam to, UUID taskId, String need) throws Exception {
-		return mockMvc.perform(post(BASE).with(httpBasic("test", "test"))
+		return mockMvc.perform(post(BASE).with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"%s\",\"toTeamId\":\"%s\",\"taskId\":%s,\"need\":\"%s\"}".formatted(
 						actor.getId(), to.getId(), taskId == null ? "null" : "\"" + taskId + "\"", need)));
 	}
 
 	private ResultActions answer(AppUser actor, String id, String how, String note) throws Exception {
-		return mockMvc.perform(post(BASE + "/{id}/" + how, id).with(httpBasic("test", "test"))
+		return mockMvc.perform(post(BASE + "/{id}/" + how, id).with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"actorId\":\"%s\",\"note\":%s}".formatted(actor.getId(),
 						note == null ? "null" : "\"" + note + "\"")));

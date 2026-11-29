@@ -1,5 +1,6 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -85,8 +86,7 @@ class ProgressUpdateControllerTest {
 						Instant.parse("2026-08-15T10:30:00Z"))));
 
 		mockMvc.perform(get("/api/organizations/{organizationId}/progress", organizationId)
-				.param("actorId", authorId.toString())
-				.with(user("test-user")))
+				.with(signedInAs(authorId)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(updateId.toString()))
 				.andExpect(jsonPath("$[0].organizationId").value(organizationId.toString()))
@@ -116,7 +116,7 @@ class ProgressUpdateControllerTest {
 						Instant.parse("2026-08-18T11:00:00Z")));
 
 		mockMvc.perform(post("/api/organizations/{organizationId}/progress", organizationId)
-				.with(user("test-user"))
+				.with(signedInAs(authorId))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{

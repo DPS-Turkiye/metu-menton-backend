@@ -368,6 +368,21 @@ class PeerReportReviewIntegrationTest {
 	}
 
 	@Test
+	void someoneNoLongerACoordinatorIsNoReviewerThoughTheProgramStillListsThem() throws Exception {
+		coordinator.setRole(UserRole.MENTOR);
+		userRepository.saveAndFlush(coordinator);
+
+		mockMvc.perform(get(QUEUE).with(as(coordinator))).andExpect(status().isForbidden());
+		mockMvc.perform(get(WEEK, sentWeek.getId()).with(as(coordinator))).andExpect(status().isForbidden());
+		mockMvc.perform(post(WEEK + "/approve", sentWeek.getId()).with(as(coordinator)))
+				.andExpect(status().isForbidden());
+		mockMvc.perform(revision(WEEK, sentWeek.getId(), "Biraz daha detay.").with(as(coordinator)))
+				.andExpect(status().isForbidden());
+		assertThat(weeklyReportRepository.findById(sentWeek.getId()).orElseThrow().getStatus())
+				.isEqualTo(PeerReportStatus.IN_REVIEW);
+	}
+
+	@Test
 	void theReviewersDayShowsNeitherTheMentorsDraftsNorAnotherProgramsMeetings() throws Exception {
 		Meeting draftMeeting = meeting(held.getMentorshipRequest(), Instant.parse("2026-11-12T10:00:00Z"),
 				MeetingStatus.COMPLETED);

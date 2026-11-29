@@ -1,9 +1,9 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -279,7 +279,7 @@ class IskurWeekIntegrationTest {
 				.andExpect(status().isBadRequest());
 		saveEntries(mert, lines(teamLine("2026-11-17", null, " ", 60, null, null)))
 				.andExpect(status().isBadRequest());
-		send(put(WEEK + "/entries", MONDAY.plusDays(7)), "{\"actorId\":\"" + mert.getId() + "\",\"entries\":[]}")
+		send(mert, put(WEEK + "/entries", MONDAY.plusDays(7)), "{\"actorId\":\"" + mert.getId() + "\",\"entries\":[]}")
 				.andExpect(status().isBadRequest());
 
 		submit(mert).andExpect(status().isOk())
@@ -302,7 +302,7 @@ class IskurWeekIntegrationTest {
 		UUID draftId = weekOf(mert).getId();
 		leaderWeek(zeynep, draftId).andExpect(status().isNotFound());
 		mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", zeynep.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(zeynep)))
 				.andExpect(jsonPath("$.people[1].fullName").value("Mert Demir"))
 				.andExpect(jsonPath("$.people[1].status").value("DRAFT"))
 				.andExpect(jsonPath("$.people[1].weekId").doesNotExist())
@@ -336,7 +336,7 @@ class IskurWeekIntegrationTest {
 		UUID weekId = weekOf(mert).getId();
 
 		mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", zeynep.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(zeynep)))
 				.andExpect(status().isOk())
 				// Her sub-group, and her co-leader Kaan, whose week is hers to review too.
 				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Kaan Yurt", "Mert Demir")))
@@ -447,7 +447,7 @@ class IskurWeekIntegrationTest {
 		decide(kaan, mertsWeek, "APPROVE", null).andExpect(status().isNotFound());
 		// A member reviews no one, and neither does someone in another team.
 		mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", mert.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(mert)))
 				.andExpect(status().isForbidden());
 		leaderWeek(outsider, mertsWeek).andExpect(status().isForbidden());
 
@@ -474,15 +474,15 @@ class IskurWeekIntegrationTest {
 
 		String base = "/api/coordinator/programs/" + program.getId() + "/iskur/weeks";
 		mockMvc.perform(get(base).param("actorId", coordinator.getId().toString()).param("weekStart", "2026-11-16")
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Tek Lider")));
 		mockMvc.perform(get(base + "/{weekId}", weekId).param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.canDecide").value(true))
 				.andExpect(jsonPath("$.history[*].kind").value(Matchers.contains("SUBMITTED")));
-		send(post(base + "/{weekId}/decision", weekId), decisionBody(coordinator, "APPROVE", null))
+		send(coordinator, post(base + "/{weekId}/decision", weekId), decisionBody(coordinator, "APPROVE", null))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("APPROVED"))
 				.andExpect(jsonPath("$.history[*].kind").value(Matchers.contains("SUBMITTED", "APPROVED")))
@@ -492,11 +492,11 @@ class IskurWeekIntegrationTest {
 		saveEntries(mert, lines(teamLine("2026-11-17", null, "Afiş", 60, null, null))).andExpect(status().isOk());
 		submit(mert).andExpect(status().isOk());
 		mockMvc.perform(get(base + "/{weekId}", weekOf(mert).getId()).param("actorId", coordinator.getId().toString())
-				.with(httpBasic("test", "test")))
+				.with(signedInAs(coordinator)))
 				.andExpect(status().isNotFound());
 		leaderWeek(zeynep, weekId).andExpect(status().isNotFound());
 		// Someone who does not coordinate the program is refused.
-		mockMvc.perform(get(base).param("actorId", mert.getId().toString()).with(httpBasic("test", "test")))
+		mockMvc.perform(get(base).param("actorId", mert.getId().toString()).with(signedInAs(mert)))
 				.andExpect(status().isBadRequest());
 	}
 
@@ -506,12 +506,12 @@ class IskurWeekIntegrationTest {
 		Set<String> covered = new java.util.HashSet<>();
 		for (AppUser leader : List.of(zeynep, kaan, solo)) {
 			String body = mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", leader.getId().toString())
-					.with(httpBasic("test", "test")))
+					.with(signedInAs(leader)))
 					.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 			jsonMapper.readTree(body).get("people").forEach(row -> covered.add(row.get("fullName").asString()));
 		}
 		String fallback = mockMvc.perform(get("/api/coordinator/programs/{id}/iskur/weeks", program.getId())
-				.param("actorId", coordinator.getId().toString()).with(httpBasic("test", "test")))
+				.param("actorId", coordinator.getId().toString()).with(signedInAs(coordinator)))
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 		jsonMapper.readTree(fallback).get("people").forEach(row -> covered.add(row.get("fullName").asString()));
 
@@ -607,7 +607,7 @@ class IskurWeekIntegrationTest {
 
 	private ResultActions week(AppUser actor, LocalDate weekStart) throws Exception {
 		MockHttpServletRequestBuilder request = get("/api/iskur/week").param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test"));
+				.with(signedInAs(actor));
 		if (weekStart != null) {
 			request = request.param("weekStart", weekStart.toString());
 		}
@@ -617,16 +617,16 @@ class IskurWeekIntegrationTest {
 	private ResultActions leaderWeek(AppUser actor, UUID weekId) throws Exception {
 		return mockMvc.perform(get("/api/iskur/leader/weeks/{weekId}", weekId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions saveEntries(AppUser actor, String entriesJson) throws Exception {
-		return send(put(WEEK + "/entries", MONDAY),
+		return send(actor, put(WEEK + "/entries", MONDAY),
 				"{\"actorId\":\"" + actor.getId() + "\",\"entries\":" + entriesJson + "}");
 	}
 
 	private ResultActions addSupport(AppUser actor, IskurSupportActivity activity, int minutes) throws Exception {
-		return send(post(WEEK + "/support-activity", MONDAY),
+		return send(actor, post(WEEK + "/support-activity", MONDAY),
 				"{\"actorId\":\"%s\",\"activityId\":\"%s\",\"date\":\"2026-11-18\",\"minutes\":%d}"
 						.formatted(actor.getId(), activity.getId(), minutes));
 	}
@@ -650,16 +650,17 @@ class IskurWeekIntegrationTest {
 	}
 
 	private ResultActions submit(AppUser actor) throws Exception {
-		return send(post(WEEK + "/submit", MONDAY), "{\"actorId\":\"" + actor.getId() + "\"}");
+		return send(actor, post(WEEK + "/submit", MONDAY), "{\"actorId\":\"" + actor.getId() + "\"}");
 	}
 
 	private ResultActions object(AppUser actor, String text) throws Exception {
-		return send(post(WEEK + "/objection", MONDAY),
+		return send(actor, post(WEEK + "/objection", MONDAY),
 				"{\"actorId\":\"" + actor.getId() + "\",\"objection\":\"" + text + "\"}");
 	}
 
 	private ResultActions decide(AppUser actor, UUID weekId, String decision, String reason) throws Exception {
-		return send(post("/api/iskur/leader/weeks/{weekId}/decision", weekId), decisionBody(actor, decision, reason));
+		return send(actor, post("/api/iskur/leader/weeks/{weekId}/decision", weekId),
+				decisionBody(actor, decision, reason));
 	}
 
 	private static String decisionBody(AppUser actor, String decision, String reason) {
@@ -667,8 +668,8 @@ class IskurWeekIntegrationTest {
 				+ "\"outputsSufficient\":false,\"reason\":%s}").formatted(actor.getId(), decision, quoted(reason));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test"))
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body));
 	}

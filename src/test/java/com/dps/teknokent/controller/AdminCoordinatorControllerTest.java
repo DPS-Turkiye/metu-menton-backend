@@ -1,11 +1,11 @@
 package com.dps.teknokent.controller;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -21,7 +21,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
@@ -33,7 +32,6 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.CoordinatorAccountResponse;
 import com.dps.teknokent.dto.responses.CoordinatorCandidateResponse;
 import com.dps.teknokent.dto.responses.CoordinatorSearchResult;
-import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.AdminCoordinatorService;
 import com.dps.teknokent.service.CoordinatorSearchService;
 
@@ -71,7 +69,7 @@ class AdminCoordinatorControllerTest {
 		mockMvc.perform(get("/api/admin/coordinators/candidate")
 				.param("email", "ayse@mentor.com")
 				.param("actorId", OTHER_ID.toString())
-				.with(authentication(signedIn())))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("PROMOTABLE"))
 				.andExpect(jsonPath("$.role").value("MENTOR"));
@@ -94,7 +92,7 @@ class AdminCoordinatorControllerTest {
 				.param("q", "ayse")
 				.param("programId", programId.toString())
 				.param("actorId", OTHER_ID.toString())
-				.with(authentication(signedIn())))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(COORDINATOR_ID.toString()))
 				.andExpect(jsonPath("$[0].email").value("ayse@teknokent.org"));
@@ -103,7 +101,7 @@ class AdminCoordinatorControllerTest {
 
 	@Test
 	void searchWithoutAQueryIsABadRequest() throws Exception {
-		mockMvc.perform(get("/api/admin/coordinators/search").with(authentication(signedIn())))
+		mockMvc.perform(get("/api/admin/coordinators/search").with(signedInAs(ADMIN_ID, UserRole.ADMIN)))
 				.andExpect(status().isBadRequest());
 		verifyNoInteractions(coordinatorSearchService);
 	}
@@ -115,7 +113,7 @@ class AdminCoordinatorControllerTest {
 				CoordinatorCandidateStatus.NEW));
 
 		mockMvc.perform(post("/api/admin/coordinators")
-				.with(authentication(signedIn()))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"fullName\":\"Elif Demir\",\"email\":\"elif@teknokent.org\"}"))
 				.andExpect(status().isCreated())
@@ -128,7 +126,7 @@ class AdminCoordinatorControllerTest {
 				HttpStatus.BAD_GATEWAY, "Koordinatörün giriş hesabı Firebase'de oluşturulamadı (PERMISSION_DENIED)."));
 
 		mockMvc.perform(post("/api/admin/coordinators")
-				.with(authentication(signedIn()))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"fullName\":\"Elif Demir\",\"email\":\"elif@teknokent.org\"}"))
 				.andExpect(status().isBadGateway())
@@ -139,7 +137,7 @@ class AdminCoordinatorControllerTest {
 	@Test
 	void rejectsABadEmailBeforeReachingTheService() throws Exception {
 		mockMvc.perform(post("/api/admin/coordinators")
-				.with(authentication(signedIn()))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"fullName\":\"Elif\",\"email\":\"not-an-email\"}"))
 				.andExpect(status().isBadRequest());
@@ -153,17 +151,11 @@ class AdminCoordinatorControllerTest {
 						COORDINATOR_ID, "elif@teknokent.org", "Elif Demir", UserAccountStatus.REJECTED, null));
 
 		mockMvc.perform(put("/api/admin/coordinators/{id}/access", COORDINATOR_ID)
-				.with(authentication(signedIn()))
+				.with(signedInAs(ADMIN_ID, UserRole.ADMIN))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"active\":false}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("REJECTED"));
 		verify(adminCoordinatorService).setAccess(ADMIN_ID, COORDINATOR_ID, false);
-	}
-
-	private static UsernamePasswordAuthenticationToken signedIn() {
-		return new UsernamePasswordAuthenticationToken(
-				new AppUserPrincipal(ADMIN_ID, "arya@admin.tnt", UserRole.ADMIN, UserAccountStatus.APPROVED, "uid"),
-				null, List.of());
 	}
 }

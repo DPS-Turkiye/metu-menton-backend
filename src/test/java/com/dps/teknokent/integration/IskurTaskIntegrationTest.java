@@ -1,9 +1,9 @@
 package com.dps.teknokent.integration;
 
+import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -416,7 +416,7 @@ class IskurTaskIntegrationTest {
 		update(mert, first, "{\"status\":\"HANDED_OVER\",\"handoverReason\":\"Devam ediyor\"}")
 				.andExpect(status().isOk());
 		contribution(zeynep, mert, "Staj rehberi 2").andExpect(status().isOk());
-		send(put("/api/iskur/tasks/" + first), taskBody(zeynep, mert, "Staj rehberi 1", 120, today, false)
+		send(zeynep, put("/api/iskur/tasks/" + first), taskBody(zeynep, mert, "Staj rehberi 1", 120, today, false)
 				.replace("EVENT", "CONTRIBUTION_PROJECT")).andExpect(status().isOk());
 
 		IskurTask late = taskRepository.findById(first).orElseThrow();
@@ -477,7 +477,7 @@ class IskurTaskIntegrationTest {
 
 	private ResultActions assign(AppUser actor, AppUser assignee, String title, int minutes, LocalDate due,
 			boolean needsOutput) throws Exception {
-		return send(post("/api/iskur/team/tasks"), taskBody(actor, assignee, title, minutes, due, needsOutput));
+		return send(actor, post("/api/iskur/team/tasks"), taskBody(actor, assignee, title, minutes, due, needsOutput));
 	}
 
 	private static String taskBody(AppUser actor, AppUser assignee, String title, int minutes, LocalDate due,
@@ -489,11 +489,12 @@ class IskurTaskIntegrationTest {
 
 	private ResultActions edit(AppUser actor, UUID taskId, AppUser assignee, String title, int minutes, LocalDate due,
 			boolean needsOutput) throws Exception {
-		return send(put("/api/iskur/tasks/" + taskId), taskBody(actor, assignee, title, minutes, due, needsOutput));
+		return send(actor, put("/api/iskur/tasks/" + taskId),
+				taskBody(actor, assignee, title, minutes, due, needsOutput));
 	}
 
 	private ResultActions contribution(AppUser actor, AppUser assignee, String title) throws Exception {
-		return send(post("/api/iskur/team/tasks"), taskBody(actor, assignee, title, 120, today, false)
+		return send(actor, post("/api/iskur/team/tasks"), taskBody(actor, assignee, title, 120, today, false)
 				.replace("EVENT", "CONTRIBUTION_PROJECT"));
 	}
 
@@ -505,7 +506,7 @@ class IskurTaskIntegrationTest {
 	private ResultActions teamTasks(AppUser actor, LocalDate weekStart) throws Exception {
 		MockHttpServletRequestBuilder request = get("/api/iskur/team/tasks")
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test"));
+				.with(signedInAs(actor));
 		if (weekStart != null) {
 			request = request.param("weekStart", weekStart.toString());
 		}
@@ -515,22 +516,22 @@ class IskurTaskIntegrationTest {
 	private ResultActions task(AppUser actor, UUID taskId) throws Exception {
 		return mockMvc.perform(get("/api/iskur/tasks/{taskId}", taskId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions deleteTask(AppUser actor, UUID taskId) throws Exception {
 		return mockMvc.perform(delete("/api/iskur/tasks/{taskId}", taskId)
 				.param("actorId", actor.getId().toString())
-				.with(httpBasic("test", "test")));
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions update(AppUser actor, UUID taskId, String fields) throws Exception {
-		return send(patch("/api/iskur/tasks/{taskId}", taskId),
+		return send(actor, patch("/api/iskur/tasks/{taskId}", taskId),
 				"{\"actorId\":\"" + actor.getId() + "\"," + fields.substring(1));
 	}
 
-	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
-		return mockMvc.perform(request.with(httpBasic("test", "test"))
+	private ResultActions send(AppUser actor, MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(signedInAs(actor))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(body));
 	}

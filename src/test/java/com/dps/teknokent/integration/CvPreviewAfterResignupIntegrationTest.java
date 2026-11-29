@@ -24,6 +24,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -87,7 +88,7 @@ class CvPreviewAfterResignupIntegrationTest {
 		mockMvc.perform(post("/api/admin/users/{id}/delete", deleted.getId())
 				.with(authentication(new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
 						admin.getId(), admin.getEmail(), admin.getRole(), admin.getStatus(), "uid-of-the-admin"),
-						null, List.of())))
+						null, List.of(new SimpleGrantedAuthority("ROLE_" + admin.getRole().name())))))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"confirmEmail\":\"" + email + "\"}"))
 				.andExpect(status().isOk());

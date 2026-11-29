@@ -87,12 +87,12 @@ class WeeklyProgramBearerAccessTest {
 	}
 
 	@Test
-	void theSaveStillRefusesATokenSoItGoesThroughTheProxy() throws Exception {
+	void theCoordinatorsTokenReachesTheSaveTooWhichStillValidatesItsBody() throws Exception {
 		mockMvc.perform(put("/api/coordinator/programs/{id}/weekly-program", PROGRAM_ID)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer good")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{}"))
-				.andExpect(status().isForbidden());
+				.andExpect(status().isBadRequest());
 
 		verifyNoInteractions(weeklyProgramService);
 	}

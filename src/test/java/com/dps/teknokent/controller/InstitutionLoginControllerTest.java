@@ -1,11 +1,10 @@
 package com.dps.teknokent.controller;
 
-import static org.mockito.ArgumentMatchers.eq;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -19,12 +18,14 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.dto.responses.InstitutionLoginStartResponse;
+import com.dps.teknokent.security.SessionTokenService;
 import com.dps.teknokent.service.InstitutionLoginService;
+
+import jakarta.servlet.http.Cookie;
 
 @WebMvcTest(InstitutionLoginController.class)
 @Import(SecurityConfig.class)
@@ -32,84 +33,90 @@ import com.dps.teknokent.service.InstitutionLoginService;
 @TestPropertySource(properties = "app.edition=ODTU")
 class InstitutionLoginControllerTest {
 
+	private static final String CALLBACK = "{\"state\":\"s1\",\"params\":{\"persona\":\"dev-ogrenci-1\"}}";
+
 	@Autowired
 	private MockMvc mockMvc;
 
 	@MockitoBean
 	private InstitutionLoginService institutionLoginService;
 
-	// Only the Next.js proxy, on the service credentials, may start or finish an institution sign-in.
-	@Test
-	void nothingHereIsPublic() throws Exception {
-		mockMvc.perform(post("/api/auth/institution/odtu/start")).andExpect(status().isUnauthorized());
-		mockMvc.perform(post("/api/auth/institution/exchange")
-				.contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"c\"}"))
-				.andExpect(status().isUnauthorized());
+	private static Cookie boundTo(String value) {
+		return new Cookie(InstitutionLoginController.BINDING_COOKIE, value);
 	}
 
+	// The browser signs in through the institution before anyone is signed in.
 	@Test
-	void startHandsBackWhereToGoAndTheState() throws Exception {
+	void startHandsBackWhereToGoAndBindsTheLoginToThisBrowser() throws Exception {
 		when(institutionLoginService.start("odtu"))
 				.thenReturn(new InstitutionLoginStartResponse("/login/odtu/dev?state=s1", "s1"));
 
-		mockMvc.perform(post("/api/auth/institution/odtu/start").with(user("service")))
+		String cookie = mockMvc.perform(post("/api/auth/institution/odtu/start"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.redirectUrl").value("/login/odtu/dev?state=s1"))
-				.andExpect(jsonPath("$.state").value("s1"));
+				.andExpect(jsonPath("$.state").value("s1"))
+				.andReturn().getResponse().getHeader("Set-Cookie");
+
+		assertThat(cookie).startsWith(InstitutionLoginController.BINDING_COOKIE + "=odtu|s1;")
+				.contains("HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=600");
+	}
+
+	@Test
+	void theBrowserThatStartedTheLoginTradesTheCallbackForACustomTokenOnce() throws Exception {
+		when(institutionLoginService.complete("odtu", "s1", Map.of("persona", "dev-ogrenci-1"))).thenReturn("c1");
+		when(institutionLoginService.exchange("c1")).thenReturn("custom-token");
+
+		List<String> cookies = mockMvc.perform(post("/api/auth/institution/odtu/complete")
+				.cookie(boundTo("odtu|s1"))
+				.contentType(MediaType.APPLICATION_JSON).content(CALLBACK))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.customToken").value("custom-token"))
+				.andExpect(jsonPath("$.code").doesNotExist())
+				.andReturn().getResponse().getHeaders("Set-Cookie");
+
+		assertThat(cookies).anySatisfy(c -> assertThat(c)
+				.startsWith(InstitutionLoginController.BINDING_COOKIE + "=;").contains("Max-Age=0"));
+		assertThat(cookies).anySatisfy(c -> assertThat(c)
+				.startsWith(SessionTokenService.COOKIE_NAME + "=;").contains("Max-Age=0"));
+	}
+
+	// A callback link from someone else's login must not sign this visitor into that account.
+	@Test
+	void aCallbackFromAnotherBrowsersLoginIsRefused() throws Exception {
+		for (Cookie bound : new Cookie[] { null, boundTo("odtu|another-state"), boundTo("other|s1") }) {
+			var call = post("/api/auth/institution/odtu/complete")
+					.contentType(MediaType.APPLICATION_JSON).content(CALLBACK);
+			if (bound != null) {
+				call.cookie(bound);
+			}
+			mockMvc.perform(call)
+					.andExpect(status().isBadRequest());
+		}
+		verifyNoInteractions(institutionLoginService);
 	}
 
 	@Test
 	void theCallbackNeedsItsState() throws Exception {
-		mockMvc.perform(post("/api/auth/institution/odtu/callback").with(user("service"))
+		mockMvc.perform(post("/api/auth/institution/odtu/complete").cookie(boundTo("odtu|s1"))
 				.contentType(MediaType.APPLICATION_JSON).content("{\"params\":{\"persona\":\"dev-ogrenci-1\"}}"))
 				.andExpect(status().isBadRequest());
+		verifyNoInteractions(institutionLoginService);
 	}
 
+	// The login page asks this before anyone is signed in, to show only the buttons that work; ids only.
 	@Test
-	void theCallbackAnswersWithTheOneTimeCode() throws Exception {
-		when(institutionLoginService.complete("odtu", "s1", Map.of("persona", "dev-ogrenci-1"))).thenReturn("c1");
-
-		mockMvc.perform(post("/api/auth/institution/odtu/callback").with(user("service"))
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("{\"state\":\"s1\",\"params\":{\"persona\":\"dev-ogrenci-1\"}}"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.code").value("c1"));
-	}
-
-	// The login page asks this before it shows "ODTÜ ile giriş yap"; ids only, and only on the service credentials.
-	@Test
-	void namesTheLoginsThatAreOnAndNothingElseAboutThem() throws Exception {
+	void namesTheLoginsThatAreOnToASignedOutVisitor() throws Exception {
 		when(institutionLoginService.enabledProviders()).thenReturn(List.of("odtu-cas"));
 
-		mockMvc.perform(get("/api/auth/institution/providers")).andExpect(status().isUnauthorized());
-		mockMvc.perform(get("/api/auth/institution/providers").with(user("service")))
+		mockMvc.perform(get("/api/auth/institution/providers"))
 				.andExpect(status().isOk())
-				.andExpect(content().json("{\"providers\":[\"odtu-cas\"]}", JsonCompareMode.STRICT));
-	}
-
-	@Test
-	void theCasCallbackHandsItsTicketToTheService() throws Exception {
-		when(institutionLoginService.complete("odtu-cas", "s1", Map.of("ticket", "ST-1"))).thenReturn("c1");
-
-		mockMvc.perform(post("/api/auth/institution/odtu-cas/callback").with(user("service"))
-				.contentType(MediaType.APPLICATION_JSON).content("{\"state\":\"s1\",\"params\":{\"ticket\":\"ST-1\"}}"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.code").value("c1"));
-	}
-
-	@Test
-	void theCodeIsTradedForACustomToken() throws Exception {
-		when(institutionLoginService.exchange(eq("c1"))).thenReturn("custom-token");
-
-		mockMvc.perform(post("/api/auth/institution/exchange").with(user("service"))
-				.contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"c1\"}"))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.customToken").value("custom-token"));
+				.andExpect(jsonPath("$.providers.length()").value(1))
+				.andExpect(jsonPath("$.providers[0]").value("odtu-cas"));
 	}
 
 	@Test
 	void thePersonaListDoesNotExistWhenTheStubIsOff() throws Exception {
-		mockMvc.perform(get("/api/auth/institution/odtu/dev-personas").with(user("service")))
+		mockMvc.perform(get("/api/auth/institution/odtu/dev-personas"))
 				.andExpect(status().isNotFound());
 	}
 }
