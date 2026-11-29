@@ -22,6 +22,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.dps.teknokent.config.OfficeHoursSwitch;
 import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -33,7 +34,7 @@ import com.dps.teknokent.service.EditionService;
 import com.dps.teknokent.service.InstitutionDirectoryService;
 
 @WebMvcTest(AuthMeController.class)
-@Import({ SecurityConfig.class, EditionService.class })
+@Import({ SecurityConfig.class, EditionService.class, OfficeHoursSwitch.class })
 class AuthMeControllerTest {
 
 	private static final UUID USER_ID = UUID.fromString("00000000-0000-0000-0000-000000000811");
@@ -85,7 +86,9 @@ class AuthMeControllerTest {
 				.andExpect(jsonPath("$.email").value("ayse@startup.com"))
 				.andExpect(jsonPath("$.organizationId").value(organizationId.toString()))
 				.andExpect(jsonPath("$.permissions[0]").value("MENTEE"))
-				.andExpect(jsonPath("$.edition").value("TEKNOKENT"));
+				.andExpect(jsonPath("$.edition").value("TEKNOKENT"))
+				// The test configuration switches Office Hours on (app.office-hours.enabled).
+				.andExpect(jsonPath("$.officeHoursOpen").value(true));
 	}
 
 	@Test

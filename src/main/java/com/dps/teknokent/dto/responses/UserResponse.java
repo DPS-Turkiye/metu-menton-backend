@@ -23,6 +23,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * it is no startup (the frontend opens no Girişim workspace for it).
  * {@code edition}: which deployment answered; only /api/auth/me fills it, so the frontend can check that it is
  * talking to the backend of its own edition.
+ * {@code officeHoursOpen}: whether Office Hours is open to this person (OFFICE_HOURS_ENABLED, or an admin); only
+ * /api/auth/me fills it, like {@code edition}.
  */
 public record UserResponse(
 		UUID id,
@@ -40,14 +42,15 @@ public record UserResponse(
 		boolean personalOrganization,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Edition edition,
 		/* The features of the semester the person is in; empty when they are in none (and at Teknokent). */
-		List<ProgramFeature> programFeatures) {
+		List<ProgramFeature> programFeatures,
+		@JsonInclude(JsonInclude.Include.NON_NULL) @Nullable Boolean officeHoursOpen) {
 
 	public UserResponse(UUID id, String email, String fullName, UserRole role, UserAccountStatus status,
 			@Nullable UUID organizationId, String organizationName, String jobTitle, Instant signInsRevokedAt,
 			boolean individualMentee, List<UserRole> permissions, List<IdentityKind> institutionKinds,
 			boolean personalOrganization) {
 		this(id, email, fullName, role, status, organizationId, organizationName, jobTitle, signInsRevokedAt,
-				individualMentee, permissions, institutionKinds, personalOrganization, null, List.of());
+				individualMentee, permissions, institutionKinds, personalOrganization, null, List.of(), null);
 	}
 
 	public UserResponse(UUID id, String email, String fullName, UserRole role, UserAccountStatus status,
@@ -77,19 +80,25 @@ public record UserResponse(
 	public UserResponse withInstitutionKinds(List<IdentityKind> kinds) {
 		return new UserResponse(id, email, fullName, role, status, organizationId, organizationName, jobTitle,
 				signInsRevokedAt, individualMentee, permissions, List.copyOf(kinds), personalOrganization, edition,
-				programFeatures);
+				programFeatures, officeHoursOpen);
 	}
 
 	public UserResponse withEdition(Edition value) {
 		return new UserResponse(id, email, fullName, role, status, organizationId, organizationName, jobTitle,
 				signInsRevokedAt, individualMentee, permissions, institutionKinds, personalOrganization, value,
-				programFeatures);
+				programFeatures, officeHoursOpen);
 	}
 
 	public UserResponse withProgramFeatures(List<ProgramFeature> features) {
 		return new UserResponse(id, email, fullName, role, status, organizationId, organizationName, jobTitle,
 				signInsRevokedAt, individualMentee, permissions, institutionKinds, personalOrganization, edition,
-				List.copyOf(features));
+				List.copyOf(features), officeHoursOpen);
+	}
+
+	public UserResponse withOfficeHoursOpen(boolean open) {
+		return new UserResponse(id, email, fullName, role, status, organizationId, organizationName, jobTitle,
+				signInsRevokedAt, individualMentee, permissions, institutionKinds, personalOrganization, edition,
+				programFeatures, open);
 	}
 
 	public static UserResponse fromEntity(AppUser user) {
