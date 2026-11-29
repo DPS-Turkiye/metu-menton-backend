@@ -179,4 +179,18 @@ class StartupProcessControllerTest {
 
 		verify(startupProcessService).updateStage(ORG_ID, new UpdateStartupStageRequest(signedIn, StartupStage.MVP));
 	}
+
+	// The browser calls the API directly and sends no actorId; the caller comes from the session.
+	@Test
+	void updatesTheStageWithoutAnActorIdInTheBody() throws Exception {
+		mockMvc.perform(put("/api/organizations/{id}/process/stage", ORG_ID)
+				.with(signedInAs(ACTOR_ID))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "stage": "MVP" }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(startupProcessService).updateStage(ORG_ID, new UpdateStartupStageRequest(ACTOR_ID, StartupStage.MVP));
+	}
 }

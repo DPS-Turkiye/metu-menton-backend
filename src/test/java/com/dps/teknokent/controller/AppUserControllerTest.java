@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -37,7 +38,6 @@ import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.DecideAccountStatusRequest;
-import com.dps.teknokent.dto.requests.UpdateUserProfileRequest;
 import com.dps.teknokent.dto.responses.AccountDecisionResponse;
 import com.dps.teknokent.dto.responses.PersonSummaryResponse;
 import com.dps.teknokent.dto.responses.TeamHistoryResponse;
@@ -159,24 +159,6 @@ class AppUserControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].email").value("admin@teknokent.demo"))
 				.andExpect(jsonPath("$[1].role").value("MENTOR"));
-	}
-
-	// The browser names nobody: a body without actorId is the signed-in caller's own save.
-	@Test
-	void savesTheCallersProfileFromABodyThatNamesNoActor() throws Exception {
-		UUID callerId = UUID.fromString("00000000-0000-0000-0000-000000000812");
-		when(appUserService.updateProfile(eq(callerId), any(UpdateUserProfileRequest.class)))
-				.thenReturn(new UserProfileResponse(callerId, "Ayşe Demir", "ayse@startup.com", "Kurucu", null, "",
-						"", List.of(), List.of()));
-
-		mockMvc.perform(put("/api/users/{id}/profile", callerId)
-				.with(signedInAs(callerId))
-				.contentType(MediaType.APPLICATION_JSON)
-				.content("""
-						{ "fullName": "Ayşe Demir" }
-						"""))
-				.andExpect(status().isOk());
-		verify(appUserService).updateProfile(eq(callerId), argThat(request -> callerId.equals(request.actorId())));
 	}
 
 	@Test
@@ -466,5 +448,50 @@ class AppUserControllerTest {
 		mockMvc.perform(get("/api/users/{id}/photo", userId)
 				.with(signedInAs(actorId)))
 				.andExpect(status().isNotFound());
+	}
+
+	// The browser calls the API directly and sends no actorId; the caller comes from the session.
+	@Test
+	void savesTheirOwnProfileWithoutAnActorIdInTheBody() throws Exception {
+		UUID signedIn = UUID.fromString("00000000-0000-0000-0000-0000000000e4");
+
+		mockMvc.perform(put("/api/users/{id}/profile", signedIn)
+				.with(signedInAs(signedIn))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "fullName": "Ayşe Demir", "jobTitle": "Kurucu" }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(appUserService).updateProfile(eq(signedIn),
+				argThat(request -> signedIn.equals(request.actorId()) && "Ayşe Demir".equals(request.fullName())));
+	}
+
+	@Test
+	void passesTheSignedInCallerWhenSavingSomeoneElsesProfile() throws Exception {
+		UUID signedIn = UUID.fromString("00000000-0000-0000-0000-0000000000e4");
+		UUID someoneElse = UUID.fromString("00000000-0000-0000-0000-0000000000e5");
+
+		mockMvc.perform(put("/api/users/{id}/profile", someoneElse)
+				.with(signedInAs(signedIn))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "fullName": "Başka Biri" }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(appUserService).updateProfile(eq(someoneElse), argThat(request -> signedIn.equals(request.actorId())));
+	}
+
+	@Test
+	void requiresAuthenticationToSaveAProfile() throws Exception {
+		mockMvc.perform(put("/api/users/{id}/profile", ADMIN_ID)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "fullName": "Ayşe Demir" }
+						"""))
+				.andExpect(status().isUnauthorized());
+
+		verifyNoInteractions(appUserService);
 	}
 }

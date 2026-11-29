@@ -34,6 +34,7 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateOrganizationMemberRequest;
 import com.dps.teknokent.dto.requests.CreateOrganizationRequest;
 import com.dps.teknokent.dto.requests.UpdateOrganizationMemberRequest;
+import com.dps.teknokent.dto.requests.UpdateOrganizationRequest;
 import com.dps.teknokent.dto.requests.UpdateOrganizationStatusRequest;
 import com.dps.teknokent.dto.responses.OrganizationInviteResponse;
 import com.dps.teknokent.dto.responses.OrganizationMemberResponse;
@@ -487,5 +488,57 @@ class OrganizationControllerTest {
 		mockMvc.perform(get("/api/organizations/{id}/members", organizationId).with(user("test-user")))
 				.andExpect(status().isUnauthorized());
 		verifyNoInteractions(organizationService, appUserService);
+	}
+
+	// The browser calls the API directly and sends no actorId; the caller comes from the session.
+	@Test
+	void savesTheStartupProfileWithoutAnActorIdInTheBody() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000444");
+
+		mockMvc.perform(put("/api/organizations/{id}", organizationId)
+				.with(signedInAs(CALLER))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "name": "Döngü", "foundedYear": 2024 }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(organizationService).update(eq(organizationId),
+				argThat((UpdateOrganizationRequest request) -> CALLER.equals(request.actorId())
+						&& "Döngü".equals(request.name())));
+	}
+
+	@Test
+	void savesTheStartupStatusWithoutAnActorIdInTheBody() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000444");
+
+		mockMvc.perform(put("/api/organizations/{id}/status", organizationId)
+				.with(signedInAs(CALLER))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "statusVersion": "v1.0", "completionPercent": 80 }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(organizationService).updateStatus(eq(organizationId),
+				argThat((UpdateOrganizationStatusRequest request) -> CALLER.equals(request.actorId())
+						&& Integer.valueOf(80).equals(request.completionPercent())));
+	}
+
+	@Test
+	void updatesATeamMemberWithoutAnActorIdInTheBody() throws Exception {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000444");
+		UUID memberId = UUID.fromString("00000000-0000-0000-0000-000000000555");
+
+		mockMvc.perform(patch("/api/organizations/{id}/members/{memberId}", organizationId, memberId)
+				.with(signedInAs(CALLER))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{ "fullName": "Sude Arya", "jobTitle": "Developer" }
+						"""))
+				.andExpect(status().isOk());
+
+		verify(appUserService).updateOrganizationMember(eq(organizationId), eq(memberId),
+				argThat(request -> CALLER.equals(request.actorId()) && "Sude Arya".equals(request.fullName())));
 	}
 }
