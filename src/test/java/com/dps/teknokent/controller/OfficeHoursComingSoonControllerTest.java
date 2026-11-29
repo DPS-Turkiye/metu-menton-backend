@@ -59,4 +59,18 @@ class OfficeHoursComingSoonControllerTest {
 	void asksASignedOutCallerToSignIn() throws Exception {
 		mockMvc.perform(get(ACADEMICIANS)).andExpect(status().isUnauthorized());
 	}
+
+	// The filter answers before any controller: a program's academics tab is closed to its coordinator too.
+	@Test
+	void closesAProgramsAcademicsToItsCoordinator() throws Exception {
+		mockMvc.perform(get("/api/coordinator/programs/{id}/academics", UUID.randomUUID())
+				.with(signedInAs(CALLER, UserRole.COORDINATOR)))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("OFFICE_HOURS_COMING_SOON"));
+	}
+
+	@Test
+	void asksASignedOutCallerOfTheLaunchSessionToSignIn() throws Exception {
+		mockMvc.perform(get("/api/office-hours/session")).andExpect(status().isUnauthorized());
+	}
 }
