@@ -30,7 +30,11 @@ public class PlaceholderSecretCheck {
 			"app.realtime.token-secret", "REALTIME_TOKEN_SECRET",
 			"app.session.signing-key", "SESSION_SIGNING_KEY");
 
-	private static final Set<String> PLACEHOLDERS = Set.of("change-me", "changeme", "change_me");
+	private static final Set<String> PLACEHOLDERS = Set.of("change-me", "changeme", "change_me",
+			// .env.example's session key before it read change-me: public, so a copy of it must never sign sessions.
+			"local-dev-session-signing-key-at-least-32-bytes");
+	/** A value that names itself a placeholder, such as .env.example's change-me-... session key (32+ bytes). */
+	private static final String PLACEHOLDER_PREFIX = "change-me";
 	/** Secrets that must not be blank either; a blank database password is fine for a local or trust-auth database. */
 	private static final Set<String> NEVER_BLANK = Set.of("app.realtime.token-secret");
 	private static final String UNRELEASED_VERSION = "local";
@@ -55,7 +59,8 @@ public class PlaceholderSecretCheck {
 		SECRETS.forEach((property, variable) -> {
 			String value = environment.getProperty(property);
 			boolean blank = value != null && value.isBlank() && NEVER_BLANK.contains(property);
-			if (blank || (value != null && PLACEHOLDERS.contains(value.trim().toLowerCase(Locale.ROOT)))) {
+			String normalised = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+			if (blank || PLACEHOLDERS.contains(normalised) || normalised.startsWith(PLACEHOLDER_PREFIX)) {
 				found.add(variable);
 			}
 		});

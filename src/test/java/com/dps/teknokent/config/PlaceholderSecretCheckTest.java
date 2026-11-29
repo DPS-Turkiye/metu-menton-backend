@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -20,6 +22,20 @@ class PlaceholderSecretCheckTest {
 				.hasMessageContaining("v1.42.0")
 				.hasMessageContaining("SESSION_SIGNING_KEY")
 				.hasMessageNotContaining("change-me");
+	}
+
+	// Both are public: .env.example's session key now, and the one it had before. A copy must never sign sessions.
+	@Test
+	void aReleaseRefusesTheTemplatesSessionKeys() {
+		for (String publicKey : List.of("change-me-local-dev-session-signing-key-32-bytes",
+				"local-dev-session-signing-key-at-least-32-bytes")) {
+			MockEnvironment environment = realSecrets()
+					.withProperty("APP_VERSION", "v1.42.0")
+					.withProperty("app.session.signing-key", publicKey);
+
+			assertThat(PlaceholderSecretCheck.placeholderSecrets(environment)).as(publicKey)
+					.containsExactly("SESSION_SIGNING_KEY");
+		}
 	}
 
 	@Test
