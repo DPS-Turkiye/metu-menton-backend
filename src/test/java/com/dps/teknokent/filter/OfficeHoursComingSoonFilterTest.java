@@ -108,4 +108,18 @@ class OfficeHoursComingSoonFilterTest {
 		new OfficeHoursComingSoonFilter(enabled, JSON).doFilter(request, response, chain);
 		assertThat(chain.getRequest()).as("passed on: %s", path).isSameAs(request);
 	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/api/lti/login", "/api/lti/launch" })
+	void closesAMoodleLaunchToEveryoneWhileComingSoon(String path) throws Exception {
+		assertThat(run(false, path).getStatus()).as("signed out").isEqualTo(403);
+		signIn("ROLE_ADMIN");
+		assertThat(run(false, path).getStatus()).as("admin").isEqualTo(403);
+		assertPassed(true, path);
+	}
+
+	@Test
+	void leavesThePublicKeySetOpen() throws Exception {
+		assertPassed(false, "/api/lti/jwks");
+	}
 }

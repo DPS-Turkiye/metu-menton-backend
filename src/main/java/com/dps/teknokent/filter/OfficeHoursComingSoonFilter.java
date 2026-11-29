@@ -48,6 +48,15 @@ public class OfficeHoursComingSoonFilter extends OncePerRequestFilter {
 			.<RequestMatcher>map(PathPatternRequestMatcher::pathPattern)
 			.toList();
 
+	/**
+	 * A Moodle launch starts an office-hours session without any sign-in, so it is closed to everyone while Office
+	 * Hours is coming soon, not only to the signed in. The public key set stays open: it opens nothing.
+	 */
+	private static final List<RequestMatcher> LAUNCH_PATHS = List.of("/api/lti/login", "/api/lti/launch")
+			.stream()
+			.<RequestMatcher>map(PathPatternRequestMatcher::pathPattern)
+			.toList();
+
 	private final boolean enabled;
 	private final JsonMapper jsonMapper;
 
@@ -58,14 +67,15 @@ public class OfficeHoursComingSoonFilter extends OncePerRequestFilter {
 
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {
-		return enabled || OFFICE_HOURS_PATHS.stream().noneMatch(matcher -> matcher.matches(request));
+		return enabled || (OFFICE_HOURS_PATHS.stream().noneMatch(matcher -> matcher.matches(request))
+				&& !isLaunch(request));
 	}
 
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
 		Authentication caller = SecurityContextHolder.getContext().getAuthentication();
-		if (caller == null || !signedIn(caller) || isAdmin(caller)) {
+		if (!isLaunch(request) && (caller == null || !signedIn(caller) || isAdmin(caller))) {
 			chain.doFilter(request, response);
 			return;
 		}
@@ -77,6 +87,10 @@ public class OfficeHoursComingSoonFilter extends OncePerRequestFilter {
 				Instant.now(), status.value(), status.getReasonPhrase(),
 				Texts.forRequest("error.officeHoursComingSoon"),
 				RequestPaths.redacted(request.getRequestURI()), Map.of(), CODE));
+	}
+
+	private static boolean isLaunch(HttpServletRequest request) {
+		return LAUNCH_PATHS.stream().anyMatch(matcher -> matcher.matches(request));
 	}
 
 	private static boolean signedIn(Authentication caller) {
