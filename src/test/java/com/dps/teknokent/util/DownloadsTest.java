@@ -39,7 +39,7 @@ class DownloadsTest {
 	}
 
 	@Test
-	void anAvatarIsAnInlineImageCachedPrivatelyForAFewMinutes() {
+	void anAvatarIsAnInlineImageCachedPrivatelyForAFewMinutesPerSession() {
 		ResponseEntity<byte[]> response = Downloads.avatar(bytes("img"), "image/jpeg");
 
 		assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.IMAGE_JPEG);
@@ -47,6 +47,7 @@ class DownloadsTest {
 		assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
 		assertThat(response.getHeaders().getFirst("Content-Security-Policy")).contains("sandbox");
 		assertThat(response.getHeaders().getCacheControl()).isEqualTo("max-age=600, private");
+		assertThat(response.getHeaders().getVary()).containsExactly(HttpHeaders.COOKIE);
 		assertThat(response.getBody()).isEqualTo(bytes("img"));
 	}
 

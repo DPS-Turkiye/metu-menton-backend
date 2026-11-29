@@ -46,6 +46,9 @@ public final class Downloads {
 				.header("X-Content-Type-Options", "nosniff")
 				.header("Content-Security-Policy", "default-src 'none'; sandbox")
 				.cacheControl(CacheControl.maxAge(AVATAR_MAX_AGE).cachePrivate())
+				// Keyed by the session too: on a shared browser, the next account must not get a photo the last one
+				// was allowed to see from the cache.
+				.header(HttpHeaders.VARY, HttpHeaders.COOKIE)
 				.body(body);
 	}
 
