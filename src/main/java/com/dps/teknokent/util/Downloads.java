@@ -30,6 +30,8 @@ public final class Downloads {
 						.build()
 						.toString())
 				.header("X-Content-Type-Options", "nosniff")
+				// Opened instead of saved after all, someone's upload still runs nothing in the app's origin.
+				.header("Content-Security-Policy", "default-src 'none'; sandbox")
 				.cacheControl(CacheControl.noStore().cachePrivate())
 				.body(body);
 	}

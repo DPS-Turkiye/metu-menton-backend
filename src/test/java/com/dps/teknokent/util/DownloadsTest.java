@@ -17,6 +17,7 @@ class DownloadsTest {
 
 		assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.parseMediaType("text/csv"));
 		assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).startsWith("attachment;");
+		assertThat(response.getHeaders().getFirst("Content-Security-Policy")).isEqualTo("default-src 'none'; sandbox");
 		assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
 		assertThat(response.getHeaders().getCacheControl()).contains("no-store");
 		assertThat(response.getBody()).isEqualTo(bytes("a,b"));
