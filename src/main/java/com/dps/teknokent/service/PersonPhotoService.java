@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -94,6 +95,14 @@ public class PersonPhotoService {
 			Thread.currentThread().interrupt();
 		}
 		throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, Texts.forRequest("error.photoBusy"));
+	}
+
+	/** Whether the caller may see this person at all ({@link #canSeePhoto}); an unknown account sees no one. */
+	@Transactional(readOnly = true)
+	public boolean canSee(UUID actorId, UUID personId) {
+		AppUser viewer = appUserRepository.findById(actorId).orElse(null);
+		AppUser person = appUserRepository.findById(personId).orElse(null);
+		return viewer != null && person != null && canSeePhoto(viewer, person);
 	}
 
 	// Most people have no photo, so that is asked first; every "no" below is the same answer.

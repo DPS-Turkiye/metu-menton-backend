@@ -51,6 +51,7 @@ import com.dps.teknokent.entity.TrainingProgress;
 import com.dps.teknokent.entity.UserBadge;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
@@ -93,6 +94,9 @@ class BadgeServiceTest {
 	private IskurInternService iskurInterns;
 	@Mock
 	private com.dps.teknokent.config.PeerTrainingProperties peerTraining;
+
+	@Mock
+	private PersonPhotoService personPhotoService;
 
 	@InjectMocks
 	private BadgeService service;
@@ -541,6 +545,22 @@ class BadgeServiceTest {
 			assertThat(badge.programId()).isEqualTo(iskur.getId());
 		});
 		verify(awards, never()).findByUserIdOrderByAwardedAtDesc(any());
+	}
+
+	@Test
+	void aPersonsBadgesGoOnlyToWhoMaySeeThem() {
+		when(personPhotoService.canSee(coordinator.getId(), student.getId())).thenReturn(true);
+		when(awards.findByUserIdAndStatusOrderByAwardedAtDesc(student.getId(), BadgeStatus.ACTIVE))
+				.thenReturn(List.of(active(student, iskur)));
+
+		assertThat(service.publicFor(coordinator.getId(), student.getId())).hasSize(1);
+	}
+
+	@Test
+	void someoneWhoMayNotSeeThePersonGetsNotFound() {
+		assertThatThrownBy(() -> service.publicFor(coordinator.getId(), student.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		verifyNoInteractions(awards);
 	}
 
 	@Test

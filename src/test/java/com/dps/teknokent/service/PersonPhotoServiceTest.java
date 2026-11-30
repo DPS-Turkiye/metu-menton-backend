@@ -105,6 +105,27 @@ class PersonPhotoServiceTest {
 				});
 	}
 
+	// The same rule by id, as other "who sees this person" checks ask it (a person's badges).
+
+	@Test
+	void byIdAnUnknownAccountSeesNoOne() {
+		when(appUserRepository.findById(person.getId())).thenReturn(Optional.of(person));
+
+		assertThat(service.canSee(UUID.randomUUID(), person.getId())).isFalse();
+	}
+
+	@Test
+	void byIdTheRuleIsTheSameAsForThePhoto() {
+		AppUser admin = user(UserRole.ADMIN, UserAccountStatus.APPROVED);
+		AppUser stranger = user(UserRole.MENTEE, UserAccountStatus.APPROVED);
+		when(appUserRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+		when(appUserRepository.findById(stranger.getId())).thenReturn(Optional.of(stranger));
+		when(appUserRepository.findById(person.getId())).thenReturn(Optional.of(person));
+
+		assertThat(service.canSee(admin.getId(), person.getId())).isTrue();
+		assertThat(service.canSee(stranger.getId(), person.getId())).isFalse();
+	}
+
 	// Rule 1: the person and approved admins.
 
 	@Test

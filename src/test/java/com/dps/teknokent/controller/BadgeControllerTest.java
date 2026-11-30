@@ -70,10 +70,10 @@ class BadgeControllerTest {
 
 	@Test
 	void showsAPersonsActiveBadges() throws Exception {
-		when(badgeService.publicOf(STUDENT)).thenReturn(List.of(new PublicBadgeResponse(BadgeCode.PEER_MENTOR,
+		when(badgeService.publicFor(ACTOR, STUDENT)).thenReturn(List.of(new PublicBadgeResponse(BadgeCode.PEER_MENTOR,
 				BadgeKind.GATE, PROGRAM, Instant.parse("2026-11-08T10:00:00Z"))));
 
-		mockMvc.perform(get("/api/users/" + STUDENT + "/badges").with(user("someone")))
+		mockMvc.perform(get("/api/users/" + STUDENT + "/badges").with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].code").value("PEER_MENTOR"))
 				.andExpect(jsonPath("$[0].kind").value("GATE"))

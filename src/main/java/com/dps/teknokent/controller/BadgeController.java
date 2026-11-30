@@ -56,7 +56,7 @@ public class BadgeController {
 
 	@GetMapping("/api/users/{userId}/badges")
 	public List<PublicBadgeResponse> publicBadges(@PathVariable UUID userId) {
-		return badgeService.publicOf(userId);
+		return badgeService.publicFor(CurrentActor.requireSignedIn(), userId);
 	}
 
 	@GetMapping("/api/coordinator/programs/{programId}/badges/roster")
