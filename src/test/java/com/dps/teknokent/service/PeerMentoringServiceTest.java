@@ -213,6 +213,7 @@ class PeerMentoringServiceTest {
 			assertThat(card.classYear()).isEqualTo(4);
 			assertThat(card.categories())
 					.containsExactly(PeerTopicCategory.CAREER_INTERNSHIP, PeerTopicCategory.TECHNICAL_DIGITAL);
+			assertThat(card.subTopics()).containsExactly("cv", "interview");
 			assertThat(card.helpWith()).isEqualTo("CV ve staj");
 			assertThat(card.recommendationReasons()).hasSize(1);
 			assertThat(card.capacityFull()).isFalse();
@@ -471,6 +472,8 @@ class PeerMentoringServiceTest {
 
 		PeerMentorDetailResponse detail = service.mentor(student.getId(), peerMentor.getId());
 
+		assertThat(service.mentors(student.getId(), null, null, null, false)).singleElement()
+				.satisfies(card -> assertThat(card.subTopics()).isEmpty());
 		assertThat(detail.subTopics()).isEmpty();
 		assertThat(detail.strongCourses()).isEmpty();
 		assertThat(detail.projects()).isEmpty();
