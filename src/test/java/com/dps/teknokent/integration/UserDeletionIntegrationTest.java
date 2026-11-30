@@ -775,6 +775,30 @@ class UserDeletionIntegrationTest {
 	}
 
 	@Test
+	void aWaitingMailToSomeoneElseNoLongerNamesTheDeletedLeader() throws Exception {
+		AppUser leader = user(UserRole.MENTEE, "Yasemin Karaca", null);
+		AppUser member = user(UserRole.MENTEE, "Mert Demir", null);
+		OfficeHoursMailOutbox mail = new OfficeHoursMailOutbox();
+		mail.setId(UUID.randomUUID());
+		mail.setToAddress(member.getEmail());
+		mail.setSubject("Yasemin Karaca: Medya");
+		mail.setBody("Ekibin belli oldu: Medya. Liderin: Yasemin Karaca. Yasemin Karacaoğlu kalır.");
+		mail.setAttempts(2);
+		mail.setNextAttemptAt(Instant.now());
+		mail.setCreatedAt(Instant.now());
+		entityManager.persist(mail);
+		flushAndClear();
+
+		delete(admin, leader.getId(), leader.getEmail()).andExpect(status().isOk());
+
+		OfficeHoursMailOutbox kept = entityManager.find(OfficeHoursMailOutbox.class, mail.getId());
+		assertThat(kept.getSubject()).isEqualTo(AppUser.DELETED_FULL_NAME + ": Medya");
+		assertThat(kept.getBody()).isEqualTo("Ekibin belli oldu: Medya. Liderin: " + AppUser.DELETED_FULL_NAME
+				+ ". Yasemin Karacaoğlu kalır.");
+		assertThat(kept.getAttempts()).isEqualTo(2);
+	}
+
+	@Test
 	void aStudentsPrismScoreGoesWithThemAndTheirDecisionsKeepNoName() throws Exception {
 		AppUser target = user(UserRole.MENTEE, "Mert Demir", null);
 		AppUser other = user(UserRole.MENTEE, "Ayşe Yılmaz", null);

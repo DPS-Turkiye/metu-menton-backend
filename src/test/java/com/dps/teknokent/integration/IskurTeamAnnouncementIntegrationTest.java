@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -61,6 +62,7 @@ import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.service.IskurTeamAnnouncementService;
 import com.dps.teknokent.service.MailDroppedEvent;
 import com.dps.teknokent.service.MailTransport;
+import com.dps.teknokent.service.OfficeHoursMailOutboxService;
 
 import jakarta.persistence.EntityManager;
 
@@ -95,6 +97,8 @@ class IskurTeamAnnouncementIntegrationTest {
 	private NotificationRepository notifications;
 	@Autowired
 	private OfficeHoursMailOutboxRepository outbox;
+	@Autowired
+	private OfficeHoursMailOutboxService outboxService;
 	@Autowired
 	private EntityManager entityManager;
 	@MockitoBean
@@ -287,6 +291,23 @@ class IskurTeamAnnouncementIntegrationTest {
 		announcementService.onMailDropped(new MailDroppedEvent(mailId));
 		entityManager.clear();
 		workspace().andExpect(jsonPath("$..people[0].announcement.mail").value("FAILED"));
+	}
+
+	@Test
+	void aMailTheServerRefusesEveryTimeEndsUpFailedOnTheScreen() throws Exception {
+		place(ayse, media, IskurTeamRole.MEMBER, null);
+		announce("{}").andExpect(status().isOk());
+		when(transport.send(any(), any(), any(), any())).thenReturn(false);
+		Instant now = Instant.now();
+		for (int attempt = 1; attempt <= 6; attempt++) {
+			workspace().andExpect(jsonPath("$..people[0].announcement.mail").value("WAITING"));
+			now = now.plus(Duration.ofHours(4));
+			outboxService.deliverDue(now);
+			entityManager.flush();
+			entityManager.clear();
+		}
+		workspace().andExpect(jsonPath("$..people[0].announcement.mail").value("FAILED"));
+		assertThat(outbox.count()).isZero();
 	}
 
 	@Test

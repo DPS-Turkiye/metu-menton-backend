@@ -36,6 +36,7 @@ import com.dps.teknokent.entity.Mentorship;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.Notification;
+import com.dps.teknokent.entity.OfficeHoursMailOutbox;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.PeerDailyReport;
 import com.dps.teknokent.entity.PeerMeetingReport;
@@ -87,6 +88,8 @@ class UserDataEraser {
 	/** The widths of notification.title and notification.body. */
 	private static final int TITLE_LENGTH = 160;
 	private static final int BODY_LENGTH = 500;
+	/** The width of office_hours_mail_outbox.subject. */
+	private static final int SUBJECT_LENGTH = 500;
 
 	private final EntityManager entityManager;
 	private final AppUserRepository appUserRepository;
@@ -509,6 +512,27 @@ class UserDataEraser {
 		for (Notification notification : naming) {
 			notification.setTitle(fit(replaceName(wholeName, notification.getTitle()), TITLE_LENGTH));
 			notification.setBody(fit(replaceName(wholeName, notification.getBody()), BODY_LENGTH));
+		}
+		replaceNameInWaitingMails(name, wholeName);
+	}
+
+	/**
+	 * An e-mail still waiting for someone else (a member's leader, an Office Hours step) must not name the person once
+	 * they are gone. Only its text is written, not the entity: the mail job may be claiming the same row right now.
+	 */
+	private void replaceNameInWaitingMails(String name, Pattern wholeName) {
+		List<OfficeHoursMailOutbox> naming = entityManager.createQuery(
+				"select m from OfficeHoursMailOutbox m where locate(:name, m.subject) > 0 or locate(:name, m.body) > 0",
+				OfficeHoursMailOutbox.class)
+				.setParameter("name", name)
+				.getResultList();
+		for (OfficeHoursMailOutbox mail : naming) {
+			entityManager.createQuery(
+					"update OfficeHoursMailOutbox m set m.subject = :subject, m.body = :body where m.id = :id")
+					.setParameter("subject", fit(replaceName(wholeName, mail.getSubject()), SUBJECT_LENGTH))
+					.setParameter("body", replaceName(wholeName, mail.getBody()))
+					.setParameter("id", mail.getId())
+					.executeUpdate();
 		}
 	}
 
