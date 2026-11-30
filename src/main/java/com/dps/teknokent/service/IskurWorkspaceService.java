@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.AppLanguage;
+import com.dps.teknokent.domain.IskurAnnouncementMail;
 import com.dps.teknokent.domain.IskurPlacementStatus;
 import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWarning;
@@ -35,7 +36,9 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurTeam;
+import com.dps.teknokent.entity.IskurTeamAnnouncement;
 import com.dps.teknokent.entity.IskurUnit;
+import com.dps.teknokent.entity.OfficeHoursMailOutbox;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
@@ -44,8 +47,10 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
 import com.dps.teknokent.repository.IskurOnboardingRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
+import com.dps.teknokent.repository.IskurTeamAnnouncementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
+import com.dps.teknokent.repository.OfficeHoursMailOutboxRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.util.Texts;
 
@@ -85,6 +90,9 @@ public class IskurWorkspaceService {
 	private final IskurSkillService skillService;
 	private final IskurInternService interns;
 	private final IskurTaskOutputFiles taskOutputs;
+	private final IskurTeamAnnouncementRepository announcements;
+	private final OfficeHoursMailOutboxRepository outbox;
+	private final MailService mailService;
 
 	/** The program's coordinators and the admin may read it. */
 	@Transactional(readOnly = true)
@@ -252,10 +260,21 @@ public class IskurWorkspaceService {
 	@Transactional
 	public IskurWorkspaceResponse finalizePlacements(UUID actorId, UUID programId, IskurFinalizeRequest request) {
 		Program program = requireEditable(actorId, programId);
-		UUID teamId = request.teamId();
-		UUID unitId = request.unitId();
+		Instant now = Instant.now();
+		List<IskurPlacement> finalized = placementsIn(program, request.teamId(), request.unitId()).stream()
+				.filter(placement -> placement.getStatus() == IskurPlacementStatus.PROVISIONAL)
+				.toList();
+		finalized.forEach(placement -> placement.finalizeBy(actorId, now));
+		placements.saveAll(finalized);
+		finalized.forEach(placement -> events
+				.publishEvent(IskurPlacementChangedEvent.of(placement, placement.getTeamId())));
+		return build(program);
+	}
+
+	/** The placements of one team, one unit or (neither given) the whole program. */
+	List<IskurPlacement> placementsIn(Program program, @Nullable UUID teamId, @Nullable UUID unitId) {
 		if (teamId != null && unitId != null) {
-			throw new InvalidRequestException(Texts.forRequest("error.iskurFinalizeOneScope"));
+			throw new InvalidRequestException(Texts.forRequest("error.iskurOneScope"));
 		}
 		Set<UUID> scope = null;
 		if (teamId != null) {
@@ -266,16 +285,9 @@ public class IskurWorkspaceService {
 					.collect(Collectors.toSet());
 		}
 		Set<UUID> inScope = scope;
-		Instant now = Instant.now();
-		List<IskurPlacement> finalized = placements.findByProgramId(program.getId()).stream()
-				.filter(placement -> placement.getStatus() == IskurPlacementStatus.PROVISIONAL)
+		return placements.findByProgramId(program.getId()).stream()
 				.filter(placement -> inScope == null || inScope.contains(placement.getTeamId()))
 				.toList();
-		finalized.forEach(placement -> placement.finalizeBy(actorId, now));
-		placements.saveAll(finalized);
-		finalized.forEach(placement -> events
-				.publishEvent(IskurPlacementChangedEvent.of(placement, placement.getTeamId())));
-		return build(program);
 	}
 
 	/** A peer program the caller coordinates (or the admin); others are refused as in {@code requireManagedProgram}. */
@@ -384,7 +396,7 @@ public class IskurWorkspaceService {
 		return interns.internIds(program.getId());
 	}
 
-	private IskurWorkspaceResponse build(Program program) {
+	IskurWorkspaceResponse build(Program program) {
 		List<IskurPlacement> placementRows = placements.findByProgramId(program.getId());
 		List<IskurWorkspaceResponse.Coordinator> coordinators = coordinatorProgramService.coordinatorsOf(program)
 				.stream()
@@ -392,6 +404,7 @@ public class IskurWorkspaceService {
 				.toList();
 
 		Set<UUID> candidates = candidateIds(program);
+		Map<UUID, IskurWorkspaceResponse.Announcement> announced = announcements(program, placementRows, candidates);
 		Map<UUID, AppUser> accounts = new HashMap<>();
 		Set<UUID> wanted = new LinkedHashSet<>(candidates);
 		placementRows.forEach(placement -> wanted.add(placement.getUserId()));
@@ -432,7 +445,7 @@ public class IskurWorkspaceService {
 						unit.getCoordinatorId() == null ? null : coordinatorsById.get(unit.getCoordinatorId()),
 						teamsByUnit.getOrDefault(unit.getId(), List.of()).stream()
 								.map(team -> team(team, byTeam.getOrDefault(team.getId(), List.of()), people,
-										collator))
+										announced, collator))
 								.toList()))
 				.toList();
 
@@ -442,12 +455,43 @@ public class IskurWorkspaceService {
 		IskurWorkspaceResponse.Counts counts = new IskurWorkspaceResponse.Counts(everyone.size(), shown.size(),
 				(int) shown.stream().filter(placement -> placement.getStatus() == IskurPlacementStatus.FINAL).count(),
 				(int) shown.stream().filter(placement -> placement.getTeamRole() == IskurTeamRole.LEADER).count());
-		return new IskurWorkspaceResponse(program.getId(), unitResponses, pool, coordinators, counts);
+		return new IskurWorkspaceResponse(program.getId(), unitResponses, pool, coordinators, counts,
+				mailService.isConfigured());
+	}
+
+	/** Whether each placed person was told about their team, and how that e-mail went. */
+	private Map<UUID, IskurWorkspaceResponse.Announcement> announcements(Program program, List<IskurPlacement> rows,
+			Set<UUID> internIds) {
+		Map<UUID, IskurTeamAnnouncement> told = IskurTeamAnnouncementService
+				.byUser(announcements.findByProgramId(program.getId()));
+		Set<UUID> waiting = outbox.findAllById(told.values().stream()
+				.filter(announcement -> announcement.getMailId() != null && announcement.getMailFailedAt() == null)
+				.map(IskurTeamAnnouncement::getMailId)
+				.toList()).stream().map(OfficeHoursMailOutbox::getId).collect(Collectors.toSet());
+		Map<UUID, IskurWorkspaceResponse.Announcement> byUser = new HashMap<>();
+		for (IskurPlacement row : rows) {
+			IskurTeamAnnouncement announcement = told.get(row.getUserId());
+			byUser.put(row.getUserId(), new IskurWorkspaceResponse.Announcement(
+					IskurTeamAnnouncementService.stateOf(row, announcement, internIds),
+					announcement == null ? null : announcement.getAnnouncedAt(), mailState(announcement, waiting)));
+		}
+		return byUser;
+	}
+
+	private static IskurAnnouncementMail mailState(@Nullable IskurTeamAnnouncement announcement, Set<UUID> waiting) {
+		if (announcement == null || announcement.getMailId() == null) {
+			return IskurAnnouncementMail.NONE;
+		}
+		if (announcement.getMailFailedAt() != null) {
+			return IskurAnnouncementMail.FAILED;
+		}
+		return waiting.contains(announcement.getMailId()) ? IskurAnnouncementMail.WAITING : IskurAnnouncementMail.SENT;
 	}
 
 	/** Leaders first, each followed by their sub-group, then the members without a leader; names in Turkish order. */
 	private static IskurWorkspaceResponse.Team team(IskurTeam team, List<IskurPlacement> rows,
-			Map<UUID, IskurWorkspaceResponse.Person> people, Collator collator) {
+			Map<UUID, IskurWorkspaceResponse.Person> people,
+			Map<UUID, IskurWorkspaceResponse.Announcement> announced, Collator collator) {
 		Comparator<IskurPlacement> byName = Comparator.comparing(placement -> nameOf(people, placement), collator);
 		List<IskurPlacement> leaders = rows.stream()
 				.filter(placement -> placement.getTeamRole() == IskurTeamRole.LEADER)
@@ -484,7 +528,8 @@ public class IskurWorkspaceService {
 			warnings.add(IskurWarning.SUBGROUP_SIZE);
 		}
 		return new IskurWorkspaceResponse.Team(team.getId(), team.getName(), team.getSortOrder(), ordered.stream()
-				.map(placement -> placement(placement, personOf(people, placement), leaderIds))
+				.map(placement -> placement(placement, personOf(people, placement), leaderIds,
+						announced.get(placement.getUserId())))
 				.toList(), warnings);
 	}
 
@@ -502,7 +547,8 @@ public class IskurWorkspaceService {
 	}
 
 	private static IskurWorkspaceResponse.Placement placement(IskurPlacement placement,
-			IskurWorkspaceResponse.Person person, Set<UUID> leaderIds) {
+			IskurWorkspaceResponse.Person person, Set<UUID> leaderIds,
+			IskurWorkspaceResponse.@Nullable Announcement announcement) {
 		Short storedDays = placement.getWeeklyDays();
 		Integer days = storedDays == null ? null : storedDays.intValue();
 		UUID leaderId = leaderIds.contains(placement.getLeaderId()) ? placement.getLeaderId() : null;
@@ -519,7 +565,7 @@ public class IskurWorkspaceService {
 				person.department(), person.iskurParticipant(), person.peerMentor(), placement.getTeamId(),
 				placement.getTeamRole(), leaderId, placement.getStatus(), days,
 				days == null ? null : IskurWeeklySplit.of(days, placement.getMentoringMinutes()), warnings,
-				placement.getFinalizedAt());
+				placement.getFinalizedAt(), announcement);
 	}
 
 	private static @Nullable String departmentOf(@Nullable InstitutionPerson record) {

@@ -73,6 +73,7 @@ import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurOnboarding;
 import com.dps.teknokent.entity.IskurScheduleRange;
 import com.dps.teknokent.entity.IskurTaskOutput;
+import com.dps.teknokent.entity.IskurTeamAnnouncement;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorProfile;
@@ -82,6 +83,7 @@ import com.dps.teknokent.entity.MentorshipRequestMessage;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationRun;
 import com.dps.teknokent.entity.Notification;
+import com.dps.teknokent.entity.OfficeHoursMailOutbox;
 import com.dps.teknokent.entity.OnboardingDraft;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.PeerActivity;
@@ -741,6 +743,35 @@ class UserDeletionIntegrationTest {
 		assertThat(count("select count(o) from IskurOnboarding o where o.userId = :id", target.getId())).isZero();
 		assertThat(entityManager.find(StoredDocument.class, cv.getId())).isNull();
 		verify(objectStorage).delete(cv.getS3Key());
+	}
+
+	@Test
+	void aTeamAnnouncementAndItsWaitingMailGoWithTheInternAndWhoeverSentItIsForgotten() throws Exception {
+		AppUser target = user(UserRole.MENTEE, "Mert Demir", null);
+		AppUser other = user(UserRole.MENTEE, "Ayşe Yılmaz", null);
+		UUID program = UUID.randomUUID();
+		UUID team = UUID.randomUUID();
+		OfficeHoursMailOutbox mail = new OfficeHoursMailOutbox();
+		mail.setId(UUID.randomUUID());
+		mail.setToAddress(target.getEmail());
+		mail.setSubject("Ekibin belli oldu: Medya");
+		mail.setBody("Merhaba");
+		mail.setNextAttemptAt(Instant.now());
+		mail.setCreatedAt(Instant.now());
+		entityManager.persist(mail);
+		IskurTeamAnnouncement own = new IskurTeamAnnouncement(program, target.getId());
+		own.tell(team, other.getId(), mail.getId(), Instant.now());
+		entityManager.persist(own);
+		IskurTeamAnnouncement sentByTarget = new IskurTeamAnnouncement(program, other.getId());
+		sentByTarget.tell(team, target.getId(), null, Instant.now());
+		entityManager.persist(sentByTarget);
+		flushAndClear();
+
+		delete(admin, target.getId(), target.getEmail()).andExpect(status().isOk());
+
+		assertThat(entityManager.find(IskurTeamAnnouncement.class, own.getId())).isNull();
+		assertThat(entityManager.find(OfficeHoursMailOutbox.class, mail.getId())).isNull();
+		assertThat(entityManager.find(IskurTeamAnnouncement.class, sentByTarget.getId()).getAnnouncedBy()).isNull();
 	}
 
 	@Test

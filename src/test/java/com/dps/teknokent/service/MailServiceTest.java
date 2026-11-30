@@ -28,7 +28,7 @@ class MailServiceTest {
 	@Test
 	void sendsFromTheConfiguredAddress() {
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
-				Runnable::run);
+				Runnable::run, List.of());
 
 		mailService.sendAfterCommit("mentor@tekno.com", "Yeni mentorluk talebi", "Merhaba");
 
@@ -45,7 +45,7 @@ class MailServiceTest {
 	void sendsAfterTheCommitOnAnotherThreadSoTheConnectionIsReleasedFirst() {
 		List<Runnable> queued = new ArrayList<>();
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
-				queued::add);
+				queued::add, List.of());
 		TransactionSynchronizationManager.initSynchronization();
 		try {
 			mailService.sendAfterCommit("mentor@tekno.com", "Konu", "Metin");
@@ -65,7 +65,7 @@ class MailServiceTest {
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
 				task -> {
 					throw new java.util.concurrent.RejectedExecutionException("closed");
-				});
+				}, List.of());
 		TransactionSynchronizationManager.initSynchronization();
 		try {
 			mailService.sendAfterCommit("mentor@tekno.com", "Konu", "Metin");
@@ -79,7 +79,7 @@ class MailServiceTest {
 
 	@Test
 	void sendsNothingWithoutASenderAddress() {
-		MailService mailService = new MailService(transport, "", "https://menton.com.tr", Runnable::run);
+		MailService mailService = new MailService(transport, "", "https://menton.com.tr", Runnable::run, List.of());
 
 		mailService.sendAfterCommit("mentor@tekno.com", "Konu", "Metin");
 
@@ -89,7 +89,7 @@ class MailServiceTest {
 	@Test
 	void sendsNothingWithoutARecipient() {
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
-				Runnable::run);
+				Runnable::run, List.of());
 
 		mailService.sendAfterCommit(" ", "Konu", "Metin");
 
@@ -99,7 +99,7 @@ class MailServiceTest {
 	@Test
 	void keepsGoingWhenSesRejectsTheEmail() {
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
-				Runnable::run);
+				Runnable::run, List.of());
 		when(sesClient.sendEmail(any(SendEmailRequest.class)))
 				.thenThrow(SesV2Exception.builder().message("Email address is not verified.").build());
 
@@ -110,20 +110,21 @@ class MailServiceTest {
 	@Test
 	void sendNowSaysWhetherSesAcceptedTheEmail() {
 		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
-				Runnable::run);
+				Runnable::run, List.of());
 		assertThat(mailService.sendNow("lead@team.co", "Konu", "Metin")).isTrue();
 
 		when(sesClient.sendEmail(any(SendEmailRequest.class)))
 				.thenThrow(SesV2Exception.builder().message("Email address is not verified.").build());
 		assertThat(mailService.sendNow("lead@team.co", "Konu", "Metin")).isFalse();
-		assertThat(new MailService(transport, "", "https://menton.com.tr", Runnable::run).sendNow("lead@team.co",
+		assertThat(new MailService(transport, "", "https://menton.com.tr", Runnable::run, List.of()).sendNow(
+				"lead@team.co",
 				"Konu", "Metin"))
 				.isFalse();
 	}
 
 	@Test
 	void buildsLinksWithoutADoubleSlash() {
-		MailService mailService = new MailService(transport, "", "https://menton.com.tr/", Runnable::run);
+		MailService mailService = new MailService(transport, "", "https://menton.com.tr/", Runnable::run, List.of());
 
 		assertThat(mailService.link("/mentor-dashboard")).isEqualTo("https://menton.com.tr/mentor-dashboard");
 	}
@@ -131,7 +132,7 @@ class MailServiceTest {
 	@Test
 	void sendsNothingWhenMailIsSwitchedOff() {
 		MailService mailService = new MailService(new DisabledMailTransport(), "noreply@example.test",
-				"https://menton.example.test", Runnable::run);
+				"https://menton.example.test", Runnable::run, List.of());
 
 		assertThat(mailService.isConfigured()).isFalse();
 		assertThat(mailService.sendNow("student@example.test", "Konu", "Metin")).isFalse();
@@ -142,9 +143,22 @@ class MailServiceTest {
 	@Test
 	void theLogTransportWorksWithoutASenderAddress() {
 		MailService mailService = new MailService(new LogMailTransport(), "", "https://menton.example.test",
-				Runnable::run);
+				Runnable::run, List.of());
 
 		assertThat(mailService.isConfigured()).isTrue();
 		assertThat(mailService.sendNow("student@example.test", "Konu", "Metin")).isTrue();
+	}
+
+	@Test
+	void neverMailsASkippedDomainAndSaysItIsDone() {
+		MailService mailService = new MailService(transport, "noreply@menton.com.tr", "https://menton.com.tr",
+				Runnable::run, List.of(" Hocam-Test.metu.edu.tr ", ""));
+
+		assertThat(mailService.reaches("ogrenci@hocam-test.metu.edu.tr")).isFalse();
+		assertThat(mailService.sendNow("ogrenci@HOCAM-TEST.metu.edu.tr", "Konu", "Metin")).isTrue();
+		verify(sesClient, never()).sendEmail(any(SendEmailRequest.class));
+
+		assertThat(mailService.reaches("ogrenci@metu.edu.tr")).isTrue();
+		assertThat(mailService.reaches(" ")).isFalse();
 	}
 }

@@ -38,5 +38,5 @@ public interface OfficeHoursMailOutboxRepository extends JpaRepository<OfficeHou
 	@Transactional
 	@Modifying
 	@Query("delete from OfficeHoursMailOutbox m where m.id = :id")
-	int deleteSent(@Param("id") UUID id);
+	int remove(@Param("id") UUID id);
 }

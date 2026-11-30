@@ -67,22 +67,24 @@ public class IskurTeamChangeService {
 	private final IskurTeamChangeRequestRepository requests;
 	private final AppUserRepository users;
 	private final NotificationService notifications;
+	private final IskurTeamAnnouncementService announcements;
 	private final Clock clock;
 
 	@Autowired
 	public IskurTeamChangeService(IskurInternService interns, CoordinatorProgramService coordinatorProgramService,
 			ProgramRepository programs, ProgramCoordinatorRepository programCoordinators,
 			IskurPlacementRepository placements, IskurTeamRepository teams, IskurUnitRepository units,
-			IskurTeamChangeRequestRepository requests, AppUserRepository users, NotificationService notifications) {
+			IskurTeamChangeRequestRepository requests, AppUserRepository users, NotificationService notifications,
+			IskurTeamAnnouncementService announcements) {
 		this(interns, coordinatorProgramService, programs, programCoordinators, placements, teams, units, requests,
-				users, notifications, Clock.systemUTC());
+				users, notifications, announcements, Clock.systemUTC());
 	}
 
 	IskurTeamChangeService(IskurInternService interns, CoordinatorProgramService coordinatorProgramService,
 			ProgramRepository programs, ProgramCoordinatorRepository programCoordinators,
 			IskurPlacementRepository placements, IskurTeamRepository teams, IskurUnitRepository units,
 			IskurTeamChangeRequestRepository requests, AppUserRepository users, NotificationService notifications,
-			Clock clock) {
+			IskurTeamAnnouncementService announcements, Clock clock) {
 		this.interns = interns;
 		this.coordinatorProgramService = coordinatorProgramService;
 		this.programs = programs;
@@ -93,6 +95,7 @@ public class IskurTeamChangeService {
 		this.requests = requests;
 		this.users = users;
 		this.notifications = notifications;
+		this.announcements = announcements;
 		this.clock = clock;
 	}
 
@@ -190,6 +193,7 @@ public class IskurTeamChangeService {
 		users.findById(event.userId()).ifPresent(intern -> notifications.create(intern, NotificationCategory.GENERAL,
 				Texts.get(intern, "notification.iskurTeamChangeMoved.title"),
 				Texts.get(intern, "notification.iskurTeamChangeMoved.body", teamName), "/student"));
+		announcements.toldByTeamChange(event.programId(), event.userId(), teamId, now);
 	}
 
 	private boolean mayAsk(Program program, @Nullable IskurPlacement placement) {

@@ -431,6 +431,10 @@ class UserDataEraser {
 		// A team change request and its reason are the intern's; who answered it is only a reference.
 		update("delete from IskurTeamChangeRequest r where r.userId = :id", "id", id);
 		update("update IskurTeamChangeRequest r set r.decidedBy = null where r.decidedBy = :id", "id", id);
+		// Which team the intern was told about is theirs, and so is an e-mail still waiting for them.
+		update("delete from IskurTeamAnnouncement a where a.userId = :id", "id", id);
+		update("update IskurTeamAnnouncement a set a.announcedBy = null where a.announcedBy = :id", "id", id);
+		update("delete from OfficeHoursMailOutbox m where lower(m.toAddress) = :email", "email", email);
 		// An assessment statement and its text are the intern's; who decided it is only a reference.
 		update("delete from IskurAssessmentStatement s where s.userId = :id", "id", id);
 		update("update IskurAssessmentStatement s set s.decidedBy = null where s.decidedBy = :id", "id", id);
