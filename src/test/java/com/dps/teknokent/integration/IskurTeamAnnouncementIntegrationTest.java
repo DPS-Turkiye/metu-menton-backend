@@ -298,12 +298,11 @@ class IskurTeamAnnouncementIntegrationTest {
 		place(ayse, media, IskurTeamRole.MEMBER, null);
 		announce("{}").andExpect(status().isOk());
 		when(transport.send(any(), any(), any(), any())).thenReturn(false);
-		Instant now = Instant.now().plusNanos(1);
+		Instant now = Instant.now();
 		for (int attempt = 1; attempt <= 6; attempt++) {
 			workspace().andExpect(jsonPath("$..people[0].announcement.mail").value("WAITING"));
-			// Read from the database, as the job does: it keeps fewer digits of a time than a Linux clock gives, and
-			// the
-			// claim compares them.
+			// As the job reads it: the database keeps fewer digits of a time than a Linux clock, and the claim
+			// compares.
 			entityManager.flush();
 			entityManager.clear();
 			now = now.plus(Duration.ofHours(4));
