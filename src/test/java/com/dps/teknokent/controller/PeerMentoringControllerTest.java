@@ -39,7 +39,9 @@ import com.dps.teknokent.dto.responses.MentorAvailabilityRuleResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerExperienceCardResponse;
 import com.dps.teknokent.dto.responses.PeerMenteeProfileResponse;
+import com.dps.teknokent.dto.responses.PeerMentorCardResponse;
 import com.dps.teknokent.dto.responses.PeerMentorDetailResponse;
+import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileDraftResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.exception.ResourceNotFoundException;
@@ -270,5 +272,49 @@ class PeerMentoringControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].category").value("CAREER_INTERNSHIP"))
 				.andExpect(jsonPath("$[0].mentorCount").value(3));
+	}
+
+	@Test
+	void aMatchIsForTheSignedInStudentWhateverTheRequestNames() throws Exception {
+		when(peerMentoringService.match(ACTOR, PeerTopicCategory.CAREER_INTERNSHIP, List.of("cv", "interview"), true))
+				.thenReturn(new PeerMentorMatchResponse(1, List.of(new PeerMentorMatchResponse.Match(
+						new PeerMentorCardResponse(MENTOR, "Zeynep Demir", "Psikoloji", 4,
+								List.of(PeerTopicCategory.CAREER_INTERNSHIP), "CV ve staj", List.of(), false, true,
+								List.of(), true),
+						List.of("cv"), PeerTopicLevel.ADVANCED)),
+						List.of(new PeerCategoryCountResponse(PeerTopicCategory.INTERNATIONAL, 2))));
+
+		mockMvc.perform(get("/api/peer-mentoring/match")
+				.param("actorId", MENTOR.toString())
+				.param("category", "CAREER_INTERNSHIP")
+				.param("subTopics", "cv,interview")
+				.param("thisWeek", "true")
+				.with(signedInAs(ACTOR)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.total").value(1))
+				.andExpect(jsonPath("$.mentors[0].mentor.mentorId").value(MENTOR.toString()))
+				.andExpect(jsonPath("$.mentors[0].mentor.email").doesNotExist())
+				.andExpect(jsonPath("$.mentors[0].load").doesNotExist())
+				.andExpect(jsonPath("$.mentors[0].subTopics[0]").value("cv"))
+				.andExpect(jsonPath("$.mentors[0].level").value("ADVANCED"))
+				.andExpect(jsonPath("$.otherTopics[0].category").value("INTERNATIONAL"));
+	}
+
+	@Test
+	void aMatchNeedsASessionAndAKnownTopic() throws Exception {
+		mockMvc.perform(get("/api/peer-mentoring/match").param("category", "CAREER_INTERNSHIP"))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/peer-mentoring/match").with(signedInAs(ACTOR))).andExpect(status().isBadRequest());
+		mockMvc.perform(get("/api/peer-mentoring/match").param("category", "FINTECH").with(signedInAs(ACTOR)))
+				.andExpect(status().isBadRequest());
+		verifyNoInteractions(peerMentoringService);
+	}
+
+	@Test
+	void aMatchWithoutSubTopicsOrHurryAsksForTheTopicAlone() throws Exception {
+		mockMvc.perform(get("/api/peer-mentoring/match").param("category", "CAMPUS_LIFE").with(signedInAs(ACTOR)))
+				.andExpect(status().isOk());
+
+		verify(peerMentoringService).match(ACTOR, PeerTopicCategory.CAMPUS_LIFE, List.of(), false);
 	}
 }
