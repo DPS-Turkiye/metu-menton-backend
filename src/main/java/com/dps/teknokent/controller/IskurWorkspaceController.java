@@ -14,12 +14,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.dps.teknokent.dto.requests.ActorRequest;
+import com.dps.teknokent.dto.requests.IskurAnnounceRequest;
 import com.dps.teknokent.dto.requests.IskurFinalizeRequest;
 import com.dps.teknokent.dto.requests.IskurPlacementRequest;
 import com.dps.teknokent.dto.requests.IskurTeamRequest;
 import com.dps.teknokent.dto.requests.IskurUnitRequest;
 import com.dps.teknokent.dto.responses.IskurWorkspaceResponse;
 import com.dps.teknokent.security.CurrentActor;
+import com.dps.teknokent.service.IskurTeamAnnouncementService;
 import com.dps.teknokent.service.IskurWorkspaceService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,6 +39,7 @@ import lombok.RequiredArgsConstructor;
 public class IskurWorkspaceController {
 
 	private final IskurWorkspaceService iskurWorkspaceService;
+	private final IskurTeamAnnouncementService iskurTeamAnnouncementService;
 
 	@GetMapping("/workspace")
 	public IskurWorkspaceResponse workspace(@PathVariable UUID programId,
@@ -103,5 +106,11 @@ public class IskurWorkspaceController {
 	public IskurWorkspaceResponse finalizePlacements(@PathVariable UUID programId,
 			@Valid @RequestBody IskurFinalizeRequest request) {
 		return iskurWorkspaceService.finalizePlacements(CurrentActor.resolve(request.actorId()), programId, request);
+	}
+
+	@PostMapping("/placements/announce")
+	public IskurWorkspaceResponse announce(@PathVariable UUID programId,
+			@Valid @RequestBody IskurAnnounceRequest request) {
+		return iskurTeamAnnouncementService.announce(CurrentActor.resolve(request.actorId()), programId, request);
 	}
 }
