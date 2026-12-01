@@ -19,6 +19,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import com.dps.teknokent.entity.OfficeHoursMailOutbox;
 import com.dps.teknokent.repository.OfficeHoursMailOutboxRepository;
@@ -32,12 +33,15 @@ class OfficeHoursMailOutboxServiceTest {
 	private OfficeHoursMailOutboxRepository outboxRepository;
 	@Mock
 	private MailService mailService;
+	@Mock
+	private ApplicationEventPublisher events;
 
 	private OfficeHoursMailOutboxService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new OfficeHoursMailOutboxService(outboxRepository, mailService, Clock.fixed(NOW, ZoneOffset.UTC));
+		service = new OfficeHoursMailOutboxService(outboxRepository, mailService, events,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private static OfficeHoursMailOutbox queued(int attempts) {
@@ -63,19 +67,20 @@ class OfficeHoursMailOutboxServiceTest {
 
 	@Test
 	void queuesAMailToBeSentNowAndQueuesNothingWithMailSwitchedOff() {
-		when(mailService.isConfigured()).thenReturn(true);
-		service.enqueue("ayse@metu.edu.tr", "Konu", "Gövde");
+		when(mailService.reaches("ayse@metu.edu.tr")).thenReturn(true);
+		UUID id = service.enqueue("ayse@metu.edu.tr", "Konu", "Gövde");
 
 		ArgumentCaptor<OfficeHoursMailOutbox> saved = ArgumentCaptor.forClass(OfficeHoursMailOutbox.class);
 		verify(outboxRepository).save(saved.capture());
+		assertThat(saved.getValue().getId()).isEqualTo(id);
 		assertThat(saved.getValue().getToAddress()).isEqualTo("ayse@metu.edu.tr");
 		assertThat(saved.getValue().getNextAttemptAt()).isEqualTo(NOW);
 		assertThat(saved.getValue().getAttempts()).isZero();
 		// Nothing goes to SES here: the mail waits for the change to commit.
 		verify(mailService, never()).sendNow(any(), any(), any());
 
-		when(mailService.isConfigured()).thenReturn(false);
-		service.enqueue("ayse@metu.edu.tr", "Konu", "Gövde");
+		when(mailService.reaches("ayse@metu.edu.tr")).thenReturn(false);
+		assertThat(service.enqueue("ayse@metu.edu.tr", "Konu", "Gövde")).isNull();
 		verify(outboxRepository).save(any());
 	}
 
@@ -88,7 +93,7 @@ class OfficeHoursMailOutboxServiceTest {
 
 		assertThat(service.deliverDue(NOW)).isEqualTo(1);
 
-		verify(outboxRepository).deleteSent(mail.getId());
+		verify(outboxRepository).remove(mail.getId());
 		verify(outboxRepository, never()).retryAt(any(), any());
 	}
 
@@ -105,7 +110,7 @@ class OfficeHoursMailOutboxServiceTest {
 
 		verify(outboxRepository).retryAt(first.getId(), NOW.plus(OfficeHoursMailOutboxService.BACKOFF.get(0)));
 		verify(outboxRepository).retryAt(third.getId(), NOW.plus(OfficeHoursMailOutboxService.BACKOFF.get(2)));
-		verify(outboxRepository, never()).deleteSent(any());
+		verify(outboxRepository, never()).remove(any());
 	}
 
 	@Test
@@ -117,8 +122,18 @@ class OfficeHoursMailOutboxServiceTest {
 
 		service.deliverDue(NOW);
 
-		verify(outboxRepository).deleteSent(mail.getId());
+		verify(events).publishEvent(new MailDroppedEvent(mail.getId()));
+		verify(outboxRepository).remove(mail.getId());
 		verify(outboxRepository, never()).retryAt(any(), any());
+	}
+
+	@Test
+	void takesAWaitingMailBackButNotOneThatIsGone() {
+		UUID waiting = UUID.randomUUID();
+		when(outboxRepository.remove(waiting)).thenReturn(1);
+
+		assertThat(service.cancel(waiting)).isTrue();
+		assertThat(service.cancel(UUID.randomUUID())).isFalse();
 	}
 
 	@Test
@@ -130,6 +145,6 @@ class OfficeHoursMailOutboxServiceTest {
 		service.deliverDue(NOW);
 
 		verifyNoInteractions(mailService);
-		verify(outboxRepository, never()).deleteSent(any());
+		verify(outboxRepository, never()).remove(any());
 	}
 }

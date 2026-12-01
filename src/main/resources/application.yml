@@ -179,6 +179,8 @@ app:
     access-key-id: ${AWS_ACCESS_KEY_ID:}
     secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
     from: ${MAIL_FROM:}
+    # Test accounts' domains: their addresses do not exist, so a mail to them would only bounce.
+    skip-domains: ${MAIL_SKIP_DOMAINS:hocam-test.metu.edu.tr}
     public-url: ${APP_PUBLIC_URL:https://menton.com.tr}
   realtime:
     token-secret: ${REALTIME_TOKEN_SECRET:}

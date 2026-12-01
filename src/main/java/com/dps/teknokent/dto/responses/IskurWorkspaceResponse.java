@@ -6,6 +6,8 @@ import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 
+import com.dps.teknokent.domain.IskurAnnouncementMail;
+import com.dps.teknokent.domain.IskurAnnouncementState;
 import com.dps.teknokent.domain.IskurPlacementStatus;
 import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWarning;
@@ -20,7 +22,8 @@ public record IskurWorkspaceResponse(
 		List<Unit> units,
 		List<Person> pool,
 		List<Coordinator> coordinators,
-		Counts counts) {
+		Counts counts,
+		boolean mailOn) {
 
 	public record Unit(UUID id, String name, int sortOrder, @Nullable Coordinator coordinator, List<Team> teams) {
 	}
@@ -47,7 +50,12 @@ public record IskurWorkspaceResponse(
 			@Nullable Integer weeklyDays,
 			@Nullable IskurWeeklySplit split,
 			List<IskurWarning> warnings,
-			@Nullable Instant finalizedAt) {
+			@Nullable Instant finalizedAt,
+			@Nullable Announcement announcement) {
+	}
+
+	/** Whether the person was told about this team, and when they were last told about any. */
+	public record Announcement(IskurAnnouncementState state, @Nullable Instant toldAt, IskurAnnouncementMail mail) {
 	}
 
 	public record Coordinator(UUID userId, String fullName) {
