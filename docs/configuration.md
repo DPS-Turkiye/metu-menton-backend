@@ -42,6 +42,7 @@ transport, chosen at start-up. A failed send is logged and never fails the reque
 |---|---|
 | `APP_MAIL_TRANSPORT` | `ses` (the default; empty means `ses` too), `smtp`, `log` or `off`. Anything else stops the start-up. |
 | `MAIL_FROM` | The sender address. With `ses`, empty sends no e-mail. With `smtp` it is required. |
+| `MAIL_SKIP_DOMAINS` | Comma-separated domains that never get mail, exact match. The default is the test accounts' `hocam-test.metu.edu.tr`, whose made-up addresses would only bounce. |
 | `SMTP_HOST` | The mail server, a host name or IP address alone. Required with `smtp`. |
 | `SMTP_PORT` | When empty: `587`, or `465` with `SMTP_TLS=implicit`. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | The login; set both, or neither for a server that accepts this machine without one. A login needs `SMTP_STARTTLS=required` or `SMTP_TLS=implicit`. The password is never logged. |

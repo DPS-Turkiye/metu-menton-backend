@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import com.dps.teknokent.entity.OfficeHoursMailOutbox;
@@ -15,8 +17,9 @@ import com.dps.teknokent.repository.OfficeHoursMailOutboxRepository;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Office-hours e-mails go through a table instead of straight to SES, so a send that fails is tried again rather
- * than lost (FR-OH-17). A mail is queued in the same transaction as the change it reports, so a change that rolls
+ * Office-hours e-mails (FR-OH-17) and the İŞKUR team announcements go through a table instead of straight to the mail
+ * server, so a send that fails is tried again rather than lost. A mail is queued in the same transaction as the change
+ * it reports, so a change that rolls
  * back sends nothing; the scheduler then sends what is due, at most a minute later.
  */
 @Slf4j
@@ -33,24 +36,30 @@ public class OfficeHoursMailOutboxService {
 
 	private final OfficeHoursMailOutboxRepository outboxRepository;
 	private final MailService mailService;
+	private final ApplicationEventPublisher events;
 	private final Clock clock;
 
 	@Autowired
-	public OfficeHoursMailOutboxService(OfficeHoursMailOutboxRepository outboxRepository, MailService mailService) {
-		this(outboxRepository, mailService, Clock.systemUTC());
+	public OfficeHoursMailOutboxService(OfficeHoursMailOutboxRepository outboxRepository, MailService mailService,
+			ApplicationEventPublisher events) {
+		this(outboxRepository, mailService, events, Clock.systemUTC());
 	}
 
 	OfficeHoursMailOutboxService(OfficeHoursMailOutboxRepository outboxRepository, MailService mailService,
-			Clock clock) {
+			ApplicationEventPublisher events, Clock clock) {
 		this.outboxRepository = outboxRepository;
 		this.mailService = mailService;
+		this.events = events;
 		this.clock = clock;
 	}
 
-	/** Queues a mail in the caller's transaction; nothing when mail is switched off, as nothing could send it. */
-	public void enqueue(String to, String subject, String body) {
-		if (!mailService.isConfigured()) {
-			return;
+	/**
+	 * Queues a mail in the caller's transaction and answers its id; null and nothing queued when mail is switched off
+	 * or the address is one mail never goes to, as nothing could send it.
+	 */
+	public @Nullable UUID enqueue(String to, String subject, String body) {
+		if (!mailService.reaches(to)) {
+			return null;
 		}
 		Instant now = clock.instant();
 		OfficeHoursMailOutbox mail = new OfficeHoursMailOutbox();
@@ -61,6 +70,12 @@ public class OfficeHoursMailOutboxService {
 		mail.setNextAttemptAt(now);
 		mail.setCreatedAt(now);
 		outboxRepository.save(mail);
+		return mail.getId();
+	}
+
+	/** Takes a mail back before it goes; false when it has already been sent or given up on. */
+	public boolean cancel(UUID mailId) {
+		return outboxRepository.remove(mailId) == 1;
 	}
 
 	/**
@@ -76,14 +91,15 @@ public class OfficeHoursMailOutboxService {
 			}
 			int attempt = mail.getAttempts() + 1;
 			if (mailService.sendNow(mail.getToAddress(), mail.getSubject(), mail.getBody())) {
-				outboxRepository.deleteSent(mail.getId());
+				outboxRepository.remove(mail.getId());
 				sent++;
 				continue;
 			}
 			if (attempt >= MAX_ATTEMPTS) {
-				// The address stays out of the log; the id is enough to match it with SES's own records.
-				log.warn("Office hours mail {} dropped after {} failed attempts", mail.getId(), attempt);
-				outboxRepository.deleteSent(mail.getId());
+				// The address stays out of the log; the id is enough to find what it belongs to.
+				log.warn("Mail {} dropped after {} failed attempts", mail.getId(), attempt);
+				events.publishEvent(new MailDroppedEvent(mail.getId()));
+				outboxRepository.remove(mail.getId());
 				continue;
 			}
 			outboxRepository.retryAt(mail.getId(), now.plus(BACKOFF.get(attempt - 1)));

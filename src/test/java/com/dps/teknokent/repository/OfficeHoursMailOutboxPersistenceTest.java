@@ -54,7 +54,7 @@ class OfficeHoursMailOutboxPersistenceTest {
 		assertThat(claimed.getNextAttemptAt()).isEqualTo(lease);
 		assertThat(outbox.findTop50ByNextAttemptAtLessThanEqualOrderByNextAttemptAtAsc(NOW)).isEmpty();
 
-		assertThat(outbox.deleteSent(due.getId())).isEqualTo(1);
+		assertThat(outbox.remove(due.getId())).isEqualTo(1);
 		entityManager.clear();
 		assertThat(outbox.findById(due.getId())).isEmpty();
 	}

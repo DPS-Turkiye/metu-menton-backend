@@ -36,6 +36,7 @@ import com.dps.teknokent.entity.Mentorship;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.Notification;
+import com.dps.teknokent.entity.OfficeHoursMailOutbox;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.PeerDailyReport;
 import com.dps.teknokent.entity.PeerMeetingReport;
@@ -87,6 +88,8 @@ class UserDataEraser {
 	/** The widths of notification.title and notification.body. */
 	private static final int TITLE_LENGTH = 160;
 	private static final int BODY_LENGTH = 500;
+	/** The width of office_hours_mail_outbox.subject. */
+	private static final int SUBJECT_LENGTH = 500;
 
 	private final EntityManager entityManager;
 	private final AppUserRepository appUserRepository;
@@ -431,6 +434,10 @@ class UserDataEraser {
 		// A team change request and its reason are the intern's; who answered it is only a reference.
 		update("delete from IskurTeamChangeRequest r where r.userId = :id", "id", id);
 		update("update IskurTeamChangeRequest r set r.decidedBy = null where r.decidedBy = :id", "id", id);
+		// Which team the intern was told about is theirs, and so is an e-mail still waiting for them.
+		update("delete from IskurTeamAnnouncement a where a.userId = :id", "id", id);
+		update("update IskurTeamAnnouncement a set a.announcedBy = null where a.announcedBy = :id", "id", id);
+		update("delete from OfficeHoursMailOutbox m where lower(m.toAddress) = :email", "email", email);
 		// An assessment statement and its text are the intern's; who decided it is only a reference.
 		update("delete from IskurAssessmentStatement s where s.userId = :id", "id", id);
 		update("update IskurAssessmentStatement s set s.decidedBy = null where s.decidedBy = :id", "id", id);
@@ -505,6 +512,27 @@ class UserDataEraser {
 		for (Notification notification : naming) {
 			notification.setTitle(fit(replaceName(wholeName, notification.getTitle()), TITLE_LENGTH));
 			notification.setBody(fit(replaceName(wholeName, notification.getBody()), BODY_LENGTH));
+		}
+		replaceNameInWaitingMails(name, wholeName);
+	}
+
+	/**
+	 * An e-mail still waiting for someone else (a member's leader, an Office Hours step) must not name the person once
+	 * they are gone. Only its text is written, not the entity: the mail job may be claiming the same row right now.
+	 */
+	private void replaceNameInWaitingMails(String name, Pattern wholeName) {
+		List<OfficeHoursMailOutbox> naming = entityManager.createQuery(
+				"select m from OfficeHoursMailOutbox m where locate(:name, m.subject) > 0 or locate(:name, m.body) > 0",
+				OfficeHoursMailOutbox.class)
+				.setParameter("name", name)
+				.getResultList();
+		for (OfficeHoursMailOutbox mail : naming) {
+			entityManager.createQuery(
+					"update OfficeHoursMailOutbox m set m.subject = :subject, m.body = :body where m.id = :id")
+					.setParameter("subject", fit(replaceName(wholeName, mail.getSubject()), SUBJECT_LENGTH))
+					.setParameter("body", replaceName(wholeName, mail.getBody()))
+					.setParameter("id", mail.getId())
+					.executeUpdate();
 		}
 	}
 
