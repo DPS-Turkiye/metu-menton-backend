@@ -279,7 +279,8 @@ class PeerMentoringControllerTest {
 		when(peerMentoringService.match(ACTOR, PeerTopicCategory.CAREER_INTERNSHIP, List.of("cv", "interview"), true))
 				.thenReturn(new PeerMentorMatchResponse(1, List.of(new PeerMentorMatchResponse.Match(
 						new PeerMentorCardResponse(MENTOR, "Zeynep Demir", "Psikoloji", 4,
-								List.of(PeerTopicCategory.CAREER_INTERNSHIP), "CV ve staj", List.of(), false, true,
+								List.of(PeerTopicCategory.CAREER_INTERNSHIP), List.of("cv"), "CV ve staj", List.of(),
+								false, true,
 								List.of(), true),
 						List.of("cv"), PeerTopicLevel.ADVANCED)),
 						List.of(new PeerCategoryCountResponse(PeerTopicCategory.INTERNATIONAL, 2))));

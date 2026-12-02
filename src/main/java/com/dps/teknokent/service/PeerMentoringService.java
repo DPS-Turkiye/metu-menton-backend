@@ -635,7 +635,8 @@ public class PeerMentoringService {
 		List<String> reasons = sameDepartment(department, studentDepartment)
 				? List.of(Texts.forRequest("peer.reason.sameDepartment"))
 				: List.of();
-		return new PeerMentorCardResponse(profile.id(), profile.fullName(), department, classYear, categories, helpWith,
+		return new PeerMentorCardResponse(profile.id(), profile.fullName(), department, classYear, categories,
+				profile.offerings() == null ? List.of() : List.copyOf(profile.offerings()), helpWith,
 				reasons, isFull(profile), acceptingRequests, badgeService.publicOf(profile.id()), availableThisWeek);
 	}
 
