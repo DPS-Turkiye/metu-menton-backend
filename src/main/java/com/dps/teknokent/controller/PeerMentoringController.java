@@ -26,6 +26,7 @@ import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerMenteeProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentorCardResponse;
 import com.dps.teknokent.dto.responses.PeerMentorDetailResponse;
+import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileDraftResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
@@ -60,6 +61,15 @@ public class PeerMentoringController {
 			@RequestParam(required = false) String subTopic,
 			@RequestParam(defaultValue = "false") boolean availableThisWeek) {
 		return peerMentoringService.mentors(CurrentActor.resolve(actorId), category, q, subTopic, availableThisWeek);
+	}
+
+	/** "Bana uygun mentoru bul": up to five mentors for one topic, best first; nothing is stored. */
+	@GetMapping("/match")
+	public PeerMentorMatchResponse match(
+			@RequestParam PeerTopicCategory category,
+			@RequestParam(defaultValue = "") List<String> subTopics,
+			@RequestParam(defaultValue = "false") boolean thisWeek) {
+		return peerMentoringService.match(CurrentActor.requireSignedIn(), category, subTopics, thisWeek);
 	}
 
 	/** One peer mentor of the student's program, for their profile page; 404 for anyone the directory doesn't list. */

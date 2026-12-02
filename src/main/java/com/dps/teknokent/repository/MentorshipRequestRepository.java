@@ -64,6 +64,13 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	List<ProgramTally> countByProgramIdInAndStatusIn(@Param("programIds") Collection<UUID> programIds,
 			@Param("statuses") Collection<MentorshipRequestStatus> statuses);
 
+	@Query("""
+			select request.mentor.id as mentorId, count(request) as total from MentorshipRequest request
+			where request.mentor.id in :mentorIds and request.status in :statuses
+			group by request.mentor.id""")
+	List<MentorCount> countByMentorIdInAndStatusIn(@Param("mentorIds") Collection<UUID> mentorIds,
+			@Param("statuses") Collection<MentorshipRequestStatus> statuses);
+
 	long countByProgramIdAndStatusIn(UUID programId, Collection<MentorshipRequestStatus> statuses);
 
 	long countByProgramIdAndMentorIdAndStatusIn(UUID programId, UUID mentorId,

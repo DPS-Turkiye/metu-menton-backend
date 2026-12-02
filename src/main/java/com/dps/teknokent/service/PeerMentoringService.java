@@ -4,8 +4,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +46,7 @@ import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerExperienceCardResponse;
 import com.dps.teknokent.dto.responses.PeerMentorCardResponse;
 import com.dps.teknokent.dto.responses.PeerMentorDetailResponse;
+import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.entity.AppUser;
@@ -60,6 +63,7 @@ import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
+import com.dps.teknokent.repository.MentorCount;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.PeerMentorDraftRepository;
@@ -85,6 +89,8 @@ public class PeerMentoringService {
 	private static final Locale TR = Locale.forLanguageTag("tr");
 	/** "Bu hafta müsait": a free slot within the next seven days. */
 	static final Duration THIS_WEEK = Duration.ofDays(7);
+	/** How many mentors "Bana uygun mentoru bul" offers. */
+	static final int MATCH_LIMIT = 5;
 	private static final Pattern WEB_LINK = Pattern.compile("^https?://\\S+$", Pattern.CASE_INSENSITIVE);
 
 	private final DomainLookupService domainLookupService;
@@ -136,6 +142,103 @@ public class PeerMentoringService {
 	}
 
 	/**
+	 * "Bana uygun mentoru bul": the mentors of the student's program who offer this topic and whom the student could
+	 * ask now, best first. Nothing is stored, and a mentor who does not offer the topic never fills up a short list.
+	 */
+	@Transactional(readOnly = true)
+	public PeerMentorMatchResponse match(UUID actorId, PeerTopicCategory category, Collection<String> subTopics,
+			boolean thisWeek) {
+		AppUser student = requireStudent(actorId);
+		Set<PeerTopicCategory> active = activeForStudent(student);
+		List<MentorProfileResponse> askable = askableBy(student);
+		List<Candidate> ranked = rank(candidates(student, askable, active, category, subTopics), thisWeek);
+		Map<PeerTopicCategory, Integer> counts = countByCategory(askable, active);
+		return new PeerMentorMatchResponse(ranked.size(),
+				ranked.stream().limit(MATCH_LIMIT).map(Candidate::match).toList(),
+				counts.entrySet().stream()
+						.filter(entry -> entry.getKey() != category)
+						.map(entry -> new PeerCategoryCountResponse(entry.getKey(), entry.getValue()))
+						.toList());
+	}
+
+	/**
+	 * The mentors a request from this student would go through to now: taking requests, with a place left, and
+	 * neither asked already nor mentoring the student.
+	 */
+	private List<MentorProfileResponse> askableBy(AppUser student) {
+		List<MentorProfileResponse> mentors = peerMentorsFor(student, null);
+		Set<UUID> paused = notAccepting(mentors);
+		Set<UUID> asked = mentorshipRequestRepository.findByRequesterIdOrderByCreatedAtDesc(student.getId()).stream()
+				.filter(request -> request.getStatus().isOpen()
+						|| request.getStatus() == MentorshipRequestStatus.ACCEPTED)
+				.map(request -> request.getMentor().getId())
+				.collect(Collectors.toSet());
+		return mentors.stream()
+				.filter(profile -> !isFull(profile) && !paused.contains(profile.id()) && !asked.contains(profile.id()))
+				.toList();
+	}
+
+	private List<Candidate> candidates(AppUser student, List<MentorProfileResponse> askable,
+			Set<PeerTopicCategory> active, PeerTopicCategory category, Collection<String> subTopics) {
+		List<MentorProfileResponse> offering = askable.stream()
+				.filter(profile -> offeredCategories(profile.specialties(), active).contains(category))
+				.toList();
+		if (offering.isEmpty()) {
+			return List.of();
+		}
+		List<UUID> ids = offering.stream().map(MentorProfileResponse::id).toList();
+		List<String> wanted = cleaned(subTopics);
+		String department = departmentOf(student.getId(), null);
+		Set<UUID> free = freeThisWeek(offering);
+		Map<UUID, PeerTopicLevel> levels = new HashMap<>();
+		mentorProfileRepository.findAllById(ids).forEach(profile -> {
+			PeerTopicLevel level = profile.getCategoryLevels().get(category);
+			if (level != null) {
+				levels.put(profile.getId(), level);
+			}
+		});
+		Map<UUID, Long> waiting = mentorshipRequestRepository.countByMentorIdInAndStatusIn(ids, OPEN).stream()
+				.collect(Collectors.toMap(MentorCount::getMentorId, MentorCount::getTotal));
+		return offering.stream()
+				.map(profile -> {
+					PeerMentorCardResponse card = toCard(profile, department, active, free.contains(profile.id()),
+							true);
+					return new Candidate(
+							new PeerMentorMatchResponse.Match(card,
+									wanted.stream().filter(subTopic -> offers(profile, subTopic)).toList(),
+									levels.get(profile.id())),
+							sameDepartment(card.department(), department),
+							profile.activeMenteeCount() + waiting.getOrDefault(profile.id(), 0L));
+				})
+				.toList();
+	}
+
+	/**
+	 * Most asked sub-topics first; then, when the student is in a hurry, a free hour this week; then the mentor's own
+	 * level in the topic, the same department, and whoever has the fewest mentees and waiting requests, so requests
+	 * spread. The id makes the order total: the same answers always give the same list.
+	 */
+	private static List<Candidate> rank(List<Candidate> candidates, boolean thisWeek) {
+		return candidates.stream()
+				.sorted(Comparator.<Candidate>comparingInt(candidate -> -candidate.match().subTopics().size())
+						.thenComparing(candidate -> !(thisWeek && candidate.card().availableThisWeek()))
+						.thenComparing(candidate -> candidate.match().level(),
+								Comparator.nullsLast(Comparator.reverseOrder()))
+						.thenComparing(candidate -> !candidate.sameDepartment())
+						.thenComparingLong(Candidate::load)
+						.thenComparing(candidate -> candidate.card().mentorId()))
+				.toList();
+	}
+
+	/** A mentor being ranked; the load (mentees and waiting requests) orders the list but is never shown. */
+	private record Candidate(PeerMentorMatchResponse.Match match, boolean sameDepartment, long load) {
+
+		PeerMentorCardResponse card() {
+			return match.mentor();
+		}
+	}
+
+	/**
 	 * One peer mentor's profile page, for a student of the same program: the same mentors the directory lists, so a
 	 * mentor outside the program, the student themselves, or one with no active category is not found.
 	 */
@@ -164,15 +267,20 @@ public class PeerMentoringService {
 	public List<PeerCategoryCountResponse> mentorCounts(UUID actorId) {
 		AppUser student = requireStudent(actorId);
 		Set<PeerTopicCategory> active = activeForStudent(student);
-		Map<PeerTopicCategory, Long> counts = peerMentorsFor(student, null).stream()
-				.flatMap(profile -> offeredCategories(profile.specialties(), active).stream())
-				.collect(Collectors.groupingBy(Function.identity(), () -> new EnumMap<>(PeerTopicCategory.class),
-						Collectors.counting()));
+		Map<PeerTopicCategory, Integer> counts = countByCategory(peerMentorsFor(student, null), active);
 		return active.stream()
 				.sorted()
-				.map(category -> new PeerCategoryCountResponse(category,
-						counts.getOrDefault(category, 0L).intValue()))
+				.map(category -> new PeerCategoryCountResponse(category, counts.getOrDefault(category, 0)))
 				.toList();
+	}
+
+	/** In the board's order; a category nobody offers is left out. */
+	private static Map<PeerTopicCategory, Integer> countByCategory(List<MentorProfileResponse> mentors,
+			Set<PeerTopicCategory> active) {
+		return mentors.stream()
+				.flatMap(profile -> offeredCategories(profile.specialties(), active).stream())
+				.collect(Collectors.groupingBy(Function.identity(), () -> new EnumMap<>(PeerTopicCategory.class),
+						Collectors.summingInt(category -> 1)));
 	}
 
 	/**
@@ -375,7 +483,7 @@ public class PeerMentoringService {
 		return profile.getExperiences().stream().map(PeerExperienceCardResponse::of).toList();
 	}
 
-	private static List<String> cleaned(List<String> values) {
+	private static List<String> cleaned(Collection<String> values) {
 		return values == null ? List.of()
 				: values.stream().map(String::trim).filter(value -> !value.isEmpty())
 						.distinct().toList();
@@ -524,13 +632,20 @@ public class PeerMentoringService {
 		String helpWith = profile.about() != null && !profile.about().isBlank()
 				? profile.about()
 				: String.join(", ", profile.offerings() == null ? List.of() : profile.offerings());
-		List<String> reasons = department != null && department.equalsIgnoreCase(studentDepartment)
+		List<String> reasons = sameDepartment(department, studentDepartment)
 				? List.of(Texts.forRequest("peer.reason.sameDepartment"))
 				: List.of();
-		boolean full = profile.menteeCapacity() != null && profile.activeMenteeCount() >= profile.menteeCapacity();
 		return new PeerMentorCardResponse(profile.id(), profile.fullName(), department, classYear, categories,
 				profile.offerings() == null ? List.of() : List.copyOf(profile.offerings()), helpWith,
-				reasons, full, acceptingRequests, badgeService.publicOf(profile.id()), availableThisWeek);
+				reasons, isFull(profile), acceptingRequests, badgeService.publicOf(profile.id()), availableThisWeek);
+	}
+
+	private static boolean sameDepartment(@Nullable String department, @Nullable String studentDepartment) {
+		return department != null && department.equalsIgnoreCase(studentDepartment);
+	}
+
+	private static boolean isFull(MentorProfileResponse profile) {
+		return profile.menteeCapacity() != null && profile.activeMenteeCount() >= profile.menteeCapacity();
 	}
 
 	private PeerMentoringRequestResponse toResponse(MentorshipRequest request) {

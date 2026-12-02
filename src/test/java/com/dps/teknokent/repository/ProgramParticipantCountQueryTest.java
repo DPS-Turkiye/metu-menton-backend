@@ -113,6 +113,23 @@ class ProgramParticipantCountQueryTest {
 	}
 
 	@Test
+	void countsEachMentorsRequestsInTheGivenStatuses() {
+		Program peer = program();
+		AppUser waiting = request(peer, MentorshipRequestStatus.PENDING);
+		AppUser answered = request(peer, MentorshipRequestStatus.DECLINED);
+		request(peer, MentorshipRequestStatus.PENDING);
+		entityManager.flush();
+
+		List<MentorCount> counted = requests.countByMentorIdInAndStatusIn(List.of(waiting.getId(), answered.getId()),
+				List.of(MentorshipRequestStatus.PENDING, MentorshipRequestStatus.COUNTER_PROPOSED));
+
+		assertThat(counted).singleElement().satisfies(count -> {
+			assertThat(count.getMentorId()).isEqualTo(waiting.getId());
+			assertThat(count.getTotal()).isEqualTo(1L);
+		});
+	}
+
+	@Test
 	void countsActiveAcademiciansAndThoseWithWeeklyHours() {
 		AppUser withHours = user(UserRole.MENTOR, UserAccountStatus.APPROVED, null);
 		academician(withHours, true);
@@ -172,7 +189,7 @@ class ProgramParticipantCountQueryTest {
 		entityManager.persist(award);
 	}
 
-	private void request(Program program, MentorshipRequestStatus status) {
+	private AppUser request(Program program, MentorshipRequestStatus status) {
 		Organization team = new Organization();
 		team.setName("Takım");
 		team.setApprovalStatus(UserAccountStatus.APPROVED);
@@ -181,7 +198,8 @@ class ProgramParticipantCountQueryTest {
 		request.setRequester(user(UserRole.MENTEE, UserAccountStatus.APPROVED, program));
 		request.setOrganization(team);
 		request.setProgram(program);
-		request.setMentor(user(UserRole.MENTEE, UserAccountStatus.APPROVED, program));
+		AppUser mentor = user(UserRole.MENTEE, UserAccountStatus.APPROVED, program);
+		request.setMentor(mentor);
 		request.setRequestedForName("Öğrenci");
 		request.setSupportArea("Kariyer");
 		request.setSummary("Staj");
@@ -192,6 +210,7 @@ class ProgramParticipantCountQueryTest {
 		request.setCreatedAt(NOW);
 		request.setUpdatedAt(NOW);
 		entityManager.persist(request);
+		return mentor;
 	}
 
 	private void academician(@Nullable AppUser user, boolean active) {
