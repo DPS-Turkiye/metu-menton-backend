@@ -145,7 +145,7 @@ class IskurOnboardingIntegrationTest {
 	}
 
 	@Test
-	void theDefaultStructureAsksFigmasSkillsInTwoOfItsUnits() throws Exception {
+	void theDefaultStructureAsksSkillsInEveryUnit() throws Exception {
 		read(mert)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.form.submittedAt").doesNotExist())
@@ -158,7 +158,14 @@ class IskurOnboardingIntegrationTest {
 						"Medya ve Kreatif Üretim", "Dijital Dönüşüm ve Teknoloji")))
 				.andExpect(jsonPath("$.context.units[0].skills[*].name").value(Matchers.contains(
 						"Görsel tasarım", "Video ve fotoğraf", "Sosyal medya", "Web ve UX", "Yazılım ve veri")))
-				.andExpect(jsonPath("$.context.units[1].skills").isEmpty())
+				.andExpect(jsonPath("$.context.units[1].skills[*].name").value(Matchers.contains(
+						"Araştırma ve bilgi toplama", "Veri analizi", "Girişimcilik ve inovasyon",
+						"İş modeli geliştirme", "Stratejik planlama")))
+				.andExpect(jsonPath("$.context.units[2].skills[*].name").value(Matchers.contains(
+						"Etkinlik organizasyonu", "Topluluk iletişimi", "Spor ve sağlıklı yaşam", "Kültür ve sanat",
+						"Gönüllü koordinasyonu")))
+				// One catalogue: unit 3 and unit 4 share the same "Etkinlik organizasyonu", asked once.
+				.andExpect(jsonPath("$.context.units[2].skills[0].id").value(etkiSkills.getFirst().toString()))
 				.andExpect(jsonPath("$.context.units[3].skills.length()").value(4))
 				.andExpect(jsonPath("$.context.documentsEnabled").value(false))
 				.andExpect(jsonPath("$.context.maxIskurDays").value(140))
