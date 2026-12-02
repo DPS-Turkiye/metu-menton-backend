@@ -14,6 +14,8 @@ public record PeerMentorCardResponse(
 		@Nullable String department,
 		Integer classYear,
 		List<PeerTopicCategory> categories,
+		/* Sub-topic ids the mentor offers; Keşfet's search finds them by name. */
+		List<String> subTopics,
 		String helpWith,
 		List<String> recommendationReasons,
 		boolean capacityFull,
