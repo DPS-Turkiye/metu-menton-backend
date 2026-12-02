@@ -32,11 +32,6 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class IskurSkillService {
 
-	/**
-	 * The default structure's units that Figma 03 lists skills for: Kreatif ve Dijital Üretim, Etki ve Organizasyon.
-	 */
-	static final List<Integer> DEFAULT_UNITS_WITH_SKILLS = List.of(1, 4);
-
 	private static final Locale TR = Locale.forLanguageTag("tr");
 
 	private final IskurSkillRepository skills;
@@ -114,12 +109,12 @@ public class IskurSkillService {
 		unitSkills.saveAll(kept);
 	}
 
-	/** The skills Figma 03 gives the default structure's unit number {@code unitNumber}, if it gives any. */
+	/**
+	 * The default skills of the default structure's unit number {@code unitNumber}. Units 1 and 4 are Figma 03's; Figma
+	 * draws units 2 and 3 collapsed, so their lists are our own wording, built from Figma 03b's unit texts.
+	 */
 	@Transactional
 	public void seedDefaultSkills(UUID programId, UUID unitId, int unitNumber) {
-		if (!DEFAULT_UNITS_WITH_SKILLS.contains(unitNumber)) {
-			return;
-		}
 		String names = Texts.get(AppLanguage.TR, "iskur.defaultSkills" + unitNumber);
 		replaceUnitSkills(programId, unitId, List.of(names.split("\\|")));
 	}
