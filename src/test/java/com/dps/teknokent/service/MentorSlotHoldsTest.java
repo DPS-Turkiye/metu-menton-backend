@@ -125,9 +125,13 @@ class MentorSlotHoldsTest {
 	void manyMentorsHeldTimesComeFromOneQueryGroupedByMentor() {
 		UUID other = UUID.randomUUID();
 		UUID idle = UUID.randomUUID();
-		when(requests.findByMentorIdInAndStatusIn(any(), any())).thenReturn(List.of(
-				requestFor(MENTOR_ID, "preferredSlots:2099-03-04T17:00"),
-				requestFor(other, "preferredSlots:2099-03-05T17:00"), requestFor(other, "Merhaba")));
+		Instant holdStart = Instant.now().minus(MentorSlotHolds.HOLD_FOR);
+		when(requests.findByMentorIdInAndStatusInAndCreatedAtAfter(any(), any(), any())).thenAnswer(call -> {
+			Instant since = call.getArgument(2);
+			assertThat(since).isBetween(holdStart, holdStart.plusSeconds(60));
+			return List.of(requestFor(MENTOR_ID, "preferredSlots:2099-03-04T17:00"),
+					requestFor(other, "preferredSlots:2099-03-05T17:00"), requestFor(other, "Merhaba"));
+		});
 
 		assertThat(holds.heldTimes(List.of(MENTOR_ID, other, idle))).containsOnly(
 				Map.entry(MENTOR_ID, Set.of(HELD)), Map.entry(other, Set.of(BOOKED)));
@@ -158,7 +162,7 @@ class MentorSlotHoldsTest {
 		List<UUID> asked = List.of(heldOnly, heldAndFree, noHolds);
 		when(slots.findMentorIdsWithFreeSlotBetween(asked, from, until, MeetingStatus.SCHEDULED))
 				.thenReturn(asked);
-		when(requests.findByMentorIdInAndStatusIn(any(), any())).thenReturn(List.of(
+		when(requests.findByMentorIdInAndStatusInAndCreatedAtAfter(any(), any(), any())).thenReturn(List.of(
 				requestFor(heldOnly, "preferredSlots:2099-03-04T17:00"),
 				requestFor(heldAndFree, "preferredSlots:2099-03-04T17:00")));
 		when(slots.findUnbookedSlotsBetween(any(), eq(from), eq(until), eq(MeetingStatus.SCHEDULED)))

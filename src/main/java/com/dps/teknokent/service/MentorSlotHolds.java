@@ -90,7 +90,8 @@ public class MentorSlotHolds {
 		}
 		Instant now = Instant.now();
 		Map<UUID, Set<Instant>> held = new HashMap<>();
-		mentorshipRequestRepository.findByMentorIdInAndStatusIn(mentorIds, OPEN)
+		// The cutoff in the query too, so requests whose hold ran out long ago aren't loaded for a whole directory.
+		mentorshipRequestRepository.findByMentorIdInAndStatusInAndCreatedAtAfter(mentorIds, OPEN, now.minus(HOLD_FOR))
 				.forEach(request -> heldTime(request, now).ifPresent(startsAt -> held
 						.computeIfAbsent(request.getMentor().getId(), mentorId -> new HashSet<>()).add(startsAt)));
 		return held;

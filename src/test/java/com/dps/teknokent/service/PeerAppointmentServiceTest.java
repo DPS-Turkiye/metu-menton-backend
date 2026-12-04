@@ -127,7 +127,7 @@ class PeerAppointmentServiceTest {
 	}
 
 	@Test
-	void aRequestNoLongerHoldingATimeOrOneReceivedAsAMentorIsNoAppointment() {
+	void aRequestNoLongerHoldingATimeAnsweredOtherwiseOrReceivedAsAMentorIsNoAppointment() {
 		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
 		MentorshipRequest expired = pending(zeynep, mehmet, picked,
 				Instant.now().minus(MentorSlotHolds.HOLD_FOR).minusSeconds(60));
@@ -136,8 +136,12 @@ class PeerAppointmentServiceTest {
 		MentorshipRequest passed = pending(zeynep, mehmet, Instant.now().minus(Duration.ofHours(1))
 				.truncatedTo(ChronoUnit.MINUTES), Instant.now().minus(Duration.ofHours(5)));
 		MentorshipRequest received = pending(ayse, zeynep, picked, Instant.now());
+		MentorshipRequest otherTimes = pending(zeynep, mehmet, picked, Instant.now());
+		otherTimes.setStatus(MentorshipRequestStatus.COUNTER_PROPOSED);
+		MentorshipRequest question = pending(zeynep, mehmet, picked, Instant.now());
+		question.setStatus(MentorshipRequestStatus.MORE_INFO_REQUESTED);
 		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId()))
-				.thenReturn(List.of(expired, withdrawn, passed));
+				.thenReturn(List.of(expired, withdrawn, passed, otherTimes, question));
 		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(received));
 		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of());
 

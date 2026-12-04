@@ -1,5 +1,6 @@
 package com.dps.teknokent.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -27,8 +28,8 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 
 	List<MentorshipRequest> findByMentorIdAndStatusIn(UUID mentorId, Collection<MentorshipRequestStatus> statuses);
 
-	List<MentorshipRequest> findByMentorIdInAndStatusIn(Collection<UUID> mentorIds,
-			Collection<MentorshipRequestStatus> statuses);
+	List<MentorshipRequest> findByMentorIdInAndStatusInAndCreatedAtAfter(Collection<UUID> mentorIds,
+			Collection<MentorshipRequestStatus> statuses, Instant createdAfter);
 
 	/**
 	 * The requests sent to a mentor from inside one program that are in one of {@code statuses}, newest first.

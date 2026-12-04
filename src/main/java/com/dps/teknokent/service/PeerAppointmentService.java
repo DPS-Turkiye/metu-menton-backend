@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.AppointmentKind;
 import com.dps.teknokent.domain.AppointmentStatus;
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
@@ -64,6 +65,9 @@ public class PeerAppointmentService {
 		Instant now = Instant.now();
 		Stream<AppointmentResponse> held = requests.values().stream()
 				.filter(request -> request.getRequester().getId().equals(student.getId()))
+				// Only one still waiting for the mentor: another answer (a question, other times) isn't "Onay
+				// Bekliyor".
+				.filter(request -> request.getStatus() == MentorshipRequestStatus.PENDING)
 				.filter(request -> !booked.contains(request.getId()))
 				.flatMap(request -> MentorSlotHolds.heldTime(request, now)
 						.filter(startsAt -> startsAt.isAfter(now))
