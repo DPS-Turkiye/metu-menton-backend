@@ -66,6 +66,18 @@ class MentorSlotHoldsTest {
 	}
 
 	@Test
+	void aHoldRunsOutTwoDaysAfterTheRequest() {
+		MentorshipRequest stale = request("preferredSlots:2099-03-05T17:00");
+		stale.setCreatedAt(Instant.now().minus(MentorSlotHolds.HOLD_FOR).minusSeconds(60));
+		MentorshipRequest fresh = request("preferredSlots:2099-03-04T17:00");
+		fresh.setCreatedAt(Instant.now().minus(MentorSlotHolds.HOLD_FOR).plusSeconds(60));
+		when(requests.findByMentorIdAndStatusIn(eq(MENTOR_ID), any())).thenReturn(List.of(stale, fresh));
+
+		assertThat(MentorSlotHolds.HOLD_FOR.toHours()).isEqualTo(48);
+		assertThat(holds.heldTimes(MENTOR_ID)).containsExactly(HELD);
+	}
+
+	@Test
 	void aSlotStartingWithinTheHeldMinuteIsTaken() {
 		when(requests.findByMentorIdAndStatusIn(eq(MENTOR_ID), any()))
 				.thenReturn(List.of(request("preferredSlots:2099-03-04T17:00")));
@@ -109,6 +121,7 @@ class MentorSlotHoldsTest {
 		MentorshipRequest request = new MentorshipRequest();
 		request.setId(UUID.randomUUID());
 		request.setSupportArea("CAREER_INTERNSHIP");
+		request.setCreatedAt(Instant.now());
 		request.setRequesterMessage(requesterMessage);
 		request.setStatus(MentorshipRequestStatus.PENDING);
 		return request;

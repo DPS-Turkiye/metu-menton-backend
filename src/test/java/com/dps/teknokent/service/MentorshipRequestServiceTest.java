@@ -357,8 +357,7 @@ class MentorshipRequestServiceTest {
 				.thenReturn(List.of());
 		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
 		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
-		when(meetingRepository.existsByMentorIdAndScheduledAtAndStatus(mentorId, taken, MeetingStatus.SCHEDULED))
-				.thenReturn(true);
+		when(mentorSlotHolds.isTaken(mentorId, taken)).thenReturn(true);
 		when(meetingRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
 		mentorshipRequestService.decide(requestId,
@@ -367,6 +366,7 @@ class MentorshipRequestServiceTest {
 
 		verify(meetingRepository).saveAndFlush(argThat((Meeting meeting) -> open.equals(meeting.getScheduledAt())
 				&& meeting.getStatus() == MeetingStatus.SCHEDULED));
+		verify(mentorSlotHolds).lock(mentorId);
 	}
 
 	@Test

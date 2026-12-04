@@ -282,6 +282,7 @@ public class MentorshipRequestService {
 			documentRequestService.saveTitlesOnRequest(savedRequest, mentor, decision.requestedDocuments());
 		}
 		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
+			mentorSlotHolds.lock(mentor.getId());
 			Instant chosen = MeetingSlotTimes.parseFromDecisionMessage(message);
 			ensureMeetingForAccepted(savedRequest, chosen != null ? chosen : firstOpenPreferredSlot(savedRequest));
 		}
@@ -579,7 +580,9 @@ public class MentorshipRequestService {
 
 	/**
 	 * An accept that names no time (the quick accept on the mentor home) books the first time the mentee picked
-	 * that is still ahead and free on the mentor's calendar, so the mentee isn't asked to pick again.
+	 * that is still ahead and free on the mentor's calendar, so the mentee isn't asked to pick again. Free means not
+	 * booked and not held by another open request: this one is no longer open, so its own hold doesn't count, and a
+	 * time whose hold ran out may have been picked by someone else meanwhile.
 	 */
 	private @Nullable Instant firstOpenPreferredSlot(MentorshipRequest request) {
 		Instant now = Instant.now();
@@ -587,8 +590,7 @@ public class MentorshipRequestService {
 				.map(MeetingSlotTimes::parseMachineSlot)
 				.filter(Objects::nonNull)
 				.filter(startsAt -> startsAt.isAfter(now))
-				.filter(startsAt -> !meetingRepository.existsByMentorIdAndScheduledAtAndStatus(
-						request.getMentor().getId(), startsAt, MeetingStatus.SCHEDULED))
+				.filter(startsAt -> !mentorSlotHolds.isTaken(request.getMentor().getId(), startsAt))
 				.findFirst()
 				.orElse(null);
 	}

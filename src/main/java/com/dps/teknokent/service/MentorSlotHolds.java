@@ -1,5 +1,6 @@
 package com.dps.teknokent.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
@@ -32,6 +33,9 @@ import lombok.RequiredArgsConstructor;
  * open, so no one else can pick it and the mentor's hour edits keep it; acceptance then books it. Times are compared,
  * not slot ids, because the mentor's unbooked slots are rebuilt when their weekly hours change.
  *
+ * <p>A hold lasts {@link #HOLD_FOR} from the request: a mentor who doesn't answer doesn't keep the hour from others for
+ * good. Accepting later still books the time if no one has taken it meanwhile.
+ *
  * <p>Only peer requests hold, and only their one picked time: their topic code is written by
  * {@link PeerMentoringService} alone (a caller's own request may not use one), so the free-text times a startup's
  * request lists, or a forged list of times, hold nothing.
@@ -43,6 +47,9 @@ public class MentorSlotHolds {
 	private static final Set<MentorshipRequestStatus> OPEN = EnumSet.allOf(MentorshipRequestStatus.class).stream()
 			.filter(MentorshipRequestStatus::isOpen)
 			.collect(Collectors.toCollection(() -> EnumSet.noneOf(MentorshipRequestStatus.class)));
+
+	/** How long a pending peer request keeps its picked time from others: 48 hours. */
+	public static final Duration HOLD_FOR = Duration.ofDays(2);
 
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MeetingRepository meetingRepository;
@@ -58,11 +65,13 @@ public class MentorSlotHolds {
 		appUserRepository.findByIdForUpdate(mentorId);
 	}
 
-	/** The start times the mentor's open peer requests hold, to the minute. */
+	/** The start times the mentor's open peer requests sent in the last {@link #HOLD_FOR} hold, to the minute. */
 	@Transactional(readOnly = true)
 	public Set<Instant> heldTimes(UUID mentorId) {
+		Instant since = Instant.now().minus(HOLD_FOR);
 		return mentorshipRequestRepository.findByMentorIdAndStatusIn(mentorId, OPEN).stream()
 				.filter(request -> PeerTopicCategory.fromCode(request.getSupportArea()) != null)
+				.filter(request -> request.getCreatedAt().isAfter(since))
 				.map(request -> ProposedSlots.preferred(request.getRequesterMessage()).stream().findFirst())
 				.flatMap(Optional::stream)
 				.map(MeetingSlotTimes::parseMachineSlot)

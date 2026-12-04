@@ -231,6 +231,7 @@ class MentorProfileServiceTest {
 		MentorshipRequest open = new MentorshipRequest();
 		open.setStatus(MentorshipRequestStatus.PENDING);
 		open.setSupportArea("CAREER_INTERNSHIP");
+		open.setCreatedAt(Instant.now());
 		open.setRequesterMessage("preferredSlots:2099-03-04T17:00");
 		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentorId), any())).thenReturn(List.of(open));
 
@@ -832,6 +833,7 @@ class MentorProfileServiceTest {
 		MentorshipRequest open = new MentorshipRequest();
 		open.setStatus(MentorshipRequestStatus.PENDING);
 		open.setSupportArea("CAREER_INTERNSHIP");
+		open.setCreatedAt(Instant.now());
 		open.setRequesterMessage("preferredSlots:2099-03-04T17:00");
 		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentorId), any())).thenReturn(List.of(open));
 
