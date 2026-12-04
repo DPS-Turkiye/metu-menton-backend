@@ -57,7 +57,8 @@ class PeerMentorDraftServiceTest {
 				List.of(PeerTopicCategory.CAREER_INTERNSHIP), List.of("cv"), List.of(), List.of(), null, "Staj",
 				null, Map.of(PeerTopicCategory.CAREER_INTERNSHIP, PeerTopicLevel.INTERMEDIATE),
 				List.of(new PeerMentorProfileDraft.Card(PeerExperienceKind.INTERNSHIP, "Staj", null,
-						YearMonth.of(2025, 6), null, null)));
+						YearMonth.of(2025, 6), null, null)),
+				"Kütüphane, 2. kat");
 
 		Instant before = Instant.now();
 		PeerMentorProfileDraftResponse saved = service.save(actorId, draft);
@@ -77,9 +78,21 @@ class PeerMentorDraftServiceTest {
 	@Test
 	void anEmptyDraftIsAllowed() {
 		PeerMentorProfileDraft empty = new PeerMentorProfileDraft(null, null, null, null, null, null, null, null, null,
-				null);
+				null, null);
 
 		assertThat(service.save(actorId, empty).draft()).isEqualTo(empty);
+	}
+
+	@Test
+	void aDraftSavedBeforeItHadAPlaceReadsWithoutOne() {
+		PeerMentorDraft older = new PeerMentorDraft(mentor.getId());
+		older.setPayload("{\"step\": \"availability\", \"helpWith\": \"Staj\"}");
+		when(drafts.findById(mentor.getId())).thenReturn(Optional.of(older));
+
+		PeerMentorProfileDraft read = service.find(actorId).draft();
+
+		assertThat(read.helpWith()).isEqualTo("Staj");
+		assertThat(read.meetingPlace()).isNull();
 	}
 
 	@Test
@@ -100,7 +113,7 @@ class PeerMentorDraftServiceTest {
 				.thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "students only"));
 
 		assertThatThrownBy(() -> service.save(outsider, new PeerMentorProfileDraft(null, null, null, null, null,
-				null, null, null, null, null))).isInstanceOf(ResponseStatusException.class);
+				null, null, null, null, null, null))).isInstanceOf(ResponseStatusException.class);
 		assertThatThrownBy(() -> service.find(outsider)).isInstanceOf(ResponseStatusException.class);
 		assertThatThrownBy(() -> service.delete(outsider)).isInstanceOf(ResponseStatusException.class);
 		verify(drafts, never()).saveAndFlush(any());

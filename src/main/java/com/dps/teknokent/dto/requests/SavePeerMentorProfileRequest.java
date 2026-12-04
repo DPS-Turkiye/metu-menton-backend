@@ -34,5 +34,5 @@ public record SavePeerMentorProfileRequest(
 		/* The experience cards, in order; left out, the saved cards stay, an empty list removes them. */
 		@Size(max = 10) List<@NotNull @Valid PeerExperienceCardRequest> experiences,
 		/* Where the mentor meets face to face; left out, the saved place stays, blank removes it (online only). */
-		@Size(max = 200) String meetingPlace) {
+		@Size(max = 200) @Pattern(regexp = PlainText.PATTERN, message = PlainText.MESSAGE) String meetingPlace) {
 }

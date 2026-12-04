@@ -10,6 +10,7 @@ import com.dps.teknokent.domain.PeerTopicLevel;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -27,7 +28,8 @@ public record PeerMentorProfileDraft(
 		@Size(max = 2000) String helpWith,
 		@Size(max = 255) String linkedinUrl,
 		@Size(max = 8) Map<PeerTopicCategory, @NotNull PeerTopicLevel> levels,
-		@Size(max = 10) List<@NotNull @Valid Card> experiences) {
+		@Size(max = 10) List<@NotNull @Valid Card> experiences,
+		@Size(max = 200) @Pattern(regexp = PlainText.PATTERN, message = PlainText.MESSAGE) String meetingPlace) {
 
 	/** An experience card being filled in: any field may still be empty. */
 	public record Card(

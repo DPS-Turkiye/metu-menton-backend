@@ -240,6 +240,8 @@ class PeerMentoringControllerTest {
 				"\"experiences\": [{\"kind\": \"JOB\", \"title\": \"İş\", \"startedOn\": \"2025-06-01\"}]",
 				"\"levels\": {\"ASTRONOMY\": \"BASIC\"}",
 				"\"levels\": {\"CAREER_INTERNSHIP\": null}",
+				"\"meetingPlace\": \"<a href=x>Kütüphane</a>\"",
+				"\"meetingPlace\": \"%s\"".formatted("K".repeat(201)),
 				"\"experiences\": [" + String.join(",", java.util.Collections.nCopies(11, card)) + "]")) {
 			mockMvc.perform(put("/api/peer-mentoring/profile").with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON)
@@ -257,7 +259,7 @@ class PeerMentoringControllerTest {
 	void aDraftIsReadSavedAndRemovedForTheActor() throws Exception {
 		PeerMentorProfileDraft draft = new PeerMentorProfileDraft("topics",
 				List.of(PeerTopicCategory.CAREER_INTERNSHIP),
-				null, null, null, null, "Sta", null, null, null);
+				null, null, null, null, "Sta", null, null, null, null);
 		when(peerMentorDraftService.find(ACTOR)).thenReturn(new PeerMentorProfileDraftResponse(draft,
 				java.time.Instant.parse("2026-11-12T11:05:00Z")));
 
@@ -284,7 +286,9 @@ class PeerMentoringControllerTest {
 	void aDraftNeedsItsBodyAndKeepsThePublishLimits() throws Exception {
 		for (String body : List.of("{\"actorId\": \"%s\"}",
 				"{\"actorId\": \"%s\", \"draft\": {\"helpWith\": \"" + "a".repeat(2001) + "\"}}",
-				"{\"actorId\": \"%s\", \"draft\": {\"experiences\": [{\"title\": \"" + "b".repeat(201) + "\"}]}}")) {
+				"{\"actorId\": \"%s\", \"draft\": {\"experiences\": [{\"title\": \"" + "b".repeat(201) + "\"}]}}",
+				"{\"actorId\": \"%s\", \"draft\": {\"meetingPlace\": \"" + "c".repeat(201) + "\"}}",
+				"{\"actorId\": \"%s\", \"draft\": {\"meetingPlace\": \"<b>Kütüphane</b>\"}}")) {
 			mockMvc.perform(put("/api/peer-mentoring/profile/draft").with(signedInAs(ACTOR))
 					.contentType(MediaType.APPLICATION_JSON)
 					.content(body.formatted(ACTOR)))
