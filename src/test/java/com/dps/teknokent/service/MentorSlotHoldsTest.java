@@ -1,0 +1,96 @@
+package com.dps.teknokent.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.MentorAvailabilitySlot;
+import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.util.MeetingSlotTimes;
+
+class MentorSlotHoldsTest {
+
+	private static final UUID MENTOR_ID = UUID.randomUUID();
+	private static final Instant HELD = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
+	private static final Instant BOOKED = MeetingSlotTimes.parseMachineSlot("2099-03-05T17:00");
+	private static final Instant FREE = MeetingSlotTimes.parseMachineSlot("2099-03-06T17:00");
+
+	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
+	private final MeetingRepository meetings = mock(MeetingRepository.class);
+	private final MentorAvailabilitySlotRepository slots = mock(MentorAvailabilitySlotRepository.class);
+	private final MentorSlotHolds holds = new MentorSlotHolds(requests, meetings, slots);
+
+	@Test
+	void anOpenRequestHoldsTheTimeItsMenteePickedAndOnlyOpenOnesAreAsked() {
+		when(requests.findByMentorIdAndStatusIn(eq(MENTOR_ID), any())).thenAnswer(call -> {
+			Collection<MentorshipRequestStatus> statuses = call.getArgument(1);
+			assertThat(statuses).containsExactlyInAnyOrder(MentorshipRequestStatus.PENDING,
+					MentorshipRequestStatus.MORE_INFO_REQUESTED, MentorshipRequestStatus.COUNTER_PROPOSED);
+			return List.of(request("preferredSlots:2099-03-04T17:00"), request(null), request("Merhaba"));
+		});
+
+		assertThat(holds.heldTimes(MENTOR_ID)).containsExactly(HELD);
+		assertThat(holds.isTaken(MENTOR_ID, HELD)).isTrue();
+		assertThat(holds.isTaken(MENTOR_ID, FREE)).isFalse();
+	}
+
+	@Test
+	void aBookedMeetingTakesItsTime() {
+		when(meetings.existsByMentorIdAndScheduledAtAndStatus(MENTOR_ID, BOOKED, MeetingStatus.SCHEDULED))
+				.thenReturn(true);
+
+		assertThat(holds.isTaken(MENTOR_ID, BOOKED)).isTrue();
+	}
+
+	@Test
+	void theFreeSlotsLeaveOutHeldAndBookedTimesAndStartAfterTheBookingLead() {
+		when(requests.findByMentorIdAndStatusIn(eq(MENTOR_ID), any()))
+				.thenReturn(List.of(request("preferredSlots:2099-03-04T17:00")));
+		when(meetings.existsByMentorIdAndScheduledAtAndStatus(MENTOR_ID, BOOKED, MeetingStatus.SCHEDULED))
+				.thenReturn(true);
+		MentorAvailabilitySlot free = slot(FREE);
+		Instant leadFromNow = Instant.now().plus(MeetingSlotTimes.MIN_BOOKING_LEAD).minus(Duration.ofMinutes(1));
+		when(slots.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(eq(MENTOR_ID), any())).thenAnswer(call -> {
+			Instant after = call.getArgument(1);
+			assertThat(after).isAfter(leadFromNow);
+			return List.of(slot(HELD), slot(BOOKED), free);
+		});
+
+		assertThat(holds.freeSlots(MENTOR_ID)).containsExactly(free);
+	}
+
+	private static MentorshipRequest request(String requesterMessage) {
+		MentorshipRequest request = new MentorshipRequest();
+		request.setId(UUID.randomUUID());
+		request.setRequesterMessage(requesterMessage);
+		request.setStatus(MentorshipRequestStatus.PENDING);
+		return request;
+	}
+
+	private static MentorAvailabilitySlot slot(Instant startsAt) {
+		AppUser mentor = new AppUser();
+		mentor.setId(MENTOR_ID);
+		MentorAvailabilitySlot slot = new MentorAvailabilitySlot();
+		slot.setId(UUID.randomUUID());
+		slot.setMentor(mentor);
+		slot.setStartsAt(startsAt);
+		slot.setDurationMinutes(30);
+		return slot;
+	}
+}

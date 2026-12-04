@@ -37,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.dps.teknokent.domain.MeetingFrequency;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorLanguage;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.PeerExperienceKind;
 import com.dps.teknokent.domain.PrepFileRequirement;
@@ -65,6 +66,7 @@ import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorEducation;
 import com.dps.teknokent.entity.MentorExperience;
 import com.dps.teknokent.entity.MentorProfile;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
@@ -76,7 +78,9 @@ import com.dps.teknokent.repository.MentorCount;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorProgramName;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
+import com.dps.teknokent.util.MeetingSlotTimes;
 
 @ExtendWith(MockitoExtension.class)
 class MentorProfileServiceTest {
@@ -99,6 +103,8 @@ class MentorProfileServiceTest {
 	private ProgramMentorRepository programMentorRepository;
 	@Mock
 	private MenteeProgramService menteeProgramService;
+	@Mock
+	private MentorshipRequestRepository mentorshipRequestRepository;
 
 	private MentorProfileService mentorProfileService;
 
@@ -111,7 +117,8 @@ class MentorProfileServiceTest {
 				mentorProfileRepository, mentorAvailabilityRuleRepository, mentorAvailabilityExceptionRepository,
 				mentorAvailabilitySlotRepository,
 				meetingRepository, domainLookupService, mentorshipRepository, programMentorRepository,
-				menteeProgramService);
+				menteeProgramService, new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
+						mentorAvailabilitySlotRepository));
 	}
 
 	private AppUser mentor() {
@@ -779,6 +786,33 @@ class MentorProfileServiceTest {
 		verify(mentorAvailabilitySlotRepository).deleteAll(captor.capture());
 		assertThat(captor.getValue()).containsExactly(free);
 		verify(mentorAvailabilityRuleRepository).delete(rule);
+	}
+
+	@Test
+	void deleteAvailabilityRule_keepsASlotAMenteesOpenRequestHolds() {
+		UUID ruleId = UUID.randomUUID();
+		AppUser mentorUser = mentor();
+		when(domainLookupService.requireUser(mentorId)).thenReturn(mentorUser);
+		MentorAvailabilityRule rule = new MentorAvailabilityRule();
+		rule.setId(ruleId);
+		rule.setMentor(mentorUser);
+		when(mentorAvailabilityRuleRepository.findByIdAndMentorId(ruleId, mentorId))
+				.thenReturn(Optional.of(rule));
+		Instant pickedAt = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
+		MentorAvailabilitySlot held = slotAt(mentorUser, pickedAt);
+		when(mentorAvailabilitySlotRepository.findByRuleIdAndStartsAtAfter(eq(ruleId), any(Instant.class)))
+				.thenReturn(List.of(held));
+		MentorshipRequest open = new MentorshipRequest();
+		open.setStatus(MentorshipRequestStatus.PENDING);
+		open.setRequesterMessage("preferredSlots:2099-03-04T17:00");
+		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentorId), any())).thenReturn(List.of(open));
+
+		mentorProfileService.deleteAvailabilityRule(mentorId, ruleId);
+
+		ArgumentCaptor<List<MentorAvailabilitySlot>> captor = ArgumentCaptor.captor();
+		verify(mentorAvailabilitySlotRepository).deleteAll(captor.capture());
+		assertThat(captor.getValue()).isEmpty();
+		assertThat(held.getRule()).isNull();
 	}
 
 	@Test

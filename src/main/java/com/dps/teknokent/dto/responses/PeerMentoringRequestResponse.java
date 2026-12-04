@@ -21,7 +21,9 @@ public record PeerMentoringRequestResponse(
 		MentorshipRequestStatus status,
 		Instant createdAt,
 		/* When the mentor accepted: the mentorship's start date; null until then. */
-		Instant acceptedAt) {
+		Instant acceptedAt,
+		/* The first meeting's time the student picked when sending it; null on requests sent before that. */
+		@Nullable Instant proposedStartsAt) {
 
 	public record Person(UUID userId, String fullName, @Nullable String department) {
 	}

@@ -22,6 +22,7 @@ import com.dps.teknokent.dto.requests.SavePeerMentorIntakeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileDraftRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
+import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerMenteeProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentorCardResponse;
@@ -76,6 +77,14 @@ public class PeerMentoringController {
 	@GetMapping("/mentors/{mentorId}")
 	public PeerMentorDetailResponse mentor(@PathVariable UUID mentorId, @RequestParam(required = false) UUID actorId) {
 		return peerMentoringService.mentor(CurrentActor.resolve(actorId), mentorId);
+	}
+
+	/** The free times a student may pick for the first meeting with one of their program's peer mentors. */
+	@GetMapping("/mentors/{mentorId}/slots")
+	public List<MentorAvailabilitySlotResponse> slots(
+			@PathVariable UUID mentorId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerMentoringService.slots(CurrentActor.resolve(actorId), mentorId);
 	}
 
 	/** Mentors per category active in the student's program (Keşfet's category cards). */

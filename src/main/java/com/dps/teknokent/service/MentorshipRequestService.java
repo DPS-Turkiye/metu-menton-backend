@@ -88,6 +88,7 @@ public class MentorshipRequestService {
 	private final MailService mailService;
 	private final DocumentRequestService documentRequestService;
 	private final StartupAccessService startupAccessService;
+	private final MentorSlotHolds mentorSlotHolds;
 
 	/**
 	 * The caller names one of their own scopes; none named is their own team's, never "everyone".
@@ -413,12 +414,7 @@ public class MentorshipRequestService {
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
 			throw new InvalidRequestException("Availability is available after the request is accepted");
 		}
-		return mentorAvailabilitySlotRepository
-				.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(
-						request.getMentor().getId(), MeetingSlotTimes.earliestBookable())
-				.stream()
-				.filter(slot -> !meetingRepository.existsByMentorIdAndScheduledAtAndStatus(
-						request.getMentor().getId(), slot.getStartsAt(), MeetingStatus.SCHEDULED))
+		return mentorSlotHolds.freeSlots(request.getMentor().getId()).stream()
 				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
 						slot.getDurationMinutes(), false))
 				.toList();
@@ -445,8 +441,7 @@ public class MentorshipRequestService {
 		if (slot.getStartsAt().isBefore(MeetingSlotTimes.earliestBookable())) {
 			throw new InvalidRequestException(Texts.forRequest("error.slotTooSoon"));
 		}
-		if (meetingRepository.existsByMentorIdAndScheduledAtAndStatus(
-				request.getMentor().getId(), slot.getStartsAt(), MeetingStatus.SCHEDULED)) {
+		if (mentorSlotHolds.isTaken(request.getMentor().getId(), slot.getStartsAt())) {
 			throw new InvalidRequestException("This slot has just been booked. Please choose another time");
 		}
 
@@ -597,10 +592,15 @@ public class MentorshipRequestService {
 			if (scheduledAt == null) {
 				return;
 			}
+			// The mentor's own slot length when the time is one of their slots (a peer request's picked time).
+			int minutes = mentorAvailabilitySlotRepository
+					.findFirstByMentorIdAndStartsAt(request.getMentor().getId(), scheduledAt)
+					.map(MentorAvailabilitySlot::getDurationMinutes)
+					.orElse(45);
 			meeting = meetingRepository.saveAndFlush(Meeting.forLoggedEntry(
 					request,
 					scheduledAt,
-					45,
+					minutes,
 					request.getSupportArea() + " — Mentorluk Görüşmesi",
 					null,
 					null,

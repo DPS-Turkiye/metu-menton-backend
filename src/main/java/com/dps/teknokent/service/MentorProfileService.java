@@ -68,6 +68,7 @@ public class MentorProfileService {
 	private final MentorshipRepository mentorshipRepository;
 	private final ProgramMentorRepository programMentorRepository;
 	private final MenteeProgramService menteeProgramService;
+	private final MentorSlotHolds mentorSlotHolds;
 
 	private static final List<MentorshipStatus> ONGOING_MENTORSHIP = List.of(
 			MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
@@ -246,9 +247,9 @@ public class MentorProfileService {
 		return line;
 	}
 
+	/** Booked, or held by a mentee's open request, so an edit of the weekly hours keeps it. */
 	private boolean isBooked(MentorAvailabilitySlot slot) {
-		return meetingRepository.existsByMentorIdAndScheduledAtAndStatus(
-				slot.getMentor().getId(), slot.getStartsAt(), MeetingStatus.SCHEDULED);
+		return mentorSlotHolds.isTaken(slot.getMentor().getId(), slot.getStartsAt());
 	}
 
 	private void materialise(AppUser mentor, MentorAvailabilityRule rule) {
