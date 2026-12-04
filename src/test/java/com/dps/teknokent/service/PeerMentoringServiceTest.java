@@ -35,7 +35,6 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.BadgeCode;
 import com.dps.teknokent.domain.BadgeKind;
 import com.dps.teknokent.domain.IdentityKind;
-import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerExperienceKind;
 import com.dps.teknokent.domain.PeerTopicCategory;
@@ -620,15 +619,13 @@ class PeerMentoringServiceTest {
 
 	@Test
 	void aMentorWithAFreeSlotThisWeekIsMarkedAndTheFilterKeepsOnlyThem() {
-		when(slots.findMentorIdsWithFreeSlotBetween(any(), any(), any(), eq(MeetingStatus.SCHEDULED)))
-				.thenReturn(List.of(peerMentor.getId()));
+		when(holds.withFreeSlotBetween(any(), any(), any())).thenReturn(Set.of(peerMentor.getId()));
 
 		assertThat(service.mentors(student.getId(), null, null, null, true)).singleElement()
 				.satisfies(card -> assertThat(card.availableThisWeek()).isTrue());
 		assertThat(service.mentor(student.getId(), peerMentor.getId()).availableThisWeek()).isTrue();
 
-		when(slots.findMentorIdsWithFreeSlotBetween(any(), any(), any(), eq(MeetingStatus.SCHEDULED)))
-				.thenReturn(List.of());
+		when(holds.withFreeSlotBetween(any(), any(), any())).thenReturn(Set.of());
 		assertThat(service.mentors(student.getId(), null, null, null, true)).isEmpty();
 		assertThat(service.mentors(student.getId(), null, null, null, false)).singleElement()
 				.satisfies(card -> assertThat(card.availableThisWeek()).isFalse());
@@ -644,8 +641,7 @@ class PeerMentoringServiceTest {
 		ArgumentCaptor<Collection<UUID>> ids = ArgumentCaptor.forClass(Collection.class);
 		ArgumentCaptor<Instant> from = ArgumentCaptor.forClass(Instant.class);
 		ArgumentCaptor<Instant> until = ArgumentCaptor.forClass(Instant.class);
-		verify(slots).findMentorIdsWithFreeSlotBetween(ids.capture(), from.capture(), until.capture(),
-				eq(MeetingStatus.SCHEDULED));
+		verify(holds).withFreeSlotBetween(ids.capture(), from.capture(), until.capture());
 		assertThat(ids.getValue()).containsExactly(peerMentor.getId());
 		assertThat(from.getValue()).isAfterOrEqualTo(before.plus(MeetingSlotTimes.MIN_BOOKING_LEAD));
 		assertThat(Duration.between(from.getValue(), until.getValue()))
@@ -657,7 +653,7 @@ class PeerMentoringServiceTest {
 		when(programs.programOf(student)).thenReturn(Optional.empty());
 
 		assertThat(service.mentors(student.getId(), null, null, null, true)).isEmpty();
-		verify(slots, never()).findMentorIdsWithFreeSlotBetween(any(), any(), any(), any());
+		verify(holds, never()).withFreeSlotBetween(any(), any(), any());
 	}
 
 	@Test

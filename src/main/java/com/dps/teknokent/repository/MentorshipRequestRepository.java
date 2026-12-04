@@ -27,6 +27,9 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 
 	List<MentorshipRequest> findByMentorIdAndStatusIn(UUID mentorId, Collection<MentorshipRequestStatus> statuses);
 
+	List<MentorshipRequest> findByMentorIdInAndStatusIn(Collection<UUID> mentorIds,
+			Collection<MentorshipRequestStatus> statuses);
+
 	/**
 	 * The requests sent to a mentor from inside one program that are in one of {@code statuses}, newest first.
 	 * The rows are locked until the transaction ends, and a row whose status changed while this waited for the

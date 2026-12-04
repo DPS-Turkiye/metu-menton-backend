@@ -8,7 +8,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -30,12 +32,15 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.util.MeetingSlotTimes;
+import com.dps.teknokent.util.ProposedSlots;
 
 class PeerAppointmentServiceTest {
 
 	private final PeerMentoringService peerMentoring = mock(PeerMentoringService.class);
 	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
+	private final MentorSlotHolds holds = mock(MentorSlotHolds.class);
 	private PeerAppointmentService service;
 
 	private AppUser ayse;
@@ -44,7 +49,7 @@ class PeerAppointmentServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new PeerAppointmentService(peerMentoring, requests, meetings);
+		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds);
 		ayse = user("Ayşe Yılmaz");
 		zeynep = user("Zeynep Demir");
 		mehmet = user("Mehmet Kaya");
@@ -91,6 +96,68 @@ class PeerAppointmentServiceTest {
 	}
 
 	@Test
+	void aSentRequestThatStillHoldsItsTimeIsAPendingAppointmentAtThatTime() {
+		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
+		Instant booked = picked.plus(Duration.ofDays(2));
+		MentorshipRequest holding = pending(zeynep, mehmet, picked, Instant.now());
+		MentorshipRequest withMeeting = request(zeynep, ayse, "INTERNATIONAL", "Erasmus");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(holding,
+				withMeeting));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(meetings.findByMentorshipRequestIdIn(any()))
+				.thenReturn(List.of(meeting(withMeeting, booked, 45, MeetingStatus.SCHEDULED)));
+		when(holds.minutesAt(mehmet.getId(), picked)).thenReturn(30);
+
+		List<AppointmentResponse> result = service.appointments(zeynep.getId());
+
+		assertThat(result).extracting(AppointmentResponse::status).containsExactly(AppointmentStatus.PENDING,
+				AppointmentStatus.CONFIRMED);
+		AppointmentResponse request = result.get(0);
+		assertThat(request.id()).isEqualTo(holding.getId());
+		assertThat(request.requestId()).isEqualTo(holding.getId());
+		assertThat(request.kind()).isEqualTo(AppointmentKind.PEER_MENTORING);
+		assertThat(request.side()).isEqualTo(UserRole.MENTEE);
+		assertThat(request.category()).isEqualTo(PeerTopicCategory.CAREER_INTERNSHIP);
+		assertThat(request.topic()).isEqualTo("CV'me bakar mısın?");
+		assertThat(request.counterpart().userId()).isEqualTo(mehmet.getId());
+		assertThat(request.counterpart().department()).isEqualTo("Elektrik-Elektronik Mühendisliği");
+		assertThat(request.startsAt()).isEqualTo(picked);
+		assertThat(request.endsAt()).isEqualTo(picked.plus(Duration.ofMinutes(30)));
+		assertThat(request.onlineUrl()).isNull();
+	}
+
+	@Test
+	void aRequestNoLongerHoldingATimeOrOneReceivedAsAMentorIsNoAppointment() {
+		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
+		MentorshipRequest expired = pending(zeynep, mehmet, picked,
+				Instant.now().minus(MentorSlotHolds.HOLD_FOR).minusSeconds(60));
+		MentorshipRequest withdrawn = pending(zeynep, mehmet, picked, Instant.now());
+		withdrawn.setStatus(MentorshipRequestStatus.WITHDRAWN);
+		MentorshipRequest passed = pending(zeynep, mehmet, Instant.now().minus(Duration.ofHours(1))
+				.truncatedTo(ChronoUnit.MINUTES), Instant.now().minus(Duration.ofHours(5)));
+		MentorshipRequest received = pending(ayse, zeynep, picked, Instant.now());
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId()))
+				.thenReturn(List.of(expired, withdrawn, passed));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(received));
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of());
+
+		assertThat(service.appointments(zeynep.getId())).isEmpty();
+	}
+
+	@Test
+	void anAcceptedRequestShowsOnlyAsItsMeeting() {
+		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
+		MentorshipRequest accepted = pending(zeynep, mehmet, picked, Instant.now());
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(accepted));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(meetings.findByMentorshipRequestIdIn(any()))
+				.thenReturn(List.of(meeting(accepted, picked, 30, MeetingStatus.SCHEDULED)));
+
+		assertThat(service.appointments(zeynep.getId())).singleElement()
+				.satisfies(appointment -> assertThat(appointment.status()).isEqualTo(AppointmentStatus.CONFIRMED));
+	}
+
+	@Test
 	void aStudentWithoutPeerRequestsHasNoAppointmentsAndNoMeetingLookup() {
 		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
 		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
@@ -122,6 +189,15 @@ class PeerAppointmentServiceTest {
 		request.setSupportArea(supportArea);
 		request.setSummary(summary);
 		request.setStatus(MentorshipRequestStatus.ACCEPTED);
+		return request;
+	}
+
+	private static MentorshipRequest pending(AppUser requester, AppUser mentor, Instant picked, Instant sentAt) {
+		MentorshipRequest request = request(requester, mentor, "CAREER_INTERNSHIP", "CV'me bakar mısın?");
+		request.setStatus(MentorshipRequestStatus.PENDING);
+		request.setCreatedAt(sentAt);
+		request.setRequesterMessage(
+				"Merhaba\n" + ProposedSlots.PREFERRED_LINE_PREFIX + MeetingSlotTimes.formatMachineSlot(picked));
 		return request;
 	}
 

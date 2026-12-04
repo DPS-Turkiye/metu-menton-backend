@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -31,6 +32,8 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.PersonProgramRelation;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
@@ -45,23 +48,27 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.MentorAvailabilityException;
 import com.dps.teknokent.entity.MentorAvailabilityRule;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.entity.TeamMembership;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorFeatureRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.repository.TeamMembershipRepository;
+import com.dps.teknokent.util.MeetingSlotTimes;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -99,6 +106,8 @@ class PersonSummaryServiceTest {
 	@Mock
 	private MeetingRepository meetingRepository;
 	@Mock
+	private MentorshipRequestRepository mentorshipRequestRepository;
+	@Mock
 	private ProgramRepository programRepository;
 	@Mock
 	private ProgramCoordinatorRepository programCoordinatorRepository;
@@ -121,7 +130,9 @@ class PersonSummaryServiceTest {
 		service = new PersonSummaryService(domainLookupService, mentorProfileService, mentorProfileRepository,
 				programMentorRepository, programStartupRepository, teamMembershipRepository, teamMembershipService,
 				new MentorAvailabilitySummaryService(mentorAvailabilityRuleRepository,
-						mentorAvailabilityExceptionRepository, mentorAvailabilitySlotRepository, meetingRepository,
+						mentorAvailabilityExceptionRepository, mentorAvailabilitySlotRepository,
+						new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
+								mentorAvailabilitySlotRepository, mock(AppUserRepository.class)),
 						CLOCK),
 				programRepository, programCoordinatorRepository,
 				new ProgramFeatureAccess(programCoordinatorRepository, mock(ProgramCoordinatorFeatureRepository.class),
@@ -387,7 +398,7 @@ class PersonSummaryServiceTest {
 	}
 
 	@Test
-	void aMentorsSummaryCarriesTheirWeeklyWindowsUpcomingDaysOffAndExtraSlots() {
+	void aMentorsSummaryCarriesTheirWeeklyWindowsUpcomingDaysOffAndExtraSlotsButNoTakenOnes() {
 		AppUser mentor = register(user(UUID.randomUUID(), UserRole.MENTOR));
 		pools(mentor, pool(OWN_PROGRAM, ProgramMentorStatus.ACCEPTED));
 		when(mentorProfileRepository.existsById(mentor.getId())).thenReturn(true);
@@ -410,8 +421,18 @@ class PersonSummaryServiceTest {
 		MentorAvailabilitySlot booked = new MentorAvailabilitySlot();
 		booked.setStartsAt(Instant.parse("2026-11-15T09:00:00Z"));
 		booked.setDurationMinutes(45);
+		MentorAvailabilitySlot held = new MentorAvailabilitySlot();
+		held.setStartsAt(Instant.parse("2026-11-16T09:00:00Z"));
+		held.setDurationMinutes(45);
 		when(mentorAvailabilitySlotRepository.findTop20ByMentorIdAndRuleIsNullAndStartsAtAfterOrderByStartsAtAsc(
-				mentor.getId(), NOW)).thenReturn(List.of(extra, booked));
+				mentor.getId(), NOW)).thenReturn(List.of(extra, booked, held));
+		MentorshipRequest holding = new MentorshipRequest();
+		holding.setSupportArea(PeerTopicCategory.CAREER_INTERNSHIP.name());
+		holding.setStatus(MentorshipRequestStatus.PENDING);
+		holding.setCreatedAt(Instant.now());
+		holding.setRequesterMessage("preferredSlots:" + MeetingSlotTimes.formatMachineSlot(held.getStartsAt()));
+		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentor.getId()), anyCollection()))
+				.thenReturn(List.of(holding));
 		when(meetingRepository.existsByMentorIdAndScheduledAtAndStatus(mentor.getId(),
 				booked.getStartsAt(), MeetingStatus.SCHEDULED)).thenReturn(true);
 

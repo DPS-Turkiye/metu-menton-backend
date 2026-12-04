@@ -27,7 +27,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.IdentityKind;
 import com.dps.teknokent.domain.MeetingMode;
-import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
@@ -556,16 +555,15 @@ public class PeerMentoringService {
 
 	/**
 	 * The mentors among these with a free slot in the next {@link #THIS_WEEK} that can still be booked, i.e. no sooner
-	 * than the booking lead; one query for the whole list.
+	 * than the booking lead, and that no open request holds: the times the request dialog would offer.
 	 */
 	private Set<UUID> freeThisWeek(Collection<MentorProfileResponse> mentors) {
 		if (mentors.isEmpty()) {
 			return Set.of();
 		}
 		Instant now = Instant.now();
-		return Set.copyOf(mentorAvailabilitySlotRepository.findMentorIdsWithFreeSlotBetween(
-				mentors.stream().map(MentorProfileResponse::id).toList(), now.plus(MeetingSlotTimes.MIN_BOOKING_LEAD),
-				now.plus(THIS_WEEK), MeetingStatus.SCHEDULED));
+		return mentorSlotHolds.withFreeSlotBetween(mentors.stream().map(MentorProfileResponse::id).toList(),
+				now.plus(MeetingSlotTimes.MIN_BOOKING_LEAD), now.plus(THIS_WEEK));
 	}
 
 	private Set<UUID> notAccepting(Collection<MentorProfileResponse> mentors) {
