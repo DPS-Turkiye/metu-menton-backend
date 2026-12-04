@@ -76,17 +76,15 @@ public class ProgramAnnouncementService {
 
 		Audience audience = audience(program, true);
 		String preview = preview(saved.getBody());
-		// Someone who is both a student and a mentor of the program hears about it once.
-		Map<UUID, Recipient> recipients = new LinkedHashMap<>();
-		boolean odtu = isOdtu(program);
+		// One notification per person and screen: a student who is also a peer mentor hears about it once, while a
+		// startup member who also mentors the program keeps both links, as before.
 		String studentHref = STUDENT_MESSAGES + programId;
-		audience.members().forEach(member -> recipients.putIfAbsent(member.getId(),
-				new Recipient(member, odtu ? studentHref : "/messages")));
-		audience.students().forEach(student -> recipients.putIfAbsent(student.getId(),
-				new Recipient(student, studentHref)));
-		// An ODTÜ program's mentors are peer mentors, students who read it in their own workspace.
-		audience.mentors().forEach(mentor -> recipients.putIfAbsent(mentor.getId(),
-				new Recipient(mentor, odtu ? studentHref : "/mentor-dashboard/messages")));
+		boolean odtu = isOdtu(program);
+		Map<String, Recipient> recipients = new LinkedHashMap<>();
+		audience.members().forEach(member -> add(recipients, member, "/messages", odtu ? studentHref : null));
+		audience.students().forEach(student -> add(recipients, student, studentHref, studentHref));
+		audience.mentors().forEach(mentor -> add(recipients, mentor, "/mentor-dashboard/messages",
+				odtu ? studentHref : null));
 		for (Recipient recipient : recipients.values()) {
 			notificationService.create(recipient.user(), NotificationCategory.GENERAL,
 					Texts.get(recipient.user(), "notification.announcement.title", program.getName()), preview,
@@ -178,6 +176,17 @@ public class ProgramAnnouncementService {
 		}
 		return new Audience(organizationIds.size(), members, students, Math.toIntExact(studentCount),
 				appUserRepository.findAllById(mentorIds));
+	}
+
+	/**
+	 * Adds {@code user} once per screen. An ODTÜ program's student (MENTEE), a peer mentor among them, reads it in
+	 * their
+	 * own workspace ({@code studentHref}); anyone else keeps {@code href}.
+	 */
+	private static void add(Map<String, Recipient> recipients, AppUser user, String href,
+			@Nullable String studentHref) {
+		String target = studentHref != null && user.has(UserRole.MENTEE) ? studentHref : href;
+		recipients.putIfAbsent(user.getId() + " " + target, new Recipient(user, target));
 	}
 
 	/** An ODTÜ program runs at least one ODTÜ feature; a startup mentoring program runs none. */

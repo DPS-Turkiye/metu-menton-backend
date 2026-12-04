@@ -175,6 +175,57 @@ class ProgramAnnouncementServiceTest {
 	}
 
 	@Test
+	void aStartupMemberWhoAlsoMentorsTheProgramKeepsBothLinks() {
+		AppUser both = user("Selin Er", UserRole.MENTEE, lumen);
+		both.grant(UserRole.MENTOR, PermissionSource.ADMIN, Instant.now());
+		when(programService.requireManagedProgram(coordinator.getId(), program.getId())).thenReturn(program);
+		when(announcementRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(lumen.getId())).thenReturn(List.of(both));
+		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId()))
+				.thenReturn(List.of(programMentor(both.getId(), ProgramMentorStatus.ACCEPTED)));
+		when(appUserRepository.findAllById(List.of(both.getId()))).thenReturn(List.of(both));
+
+		service.post(coordinator.getId(), program.getId(), new PostProgramAnnouncementRequest(null, "Demo Day"));
+
+		verify(notificationService).create(eq(both), any(), anyString(), anyString(), eq("/messages"));
+		verify(notificationService).create(eq(both), any(), anyString(), anyString(), eq("/mentor-dashboard/messages"));
+		verify(appUserRepository, never()).findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(any(), any(),
+				any());
+	}
+
+	@Test
+	void anOdtuProgramsMentorWhoIsNotAStudentKeepsTheMentorLink() {
+		Program semester = semester(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		when(programService.requireManagedProgram(coordinator.getId(), semester.getId())).thenReturn(semester);
+		when(announcementRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(semester.getId()))
+				.thenReturn(List.of(programMentor(ayse.getId(), ProgramMentorStatus.ACCEPTED)));
+
+		service.post(coordinator.getId(), semester.getId(), new PostProgramAnnouncementRequest(null, "Duyuru"));
+
+		verify(notificationService).create(eq(ayse), any(), anyString(), anyString(),
+				eq("/mentor-dashboard/messages"));
+	}
+
+	@Test
+	void aStudentWhoAlsoMentorsTheirProgramReadsItOnce() {
+		Program semester = semester(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		AppUser peerMentor = student("Mert Aydın", semester);
+		peerMentor.grant(UserRole.MENTOR, PermissionSource.BADGE, Instant.now());
+		when(appUserRepository.findById(peerMentor.getId())).thenReturn(Optional.of(peerMentor));
+		when(programMentorRepository.findByMentorIdAndStatusOrderByCreatedAtDesc(peerMentor.getId(),
+				ProgramMentorStatus.ACCEPTED))
+				.thenReturn(List.of(programMentor(peerMentor.getId(), ProgramMentorStatus.ACCEPTED, semester)));
+		when(programRepository.findAllById(List.of(semester.getId()))).thenReturn(List.of(semester));
+		ProgramAnnouncement announcement = announcement();
+		announcement.setProgramId(semester.getId());
+		when(announcementRepository.findByProgramIdInOrderByCreatedAtDesc(Set.of(semester.getId())))
+				.thenReturn(List.of(announcement));
+
+		assertThat(service.mine(peerMentor.getId())).hasSize(1);
+	}
+
+	@Test
 	void anIskurProgramPostsInGenelDuyurularInstead() {
 		Program iskur = semester(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR));
 		when(programService.requireManagedProgram(coordinator.getId(), iskur.getId())).thenReturn(iskur);
@@ -252,8 +303,12 @@ class ProgramAnnouncementServiceTest {
 	}
 
 	private ProgramMentor programMentor(UUID mentorId, ProgramMentorStatus status) {
+		return programMentor(mentorId, status, program);
+	}
+
+	private static ProgramMentor programMentor(UUID mentorId, ProgramMentorStatus status, Program of) {
 		ProgramMentor row = new ProgramMentor();
-		row.setProgramId(program.getId());
+		row.setProgramId(of.getId());
 		row.setMentorId(mentorId);
 		row.setStatus(status);
 		return row;
