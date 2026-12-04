@@ -96,6 +96,22 @@ class MentorFreeSlotQueryTest {
 		assertThat(query(asked)).containsExactly(asked.getId());
 	}
 
+	@Test
+	void theUnbookedSlotsQueryReturnsTheSlotsTheIdQueryCounts() {
+		AppUser mentor = mentor("slots");
+		Instant booked = Instant.parse("2026-11-18T12:00:00Z");
+		Instant free = Instant.parse("2026-11-19T12:00:00Z");
+		slot(mentor, booked);
+		meeting(mentor, booked, MeetingStatus.SCHEDULED);
+		slot(mentor, free);
+		slot(mentor, UNTIL);
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(slots.findUnbookedSlotsBetween(List.of(mentor.getId()), FROM, UNTIL, MeetingStatus.SCHEDULED))
+				.extracting(MentorAvailabilitySlot::getStartsAt).containsExactly(free);
+	}
+
 	private List<UUID> query(AppUser... mentors) {
 		entityManager.flush();
 		entityManager.clear();

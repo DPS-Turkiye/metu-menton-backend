@@ -613,7 +613,7 @@ public class MentorshipRequestService {
 			int minutes = mentorAvailabilitySlotRepository
 					.findFirstByMentorIdAndStartsAt(request.getMentor().getId(), scheduledAt)
 					.map(MentorAvailabilitySlot::getDurationMinutes)
-					.orElse(45);
+					.orElse(MentorSlotHolds.DEFAULT_MINUTES);
 			meeting = meetingRepository.saveAndFlush(Meeting.forLoggedEntry(
 					request,
 					scheduledAt,

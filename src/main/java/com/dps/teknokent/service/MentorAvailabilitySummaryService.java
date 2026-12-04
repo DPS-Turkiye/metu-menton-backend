@@ -4,14 +4,13 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.dto.responses.PersonSummaryResponse;
-import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
@@ -19,7 +18,8 @@ import com.dps.teknokent.util.MeetingSlotTimes;
 
 /**
  * A mentor's availability as the profile summary shows it. Days off older than today (in the app's zone), past slots
- * and booked slots are left out; the mentor's reason for a day off stays private.
+ * and taken slots (booked, or held by an open peer request) are left out; the mentor's reason for a day off stays
+ * private.
  */
 @Service
 public class MentorAvailabilitySummaryService {
@@ -29,23 +29,23 @@ public class MentorAvailabilitySummaryService {
 	private final MentorAvailabilityRuleRepository ruleRepository;
 	private final MentorAvailabilityExceptionRepository exceptionRepository;
 	private final MentorAvailabilitySlotRepository slotRepository;
-	private final MeetingRepository meetingRepository;
+	private final MentorSlotHolds mentorSlotHolds;
 	private final Clock clock;
 
 	@Autowired
 	public MentorAvailabilitySummaryService(MentorAvailabilityRuleRepository ruleRepository,
 			MentorAvailabilityExceptionRepository exceptionRepository, MentorAvailabilitySlotRepository slotRepository,
-			MeetingRepository meetingRepository) {
-		this(ruleRepository, exceptionRepository, slotRepository, meetingRepository, Clock.systemUTC());
+			MentorSlotHolds mentorSlotHolds) {
+		this(ruleRepository, exceptionRepository, slotRepository, mentorSlotHolds, Clock.systemUTC());
 	}
 
 	MentorAvailabilitySummaryService(MentorAvailabilityRuleRepository ruleRepository,
 			MentorAvailabilityExceptionRepository exceptionRepository, MentorAvailabilitySlotRepository slotRepository,
-			MeetingRepository meetingRepository, Clock clock) {
+			MentorSlotHolds mentorSlotHolds, Clock clock) {
 		this.ruleRepository = ruleRepository;
 		this.exceptionRepository = exceptionRepository;
 		this.slotRepository = slotRepository;
-		this.meetingRepository = meetingRepository;
+		this.mentorSlotHolds = mentorSlotHolds;
 		this.clock = clock;
 	}
 
@@ -53,6 +53,7 @@ public class MentorAvailabilitySummaryService {
 	public PersonSummaryResponse.Availability of(UUID mentorId) {
 		Instant now = clock.instant();
 		LocalDate today = LocalDate.ofInstant(now, MeetingSlotTimes.APP_ZONE);
+		Predicate<Instant> taken = mentorSlotHolds.takenFor(mentorId);
 		return new PersonSummaryResponse.Availability(
 				ruleRepository.findByMentorIdOrderByDayOfWeekAscStartTimeAsc(mentorId).stream()
 						.map(rule -> new PersonSummaryResponse.WeeklyWindow(rule.day(), rule.getStartTime(),
@@ -63,8 +64,7 @@ public class MentorAvailabilitySummaryService {
 						.toList(),
 				slotRepository.findTop20ByMentorIdAndRuleIsNullAndStartsAtAfterOrderByStartsAtAsc(mentorId, now)
 						.stream()
-						.filter(slot -> !meetingRepository.existsByMentorIdAndScheduledAtAndStatus(mentorId,
-								slot.getStartsAt(), MeetingStatus.SCHEDULED))
+						.filter(slot -> !taken.test(slot.getStartsAt()))
 						.limit(EXTRA_SLOT_LIMIT)
 						.map(slot -> new PersonSummaryResponse.ExtraSlot(slot.getStartsAt(), slot.getDurationMinutes()))
 						.toList());

@@ -1,12 +1,16 @@
 package com.dps.teknokent.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.AppointmentKind;
 import com.dps.teknokent.domain.AppointmentStatus;
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
@@ -27,7 +32,10 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * The student workspace's appointments: the meetings booked on the student's peer-mentoring requests, as the mentee
- * and as the mentor. A request without a booked time is not an appointment; it stays in Mentorluk Al / Ver.
+ * and as the mentor, plus the requests the student sent that still hold their picked time (Randevularım · Talepler,
+ * Figma 3.6). A request no longer holds a time once it is answered or withdrawn, or {@link MentorSlotHolds#HOLD_FOR}
+ * after it was sent; it then stays in Mentorluk Al only. Requests the student received as a mentor are answered in
+ * Mentorluk Ver, not here.
  */
 @Service
 @RequiredArgsConstructor
@@ -36,6 +44,7 @@ public class PeerAppointmentService {
 	private final PeerMentoringService peerMentoringService;
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MeetingRepository meetingRepository;
+	private final MentorSlotHolds mentorSlotHolds;
 
 	@Transactional(readOnly = true)
 	public List<AppointmentResponse> appointments(UUID actorId) {
@@ -50,12 +59,48 @@ public class PeerAppointmentService {
 		if (requests.isEmpty()) {
 			return List.of();
 		}
-		return meetingRepository.findByMentorshipRequestIdIn(requests.keySet()).stream()
+		List<Meeting> meetings = meetingRepository.findByMentorshipRequestIdIn(requests.keySet());
+		Set<UUID> booked = meetings.stream().map(meeting -> meeting.getMentorshipRequest().getId())
+				.collect(Collectors.toSet());
+		Instant now = Instant.now();
+		Stream<AppointmentResponse> held = requests.values().stream()
+				.filter(request -> request.getRequester().getId().equals(student.getId()))
+				// Only one still waiting for the mentor: another answer (a question, other times) isn't "Onay
+				// Bekliyor".
+				.filter(request -> request.getStatus() == MentorshipRequestStatus.PENDING)
+				.filter(request -> !booked.contains(request.getId()))
+				.flatMap(request -> MentorSlotHolds.heldTime(request, now)
+						.filter(startsAt -> startsAt.isAfter(now))
+						.map(startsAt -> toPendingResponse(request, startsAt))
+						.stream());
+		Stream<AppointmentResponse> sessions = meetings.stream()
 				.flatMap(meeting -> Optional.ofNullable(requests.get(meeting.getMentorshipRequest().getId()))
 						.map(request -> toResponse(meeting, request, student))
-						.stream())
+						.stream());
+		return Stream.concat(sessions, held)
 				.sorted(Comparator.comparing(AppointmentResponse::startsAt))
 				.toList();
+	}
+
+	/** A sent request at the time it holds, as long as the mentor's slot there runs; its id is the request's. */
+	private AppointmentResponse toPendingResponse(MentorshipRequest request, Instant startsAt) {
+		AppUser mentor = request.getMentor();
+		return new AppointmentResponse(
+				request.getId(),
+				request.getId(),
+				AppointmentKind.PEER_MENTORING,
+				UserRole.MENTEE,
+				AppointmentStatus.PENDING,
+				PeerTopicCategory.fromText(request.getSupportArea()),
+				request.getSummary(),
+				new AppointmentResponse.Counterpart(mentor.getId(), mentor.getFullName(), null,
+						peerMentoringService.departmentOf(mentor.getId(), null)),
+				startsAt,
+				startsAt.plusSeconds(60L * mentorSlotHolds.minutesAt(mentor.getId(), startsAt)),
+				null,
+				null,
+				null,
+				null);
 	}
 
 	private AppointmentResponse toResponse(Meeting meeting, MentorshipRequest request, AppUser viewer) {

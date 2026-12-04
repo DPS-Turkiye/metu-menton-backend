@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -11,6 +12,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -115,6 +119,94 @@ class MentorSlotHoldsTest {
 		});
 
 		assertThat(holds.freeSlots(MENTOR_ID)).containsExactly(free);
+	}
+
+	@Test
+	void manyMentorsHeldTimesComeFromOneQueryGroupedByMentor() {
+		UUID other = UUID.randomUUID();
+		UUID idle = UUID.randomUUID();
+		Instant holdStart = Instant.now().minus(MentorSlotHolds.HOLD_FOR);
+		when(requests.findByMentorIdInAndStatusInAndCreatedAtAfter(any(), any(), any())).thenAnswer(call -> {
+			Instant since = call.getArgument(2);
+			assertThat(since).isBetween(holdStart, holdStart.plusSeconds(60));
+			return List.of(requestFor(MENTOR_ID, "preferredSlots:2099-03-04T17:00"),
+					requestFor(other, "preferredSlots:2099-03-05T17:00"), requestFor(other, "Merhaba"));
+		});
+
+		assertThat(holds.heldTimes(List.of(MENTOR_ID, other, idle))).containsOnly(
+				Map.entry(MENTOR_ID, Set.of(HELD)), Map.entry(other, Set.of(BOOKED)));
+		assertThat(holds.heldTimes(List.of())).isEmpty();
+	}
+
+	@Test
+	void aRequestHoldsNothingOnceAnsweredOrAfterTheHold() {
+		Instant now = Instant.now();
+		MentorshipRequest open = request("preferredSlots:2099-03-04T17:00");
+		MentorshipRequest accepted = request("preferredSlots:2099-03-04T17:00");
+		accepted.setStatus(MentorshipRequestStatus.ACCEPTED);
+		MentorshipRequest stale = request("preferredSlots:2099-03-04T17:00");
+		stale.setCreatedAt(now.minus(MentorSlotHolds.HOLD_FOR).minusSeconds(1));
+
+		assertThat(MentorSlotHolds.heldTime(open, now)).contains(HELD);
+		assertThat(MentorSlotHolds.heldTime(accepted, now)).isEmpty();
+		assertThat(MentorSlotHolds.heldTime(stale, now)).isEmpty();
+	}
+
+	@Test
+	void aMentorWhoseOnlyFreeTimeInTheWindowIsHeldIsNotFree() {
+		UUID heldOnly = UUID.randomUUID();
+		UUID heldAndFree = UUID.randomUUID();
+		UUID noHolds = UUID.randomUUID();
+		Instant from = Instant.parse("2099-03-01T00:00:00Z");
+		Instant until = from.plus(Duration.ofDays(7));
+		List<UUID> asked = List.of(heldOnly, heldAndFree, noHolds);
+		when(slots.findMentorIdsWithFreeSlotBetween(asked, from, until, MeetingStatus.SCHEDULED))
+				.thenReturn(asked);
+		when(requests.findByMentorIdInAndStatusInAndCreatedAtAfter(any(), any(), any())).thenReturn(List.of(
+				requestFor(heldOnly, "preferredSlots:2099-03-04T17:00"),
+				requestFor(heldAndFree, "preferredSlots:2099-03-04T17:00")));
+		when(slots.findUnbookedSlotsBetween(any(), eq(from), eq(until), eq(MeetingStatus.SCHEDULED)))
+				.thenAnswer(call -> {
+					Collection<UUID> ids = call.getArgument(0);
+					assertThat(ids).containsExactlyInAnyOrder(heldOnly, heldAndFree);
+					return List.of(slot(heldOnly, HELD), slot(heldAndFree, HELD), slot(heldAndFree, FREE));
+				});
+
+		assertThat(holds.withFreeSlotBetween(asked, from, until)).containsExactlyInAnyOrder(heldAndFree, noHolds);
+	}
+
+	@Test
+	void withoutHoldsTheFreeMentorsNeedNoSecondQuery() {
+		Instant from = Instant.parse("2099-03-01T00:00:00Z");
+		Instant until = from.plus(Duration.ofDays(7));
+		when(slots.findMentorIdsWithFreeSlotBetween(List.of(MENTOR_ID), from, until, MeetingStatus.SCHEDULED))
+				.thenReturn(List.of(MENTOR_ID));
+
+		assertThat(holds.withFreeSlotBetween(List.of(MENTOR_ID), from, until)).containsExactly(MENTOR_ID);
+		assertThat(holds.withFreeSlotBetween(List.of(), from, until)).isEmpty();
+		verify(slots, never()).findUnbookedSlotsBetween(any(), any(), any(), any());
+	}
+
+	@Test
+	void aMeetingRunsForTheMentorsSlotThereOrTheDefaultWithoutOne() {
+		when(slots.findFirstByMentorIdAndStartsAt(MENTOR_ID, FREE)).thenReturn(Optional.of(slot(FREE)));
+
+		assertThat(holds.minutesAt(MENTOR_ID, FREE)).isEqualTo(30);
+		assertThat(holds.minutesAt(MENTOR_ID, HELD)).isEqualTo(MentorSlotHolds.DEFAULT_MINUTES);
+	}
+
+	private static MentorshipRequest requestFor(UUID mentorId, String requesterMessage) {
+		AppUser mentor = new AppUser();
+		mentor.setId(mentorId);
+		MentorshipRequest request = request(requesterMessage);
+		request.setMentor(mentor);
+		return request;
+	}
+
+	private static MentorAvailabilitySlot slot(UUID mentorId, Instant startsAt) {
+		MentorAvailabilitySlot slot = slot(startsAt);
+		slot.getMentor().setId(mentorId);
+		return slot;
 	}
 
 	private static MentorshipRequest request(String requesterMessage) {

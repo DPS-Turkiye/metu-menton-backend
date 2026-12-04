@@ -26,7 +26,7 @@ public record AppointmentResponse(
 		Instant startsAt,
 		Instant endsAt,
 		@Nullable String place,
-		String onlineUrl,
+		@Nullable String onlineUrl,
 		@Nullable Time alternative,
 		@Nullable String rejectReason) {
 

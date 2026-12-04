@@ -63,12 +63,13 @@ class PeerMentorMatchTest {
 	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
 	private final MentorProfileRepository profileRepository = mock(MentorProfileRepository.class);
 	private final ProgramPeerCategoryService peerCategories = mock(ProgramPeerCategoryService.class);
-	private final MentorAvailabilitySlotRepository slots = mock(MentorAvailabilitySlotRepository.class);
+	private final MentorSlotHolds holds = mock(MentorSlotHolds.class);
 	private final PeerMentoringService service = new PeerMentoringService(lookup, directory, people, programs, profiles,
 			mock(MentorshipRequestService.class), requests, mock(PersonalTeamService.class), profileRepository,
 			mock(AppUserRepository.class), mock(BadgeService.class), peerCategories,
-			mock(ProgramMentorRepository.class), mock(ProgramRepository.class), slots,
-			mock(PeerMentorDraftRepository.class), mock(MentorSlotHolds.class));
+			mock(ProgramMentorRepository.class), mock(ProgramRepository.class),
+			mock(MentorAvailabilitySlotRepository.class),
+			mock(PeerMentorDraftRepository.class), holds);
 
 	private final List<MentorProfileResponse> everyone = new ArrayList<>();
 	private final Set<UUID> inProgram = new HashSet<>();
@@ -96,8 +97,7 @@ class PeerMentorMatchTest {
 			return ids.stream().map(published::get).toList();
 		});
 		when(profileRepository.findIdsNotAcceptingRequests(any())).thenReturn(paused);
-		when(slots.findMentorIdsWithFreeSlotBetween(any(), any(), any(), any()))
-				.thenAnswer(invocation -> List.copyOf(free));
+		when(holds.withFreeSlotBetween(any(), any(), any())).thenAnswer(invocation -> Set.copyOf(free));
 		when(requests.countByMentorIdInAndStatusIn(any(), any())).thenAnswer(invocation -> waiting.entrySet().stream()
 				.map(entry -> count(entry.getKey(), entry.getValue()))
 				.toList());
