@@ -7,11 +7,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.List;
@@ -36,6 +38,7 @@ import com.dps.teknokent.dto.requests.PeerMentorProfileDraft;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
 import com.dps.teknokent.dto.responses.AdviseeProfileResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilityRuleResponse;
+import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerExperienceCardResponse;
 import com.dps.teknokent.dto.responses.PeerMenteeProfileResponse;
@@ -157,6 +160,32 @@ class PeerMentoringControllerTest {
 		mockMvc.perform(put("/api/peer-mentoring/profile/intake").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"menteeCapacity\":4,\"acceptingRequests\":false}"))
 				.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void aMentorsFreeTimesAreForTheSignedInStudent() throws Exception {
+		UUID slotId = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
+		when(peerMentoringService.slots(ACTOR, MENTOR)).thenReturn(List.of(new MentorAvailabilitySlotResponse(
+				slotId, Instant.parse("2099-03-04T14:00:00Z"), 30, false)));
+
+		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR + "/slots")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR + "/slots").with(signedInAs(ACTOR)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].id").value(slotId.toString()))
+				.andExpect(jsonPath("$[0].startsAt").value("2099-03-04T14:00:00Z"))
+				.andExpect(jsonPath("$[0].durationMinutes").value(30));
+	}
+
+	@Test
+	void aRequestWithoutAPickedTimeIsABadRequest() throws Exception {
+		mockMvc.perform(post("/api/peer-mentoring/requests").with(signedInAs(ACTOR))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"mentorId": "%s", "category": "CAREER_INTERNSHIP",
+						 "message": "Staj başvurusu için CV'me bakar mısın?"}
+						""".formatted(MENTOR)))
+				.andExpect(status().isBadRequest());
+		verifyNoInteractions(peerMentoringService);
 	}
 
 	@Test

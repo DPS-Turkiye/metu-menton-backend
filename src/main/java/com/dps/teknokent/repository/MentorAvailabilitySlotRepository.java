@@ -3,6 +3,7 @@ package com.dps.teknokent.repository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -17,6 +18,8 @@ public interface MentorAvailabilitySlotRepository extends JpaRepository<MentorAv
 	List<MentorAvailabilitySlot> findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(UUID mentorId, Instant startsAt);
 
 	boolean existsByMentorIdAndStartsAt(UUID mentorId, Instant startsAt);
+
+	Optional<MentorAvailabilitySlot> findFirstByMentorIdAndStartsAt(UUID mentorId, Instant startsAt);
 
 	List<MentorAvailabilitySlot> findByRuleIdAndStartsAtAfter(UUID ruleId, Instant startsAt);
 

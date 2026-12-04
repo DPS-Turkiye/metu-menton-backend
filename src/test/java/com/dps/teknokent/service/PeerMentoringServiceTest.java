@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,6 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -59,6 +61,7 @@ import com.dps.teknokent.dto.responses.PublicBadgeResponse;
 import com.dps.teknokent.dto.responses.StudentProfileResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
+import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorExperience;
 import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.MentorshipRequest;
@@ -81,6 +84,7 @@ import com.dps.teknokent.util.MeetingSlotTimes;
 class PeerMentoringServiceTest {
 
 	private static final UUID PROGRAM_ID = UUID.randomUUID();
+	private static final UUID SLOT_ID = UUID.randomUUID();
 
 	private final DomainLookupService lookup = mock(DomainLookupService.class);
 	private final InstitutionDirectoryService directory = mock(InstitutionDirectoryService.class);
@@ -98,6 +102,7 @@ class PeerMentoringServiceTest {
 	private final ProgramRepository programRepository = mock(ProgramRepository.class);
 	private final MentorAvailabilitySlotRepository slots = mock(MentorAvailabilitySlotRepository.class);
 	private final PeerMentorDraftRepository drafts = mock(PeerMentorDraftRepository.class);
+	private final MentorSlotHolds holds = mock(MentorSlotHolds.class);
 	private PeerMentoringService service;
 	private List<MentorProfileResponse> programProfiles;
 	private MentorProfile published;
@@ -110,7 +115,7 @@ class PeerMentoringServiceTest {
 	void setUp() {
 		service = new PeerMentoringService(lookup, directory, people, programs, profiles, requestService, requests,
 				personalTeams, profileRepository, users, badges, peerCategories, programMentors, programRepository,
-				slots, drafts);
+				slots, drafts, holds);
 		student = user("Ayşe Yılmaz", Set.of(IdentityKind.STUDENT), UserRole.MENTEE);
 		student.setProgramId(PROGRAM_ID);
 		peerMentor = user("Zeynep Demir", Set.of(IdentityKind.STUDENT), UserRole.MENTEE, UserRole.MENTOR);
@@ -265,7 +270,8 @@ class PeerMentoringServiceTest {
 		activate(EnumSet.of(PeerTopicCategory.TECHNICAL_DIGITAL));
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
-				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?")))
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -287,7 +293,8 @@ class PeerMentoringServiceTest {
 		activate(EnumSet.of(PeerTopicCategory.CAREER_INTERNSHIP, PeerTopicCategory.INTERNATIONAL));
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
-				peerMentor.getId(), PeerTopicCategory.INTERNATIONAL, "Erasmus başvurusu için yardım isterim, lütfen.")))
+				peerMentor.getId(), PeerTopicCategory.INTERNATIONAL, "Erasmus başvurusu için yardım isterim, lütfen.",
+				SLOT_ID)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -343,10 +350,14 @@ class PeerMentoringServiceTest {
 		when(created.id()).thenReturn(requestId);
 		when(requestService.create(any())).thenReturn(created);
 		MentorshipRequest saved = request(requestId, peerMentor, PeerTopicCategory.CAREER_INTERNSHIP.name());
+		Instant startsAt = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
+		saved.setRequesterMessage("preferredSlots:2099-03-04T17:00");
 		when(requests.findById(requestId)).thenReturn(Optional.of(saved));
+		when(slots.findById(SLOT_ID)).thenReturn(Optional.of(slot(peerMentor, startsAt)));
 
 		PeerMentoringRequestResponse response = service.create(student.getId(), new CreatePeerMentoringRequest(null,
-				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "  Staj başvurusu için CV'me bakar mısın?  "));
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "  Staj başvurusu için CV'me bakar mısın?  ",
+				SLOT_ID));
 
 		ArgumentCaptor<CreateMentorshipRequestSubmission> submission = ArgumentCaptor
 				.forClass(CreateMentorshipRequestSubmission.class);
@@ -356,14 +367,94 @@ class PeerMentoringServiceTest {
 		assertThat(submission.getValue().mentorId()).isEqualTo(peerMentor.getId());
 		assertThat(submission.getValue().supportArea()).isEqualTo("CAREER_INTERNSHIP");
 		assertThat(submission.getValue().summary()).isEqualTo("Staj başvurusu için CV'me bakar mısın?");
+		assertThat(submission.getValue().requesterMessage()).isEqualTo("preferredSlots:2099-03-04T17:00");
+		// The mentor is locked before the open-request check, so a double send can't open two.
+		InOrder order = inOrder(holds, requests);
+		order.verify(holds).lock(peerMentor.getId());
+		order.verify(requests).findByRequesterIdOrderByCreatedAtDesc(student.getId());
 		assertThat(response.category()).isEqualTo(PeerTopicCategory.CAREER_INTERNSHIP);
 		assertThat(response.mentor().fullName()).isEqualTo("Zeynep Demir");
+		assertThat(response.proposedStartsAt()).isEqualTo(startsAt);
+	}
+
+	@Test
+	void aRequestForATimeThatIsBookedOrHeldIsRefusedBeforeAnyTeamIsMade() {
+		Instant startsAt = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
+		when(slots.findById(SLOT_ID)).thenReturn(Optional.of(slot(peerMentor, startsAt)));
+		when(holds.isTaken(peerMentor.getId(), startsAt)).thenReturn(true);
+
+		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
+				.isInstanceOf(ConflictException.class);
+		verify(personalTeams, never()).ensureFor(any());
+		verify(requestService, never()).create(any());
+	}
+
+	@Test
+	void aRequestForAnotherMentorsSlotOrAMissingOneIsRefused() {
+		when(slots.findById(SLOT_ID)).thenReturn(Optional.of(slot(teknokentMentor,
+				MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00"))));
+
+		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
+				.isInstanceOf(ConflictException.class);
+
+		when(slots.findById(SLOT_ID)).thenReturn(Optional.empty());
+		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
+				.isInstanceOf(ConflictException.class);
+		verify(requestService, never()).create(any());
+	}
+
+	@Test
+	void aRequestForATimeLessThanFourHoursAwayIsRefused() {
+		when(slots.findById(SLOT_ID)).thenReturn(Optional.of(slot(peerMentor,
+				Instant.now().plus(Duration.ofHours(1)))));
+
+		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(requestService, never()).create(any());
+	}
+
+	@Test
+	void aStudentSeesTheFreeTimesOfTheirProgramsPeerMentorOnly() {
+		MentorAvailabilitySlot free = slot(peerMentor, MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00"));
+		when(holds.freeSlots(peerMentor.getId())).thenReturn(List.of(free));
+
+		assertThat(service.slots(student.getId(), peerMentor.getId()))
+				.singleElement()
+				.satisfies(slot -> {
+					assertThat(slot.id()).isEqualTo(free.getId());
+					assertThat(slot.startsAt()).isEqualTo(free.getStartsAt());
+					assertThat(slot.durationMinutes()).isEqualTo(30);
+					assertThat(slot.booked()).isFalse();
+				});
+		assertThatThrownBy(() -> service.slots(student.getId(), teknokentMentor.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		assertThatThrownBy(() -> service.slots(student.getId(), student.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+	}
+
+	@Test
+	void aRequestSentBeforeTimesWerePickedCarriesNone() {
+		MentorshipRequest old = request(UUID.randomUUID(), peerMentor, "CAREER_INTERNSHIP");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of(old));
+
+		assertThat(service.requests(student.getId(), UserRole.MENTEE))
+				.singleElement()
+				.satisfies(response -> assertThat(response.proposedStartsAt()).isNull());
 	}
 
 	@Test
 	void aMentorOutsideTheProgramIsRefusedBeforeAnyTeamIsMade() {
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
-				teknokentMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Startup fikrim için yardım isterim.")))
+				teknokentMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Startup fikrim için yardım isterim.",
+				SLOT_ID)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -376,7 +467,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP,
-				"Bir sorum daha olacaktı, yardım eder misin?")))
+				"Bir sorum daha olacaktı, yardım eder misin?", SLOT_ID)))
 				.isInstanceOf(ConflictException.class);
 		verify(personalTeams, never()).ensureFor(any());
 	}
@@ -392,7 +483,8 @@ class PeerMentoringServiceTest {
 					assertThat(card.capacityFull()).isFalse();
 				});
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
-				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?")))
+				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
+				SLOT_ID)))
 				.isInstanceOf(ConflictException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -738,6 +830,15 @@ class PeerMentoringServiceTest {
 		request.setSummary("mesaj");
 		request.setStatus(MentorshipRequestStatus.PENDING);
 		return request;
+	}
+
+	private static MentorAvailabilitySlot slot(AppUser mentor, Instant startsAt) {
+		MentorAvailabilitySlot slot = new MentorAvailabilitySlot();
+		slot.setId(UUID.randomUUID());
+		slot.setMentor(mentor);
+		slot.setStartsAt(startsAt);
+		slot.setDurationMinutes(30);
+		return slot;
 	}
 
 	private void activate(Set<PeerTopicCategory> active) {

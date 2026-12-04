@@ -38,4 +38,13 @@ public enum PeerTopicCategory {
 				.findFirst()
 				.orElse(null);
 	}
+
+	/**
+	 * The category a stored code names exactly (what a peer request stores); null for a label or anything else, so a
+	 * startup's free-text support area never reads as one.
+	 */
+	public static @Nullable PeerTopicCategory fromCode(@Nullable String code) {
+		return code == null ? null
+				: Arrays.stream(values()).filter(category -> category.name().equals(code)).findFirst().orElse(null);
+	}
 }

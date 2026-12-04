@@ -8,10 +8,14 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
-/** A student asks a peer mentor of their program for help on one of the board's categories. */
+/**
+ * A student asks a peer mentor of their program for help on one of the board's categories, at one of the mentor's
+ * free slots: the time is held while the request is open and becomes the first meeting when the mentor accepts.
+ */
 public record CreatePeerMentoringRequest(
 		UUID actorId,
 		@NotNull UUID mentorId,
 		@NotNull PeerTopicCategory category,
-		@NotBlank @Size(min = 20, max = 1000) String message) {
+		@NotBlank @Size(min = 20, max = 1000) String message,
+		@NotNull UUID slotId) {
 }

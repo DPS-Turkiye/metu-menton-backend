@@ -40,6 +40,7 @@ import com.dps.teknokent.dto.requests.CreateMentorshipRequestSubmission;
 import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
 import com.dps.teknokent.dto.requests.PeerExperienceCardRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
+import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.MentorProfileResponse;
 import com.dps.teknokent.dto.responses.MentorshipRequestResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
@@ -51,6 +52,7 @@ import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
+import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorExperience;
 import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.MentorshipRequest;
@@ -70,6 +72,7 @@ import com.dps.teknokent.repository.PeerMentorDraftRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
+import com.dps.teknokent.util.ProposedSlots;
 import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
 
@@ -109,6 +112,7 @@ public class PeerMentoringService {
 	private final ProgramRepository programRepository;
 	private final MentorAvailabilitySlotRepository mentorAvailabilitySlotRepository;
 	private final PeerMentorDraftRepository peerMentorDraftRepository;
+	private final MentorSlotHolds mentorSlotHolds;
 
 	/**
 	 * The peer mentors of the student's program, the student left out; empty for a student in no program. A
@@ -343,6 +347,8 @@ public class PeerMentoringService {
 		if (!notAccepting(List.of(mentorProfile)).isEmpty()) {
 			throw new ConflictException(Texts.forRequest("error.peerMentorNotAccepting"));
 		}
+		// Locked before the checks, so a double send can't open two requests or take one time twice.
+		mentorSlotHolds.lock(request.mentorId());
 		boolean alreadyOpen = mentorshipRequestRepository.findByRequesterIdOrderByCreatedAtDesc(student.getId())
 				.stream()
 				.anyMatch(existing -> existing.getMentor().getId().equals(request.mentorId())
@@ -350,6 +356,7 @@ public class PeerMentoringService {
 		if (alreadyOpen) {
 			throw new ConflictException(Texts.forRequest("error.peerRequestOpen"));
 		}
+		Instant startsAt = requireFreeSlot(request.mentorId(), request.slotId());
 		Organization team = personalTeamService.ensureFor(student);
 		MentorshipRequestResponse created = mentorshipRequestService.create(new CreateMentorshipRequestSubmission(
 				student.getId(),
@@ -361,11 +368,41 @@ public class PeerMentoringService {
 				MentorshipRequestUrgency.NOT_URGENT,
 				MentorshipRequestFormat.SINGLE_MEETING,
 				MeetingMode.NO_PREFERENCE,
-				null,
+				ProposedSlots.PREFERRED_LINE_PREFIX + MeetingSlotTimes.formatMachineSlot(startsAt),
 				null,
 				null));
 		return toResponse(mentorshipRequestRepository.findById(created.id())
 				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + created.id())));
+	}
+
+	/**
+	 * The times a student may pick for a first meeting with one of their program's peer mentors: 404 for anyone else,
+	 * so the endpoint does not tell which ids are mentors elsewhere.
+	 */
+	@Transactional(readOnly = true)
+	public List<MentorAvailabilitySlotResponse> slots(UUID actorId, UUID mentorId) {
+		AppUser student = requireStudent(actorId);
+		if (student.getId().equals(mentorId) || peerMentorsFor(student, mentorId).isEmpty()) {
+			throw new ResourceNotFoundException("Peer mentor not found: " + mentorId);
+		}
+		return mentorSlotHolds.freeSlots(mentorId).stream()
+				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
+						slot.getDurationMinutes(), false))
+				.toList();
+	}
+
+	/** The start of the mentor's slot the student picked, once it is known to be theirs to take (mentor locked). */
+	private Instant requireFreeSlot(UUID mentorId, UUID slotId) {
+		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(slotId)
+				.filter(found -> found.getMentor().getId().equals(mentorId))
+				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.peerSlotUnavailable")));
+		if (slot.getStartsAt().isBefore(MeetingSlotTimes.earliestBookable())) {
+			throw new InvalidRequestException(Texts.forRequest("error.slotTooSoon"));
+		}
+		if (mentorSlotHolds.isTaken(mentorId, slot.getStartsAt())) {
+			throw new ConflictException(Texts.forRequest("error.peerSlotUnavailable"));
+		}
+		return slot.getStartsAt();
 	}
 
 	/** The peer mentor's own profile; 404 until they publish one with the wizard. */
@@ -661,7 +698,12 @@ public class PeerMentoringService {
 				request.getSummary(),
 				request.getStatus(),
 				request.getCreatedAt(),
-				request.getAcceptedAt());
+				request.getAcceptedAt(),
+				ProposedSlots.preferred(request.getRequesterMessage()).stream()
+						.map(MeetingSlotTimes::parseMachineSlot)
+						.filter(Objects::nonNull)
+						.findFirst()
+						.orElse(null));
 	}
 
 	@Nullable

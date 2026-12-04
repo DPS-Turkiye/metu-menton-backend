@@ -68,7 +68,7 @@ class PeerMentorMatchTest {
 			mock(MentorshipRequestService.class), requests, mock(PersonalTeamService.class), profileRepository,
 			mock(AppUserRepository.class), mock(BadgeService.class), peerCategories,
 			mock(ProgramMentorRepository.class), mock(ProgramRepository.class), slots,
-			mock(PeerMentorDraftRepository.class));
+			mock(PeerMentorDraftRepository.class), mock(MentorSlotHolds.class));
 
 	private final List<MentorProfileResponse> everyone = new ArrayList<>();
 	private final Set<UUID> inProgram = new HashSet<>();
