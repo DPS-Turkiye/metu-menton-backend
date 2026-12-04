@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -117,6 +118,14 @@ public class MentorProfileService {
 				.stream()
 				.map(MentorAvailabilityRuleResponse::fromEntity)
 				.toList();
+	}
+
+	/** Where the mentor meets face to face (a peer mentor names it), or null when they meet online only. */
+	@Transactional(readOnly = true)
+	public @Nullable String meetingPlaceOf(UUID mentorId) {
+		return mentorProfileRepository.findOneById(mentorId)
+				.map(profile -> TextUtils.normalizeOptional(profile.getMeetingPlace()))
+				.orElse(null);
 	}
 
 	@Transactional(readOnly = true)

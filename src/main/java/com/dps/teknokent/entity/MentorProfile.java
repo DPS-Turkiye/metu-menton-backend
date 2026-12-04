@@ -170,6 +170,10 @@ public class MentorProfile {
 	@Column(name = "erasmus", length = 500)
 	private String erasmus;
 
+	/** Where a peer mentor meets face to face; null when they meet online only. */
+	@Column(name = "meeting_place", length = 200)
+	private String meetingPlace;
+
 	@ElementCollection
 	@CollectionTable(name = "mentor_strong_course", joinColumns = @JoinColumn(name = "mentor_id"))
 	@OrderColumn(name = "display_order")

@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.dps.teknokent.domain.AppointmentKind;
 import com.dps.teknokent.domain.AppointmentStatus;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 
@@ -27,6 +28,8 @@ public record AppointmentResponse(
 		Instant endsAt,
 		@Nullable String place,
 		@Nullable String onlineUrl,
+		/* Online or face to face, when the session names one (peer sessions picked since the choice existed). */
+		@Nullable PeerMeetingFormat format,
 		@Nullable Time alternative,
 		@Nullable String rejectReason) {
 

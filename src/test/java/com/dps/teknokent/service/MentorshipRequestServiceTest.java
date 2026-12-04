@@ -393,6 +393,42 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void decide_acceptingAFaceToFaceRequestBooksTheMentorsPlaceAndAnOnlineOneNone() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		when(mentorProfileService.meetingPlaceOf(MENTOR_ID)).thenReturn("Kütüphane, 2. kat");
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+		stubResponseLookups();
+
+		mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Talebini kabul ettim.", null));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getPlace()).isEqualTo("Kütüphane, 2. kat");
+	}
+
+	@Test
+	void decide_acceptingAnOnlineRequestBooksNoPlace() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
+		request.setMeetingMode(MeetingMode.ONLINE);
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+		stubResponseLookups();
+
+		mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Talebini kabul ettim.", null));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getPlace()).isNull();
+		verify(mentorProfileService, never()).meetingPlaceOf(any());
+	}
+
+	@Test
 	void decide_counterProposesAlternativeSlots() {
 		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000401");
 		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
@@ -978,6 +1014,27 @@ class MentorshipRequestServiceTest {
 		assertThat(meeting.status()).isEqualTo(MeetingStatus.SCHEDULED);
 		verify(notificationService).create(eq(request.getMentor()), eq(NotificationCategory.MEETING_CHANGE),
 				any(), any(), eq("/mentor-dashboard/calendar"));
+	}
+
+	@Test
+	void scheduleMeeting_aFaceToFaceFollowUpTakesTheMentorsPlace() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		Instant startsAt = Instant.now().plus(Duration.ofDays(2));
+		MentorAvailabilitySlot chosen = slot("00000000-0000-0000-0000-000000000911", request.getMentor(),
+				startsAt);
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(meetingRepository.findByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
+		when(mentorAvailabilitySlotRepository.findById(chosen.getId())).thenReturn(Optional.of(chosen));
+		when(mentorProfileService.meetingPlaceOf(MENTOR_ID)).thenReturn("B-204");
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+
+		mentorshipRequestService.scheduleMeeting(REQUEST_ID,
+				new ScheduleMentorshipRequest(REQUESTER_ID, chosen.getId()));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getPlace()).isEqualTo("B-204");
 	}
 
 	@Test

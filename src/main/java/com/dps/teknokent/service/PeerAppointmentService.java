@@ -19,6 +19,7 @@ import com.dps.teknokent.domain.AppointmentKind;
 import com.dps.teknokent.domain.AppointmentStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
@@ -99,6 +100,7 @@ public class PeerAppointmentService {
 				startsAt.plusSeconds(60L * mentorSlotHolds.minutesAt(mentor.getId(), startsAt)),
 				null,
 				null,
+				PeerMeetingFormat.of(request.getMeetingMode()),
 				null,
 				null);
 	}
@@ -118,8 +120,9 @@ public class PeerAppointmentService {
 						peerMentoringService.departmentOf(other.getId(), null)),
 				meeting.getScheduledAt(),
 				meeting.getScheduledAt().plusSeconds(60L * meeting.getDurationMinutes()),
-				null,
+				meeting.getPlace(),
 				meeting.getMeetLink(),
+				PeerMeetingFormat.of(request.getMeetingMode()),
 				null,
 				null);
 	}

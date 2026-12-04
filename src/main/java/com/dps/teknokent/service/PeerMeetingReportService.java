@@ -18,7 +18,6 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerMeetingTopic;
 import com.dps.teknokent.domain.PeerMeetingType;
@@ -257,14 +256,11 @@ public class PeerMeetingReportService {
 
 	/** The request's meeting mode; with no preference, a meeting with a link was held online. */
 	private static @Nullable PeerMeetingFormat defaultFormat(Meeting meeting) {
-		MeetingMode mode = meeting.getMentorshipRequest().getMeetingMode();
-		if (mode == MeetingMode.IN_PERSON) {
-			return PeerMeetingFormat.IN_PERSON;
+		PeerMeetingFormat picked = PeerMeetingFormat.of(meeting.getMentorshipRequest().getMeetingMode());
+		if (picked != null) {
+			return picked;
 		}
-		if (mode == MeetingMode.ONLINE || (meeting.getMeetLink() != null && !meeting.getMeetLink().isBlank())) {
-			return PeerMeetingFormat.ONLINE;
-		}
-		return null;
+		return meeting.getMeetLink() != null && !meeting.getMeetLink().isBlank() ? PeerMeetingFormat.ONLINE : null;
 	}
 
 	private void apply(PeerMeetingReport report, SavePeerMeetingReportRequest request) {

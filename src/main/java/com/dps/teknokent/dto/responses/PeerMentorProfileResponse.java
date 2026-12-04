@@ -3,6 +3,8 @@ package com.dps.teknokent.dto.responses;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
+
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PeerTopicLevel;
 
@@ -20,5 +22,7 @@ public record PeerMentorProfileResponse(
 		Integer menteeCapacity,
 		boolean acceptingRequests,
 		Map<PeerTopicCategory, PeerTopicLevel> levels,
-		List<PeerExperienceCardResponse> experiences) {
+		List<PeerExperienceCardResponse> experiences,
+		/* Where the mentor meets face to face; null when they meet online only. */
+		@Nullable String meetingPlace) {
 }

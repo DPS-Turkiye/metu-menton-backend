@@ -134,6 +134,10 @@ public class Meeting {
 	@Column(name = "meet_link", length = 2048)
 	private String meetLink;
 
+	/** Where a face-to-face session is held, copied from the mentor when it is booked. */
+	@Column(length = 200)
+	private String place;
+
 	@Column(name = "transcribe_requested", nullable = false)
 	private boolean transcribeRequested;
 

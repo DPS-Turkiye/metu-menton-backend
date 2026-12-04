@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -35,8 +37,10 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.BadgeCode;
 import com.dps.teknokent.domain.BadgeKind;
 import com.dps.teknokent.domain.IdentityKind;
+import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerExperienceKind;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PeerTopicLevel;
 import com.dps.teknokent.domain.PermissionSource;
@@ -171,7 +175,7 @@ class PeerMentoringServiceTest {
 				"  Staj başvurusu ve Erasmus planlamasında yardımcı olabilirim.  ",
 				"https://linkedin.com/in/zeynep",
 				null,
-				null));
+				null, null));
 
 		ArgumentCaptor<MentorProfile> profile = ArgumentCaptor.forClass(MentorProfile.class);
 		verify(profileRepository).save(profile.capture());
@@ -270,7 +274,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -282,7 +286,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.saveProfile(peerMentor.getId(), new SavePeerMentorProfileRequest(null,
 				List.of(PeerTopicCategory.CAREER_INTERNSHIP, PeerTopicCategory.INTERNATIONAL), List.of(), List.of(),
-				List.of(), null, "Staj başvurusunda yardımcı olabilirim.", null, null, null)))
+				List.of(), null, "Staj başvurusunda yardımcı olabilirim.", null, null, null, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(profileRepository, never()).save(any());
 	}
@@ -293,7 +297,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.INTERNATIONAL, "Erasmus başvurusu için yardım isterim, lütfen.",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -356,7 +360,7 @@ class PeerMentoringServiceTest {
 
 		PeerMentoringRequestResponse response = service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "  Staj başvurusu için CV'me bakar mısın?  ",
-				SLOT_ID));
+				SLOT_ID, null));
 
 		ArgumentCaptor<CreateMentorshipRequestSubmission> submission = ArgumentCaptor
 				.forClass(CreateMentorshipRequestSubmission.class);
@@ -377,6 +381,68 @@ class PeerMentoringServiceTest {
 	}
 
 	@Test
+	void aFaceToFaceRequestNeedsAPlaceTheMentorNamedAndCarriesTheFormat() {
+		when(profiles.meetingPlaceOf(peerMentor.getId())).thenReturn(null);
+
+		assertThatThrownBy(() -> service.create(student.getId(), send(PeerMeetingFormat.IN_PERSON)))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(personalTeams, never()).ensureFor(any());
+		verify(requestService, never()).create(any());
+
+		when(profiles.meetingPlaceOf(peerMentor.getId())).thenReturn("Kütüphane, 2. kat");
+
+		assertThat(sentMode(PeerMeetingFormat.IN_PERSON)).isEqualTo(MeetingMode.IN_PERSON);
+	}
+
+	@Test
+	void anOnlineRequestIsOnlineAndOneThatNamesNoFormatHasNoPreference() {
+		assertThat(sentMode(PeerMeetingFormat.ONLINE)).isEqualTo(MeetingMode.ONLINE);
+		assertThat(sentMode(null)).isEqualTo(MeetingMode.NO_PREFERENCE);
+	}
+
+	@Test
+	void theRequestTellsTheMentorWhichFormatTheStudentPicked() {
+		MentorshipRequest faceToFace = request(UUID.randomUUID(), peerMentor, "CAREER_INTERNSHIP");
+		faceToFace.setMeetingMode(MeetingMode.IN_PERSON);
+		MentorshipRequest older = request(UUID.randomUUID(), peerMentor, "CAREER_INTERNSHIP");
+		older.setMeetingMode(MeetingMode.NO_PREFERENCE);
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of(faceToFace, older));
+
+		assertThat(service.requests(student.getId(), UserRole.MENTEE)).extracting(PeerMentoringRequestResponse::format)
+				.containsExactly(PeerMeetingFormat.IN_PERSON, null);
+	}
+
+	private CreatePeerMentoringRequest send(@Nullable PeerMeetingFormat format) {
+		return new CreatePeerMentoringRequest(null, peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP,
+				"Staj başvurusu için CV'me bakar mısın?", SLOT_ID, format);
+	}
+
+	/** Sends a request in the given format and returns the meeting mode the ordinary request flow got. */
+	private MeetingMode sentMode(@Nullable PeerMeetingFormat format) {
+		Organization personal = new Organization();
+		personal.setId(UUID.randomUUID());
+		personal.setPersonal(true);
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of());
+		when(personalTeams.ensureFor(student)).thenReturn(personal);
+		UUID requestId = UUID.randomUUID();
+		MentorshipRequestResponse created = mock(MentorshipRequestResponse.class);
+		when(created.id()).thenReturn(requestId);
+		when(requestService.create(any())).thenReturn(created);
+		when(requests.findById(requestId))
+				.thenReturn(Optional.of(request(requestId, peerMentor, PeerTopicCategory.CAREER_INTERNSHIP.name())));
+		when(slots.findById(SLOT_ID))
+				.thenReturn(Optional.of(slot(peerMentor, MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00"))));
+		clearInvocations(requestService);
+
+		service.create(student.getId(), send(format));
+
+		ArgumentCaptor<CreateMentorshipRequestSubmission> submission = ArgumentCaptor
+				.forClass(CreateMentorshipRequestSubmission.class);
+		verify(requestService).create(submission.capture());
+		return submission.getValue().meetingMode();
+	}
+
+	@Test
 	void aRequestForATimeThatIsBookedOrHeldIsRefusedBeforeAnyTeamIsMade() {
 		Instant startsAt = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
 		when(slots.findById(SLOT_ID)).thenReturn(Optional.of(slot(peerMentor, startsAt)));
@@ -384,7 +450,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(ConflictException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -397,13 +463,13 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(ConflictException.class);
 
 		when(slots.findById(SLOT_ID)).thenReturn(Optional.empty());
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(ConflictException.class);
 		verify(requestService, never()).create(any());
 	}
@@ -415,7 +481,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(requestService, never()).create(any());
 	}
@@ -453,7 +519,7 @@ class PeerMentoringServiceTest {
 	void aMentorOutsideTheProgramIsRefusedBeforeAnyTeamIsMade() {
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				teknokentMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Startup fikrim için yardım isterim.",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -466,7 +532,7 @@ class PeerMentoringServiceTest {
 
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP,
-				"Bir sorum daha olacaktı, yardım eder misin?", SLOT_ID)))
+				"Bir sorum daha olacaktı, yardım eder misin?", SLOT_ID, null)))
 				.isInstanceOf(ConflictException.class);
 		verify(personalTeams, never()).ensureFor(any());
 	}
@@ -483,7 +549,7 @@ class PeerMentoringServiceTest {
 				});
 		assertThatThrownBy(() -> service.create(student.getId(), new CreatePeerMentoringRequest(null,
 				peerMentor.getId(), PeerTopicCategory.CAREER_INTERNSHIP, "Staj başvurusu için CV'me bakar mısın?",
-				SLOT_ID)))
+				SLOT_ID, null)))
 				.isInstanceOf(ConflictException.class);
 		verify(personalTeams, never()).ensureFor(any());
 		verify(requestService, never()).create(any());
@@ -708,6 +774,44 @@ class PeerMentoringServiceTest {
 	}
 
 	@Test
+	void theWizardSavesThePlaceKeepsItWhenLeftOutAndABlankOneMeansOnlineOnly() {
+		when(profileRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		PeerMentorProfileResponse saved = service.saveProfile(peerMentor.getId(),
+				wizard(null, null, "  Kütüphane, 2. kat  "));
+
+		assertThat(published.getMeetingPlace()).isEqualTo("Kütüphane, 2. kat");
+		assertThat(saved.meetingPlace()).isEqualTo("Kütüphane, 2. kat");
+
+		service.saveProfile(peerMentor.getId(), wizard(null, null));
+
+		assertThat(published.getMeetingPlace()).isEqualTo("Kütüphane, 2. kat");
+
+		service.saveProfile(peerMentor.getId(), wizard(null, null, "  "));
+
+		assertThat(published.getMeetingPlace()).isNull();
+	}
+
+	@Test
+	void aStudentSeesWhereTheMentorMeetsFaceToFaceOnTheCardAndTheProfile() {
+		published.setId(peerMentor.getId());
+		published.setMeetingPlace("Kütüphane, 2. kat");
+		when(profileRepository.findAllById(any())).thenReturn(List.of(published));
+		when(profiles.meetingPlaceOf(peerMentor.getId())).thenReturn("Kütüphane, 2. kat");
+
+		assertThat(service.mentors(student.getId(), null, null, null, false))
+				.extracting(PeerMentorCardResponse::meetingPlace).containsExactly("Kütüphane, 2. kat");
+		assertThat(service.mentor(student.getId(), peerMentor.getId()).meetingPlace()).isEqualTo("Kütüphane, 2. kat");
+	}
+
+	@Test
+	void aMentorWhoNamedNoPlaceMeetsOnlineOnly() {
+		assertThat(service.mentors(student.getId(), null, null, null, false))
+				.extracting(PeerMentorCardResponse::meetingPlace).containsOnlyNulls();
+		assertThat(service.mentor(student.getId(), peerMentor.getId()).meetingPlace()).isNull();
+	}
+
+	@Test
 	void aCardThatEndsBeforeItStartsIsRefusedBeforeAnythingChanges() {
 		published.getExperiences().add(card(PeerExperienceKind.JOB, "Asistan"));
 
@@ -746,8 +850,14 @@ class PeerMentoringServiceTest {
 
 	private SavePeerMentorProfileRequest wizard(Map<PeerTopicCategory, PeerTopicLevel> levels,
 			List<PeerExperienceCardRequest> experiences) {
+		return wizard(levels, experiences, null);
+	}
+
+	private SavePeerMentorProfileRequest wizard(Map<PeerTopicCategory, PeerTopicLevel> levels,
+			List<PeerExperienceCardRequest> experiences, @Nullable String meetingPlace) {
 		return new SavePeerMentorProfileRequest(null, List.of(PeerTopicCategory.CAREER_INTERNSHIP), List.of(),
-				List.of(), List.of(), null, "Staj başvurusunda yardımcı olabilirim.", null, levels, experiences);
+				List.of(), List.of(), null, "Staj başvurusunda yardımcı olabilirim.", null, levels, experiences,
+				meetingPlace);
 	}
 
 	private static MentorExperience card(PeerExperienceKind kind, String title) {
