@@ -188,6 +188,16 @@ app:
     allowed-origins: ${REALTIME_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,https://menton.com.tr,https://www.menton.com.tr}
     document-ttl-hours: ${REALTIME_DOCUMENT_TTL_HOURS:12}
     seed-lock-seconds: ${REALTIME_SEED_LOCK_SECONDS:30}
+  # Google Meet links for online meetings made in Menton, by a Workspace account; off until a deployment turns it on.
+  google-meet:
+    enabled: ${GOOGLE_MEET_ENABLED:false}
+    base-url: https://meet.googleapis.com
+    # A service account key its Workspace admin allowed to act as the user below for meetings.space.created only.
+    credentials-json: ${GOOGLE_MEET_CREDENTIALS_JSON:}
+    user: ${GOOGLE_MEET_USER:}
+    # OPEN: whoever has the link joins without being let in. The account itself is in no meeting to admit people.
+    access-type: ${GOOGLE_MEET_ACCESS_TYPE:OPEN}
+    interval-ms: ${GOOGLE_MEET_INTERVAL_MS:30000}
   office-hours:
     # Off ("coming soon") unless a deployment sets it: Office Hours endpoints then answer only the admin. The web's
     # OFFICE_HOURS_ENABLED must match.
