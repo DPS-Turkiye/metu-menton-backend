@@ -98,7 +98,7 @@ public class PeerAppointmentService {
 						peerMentoringService.departmentOf(mentor.getId(), null)),
 				startsAt,
 				startsAt.plusSeconds(60L * mentorSlotHolds.minutesAt(mentor.getId(), startsAt)),
-				null,
+				request.getMeetingPlace(),
 				null,
 				PeerMeetingFormat.of(request.getMeetingMode()),
 				null,

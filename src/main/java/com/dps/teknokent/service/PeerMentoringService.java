@@ -355,8 +355,11 @@ public class PeerMentoringService {
 			throw new ConflictException(Texts.forRequest("error.peerMentorNotAccepting"));
 		}
 		// Face to face only where the mentor named a place; online is always on offer.
-		if (request.format() == PeerMeetingFormat.IN_PERSON
-				&& mentorProfileService.meetingPlaceOf(request.mentorId()) == null) {
+		@Nullable
+		String place = request.format() == PeerMeetingFormat.IN_PERSON
+				? mentorProfileService.meetingPlaceOf(request.mentorId())
+				: null;
+		if (request.format() == PeerMeetingFormat.IN_PERSON && place == null) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerInPersonUnavailable"));
 		}
 		// Locked before the checks, so a double send can't open two requests or take one time twice.
@@ -383,8 +386,10 @@ public class PeerMentoringService {
 				ProposedSlots.PREFERRED_LINE_PREFIX + MeetingSlotTimes.formatMachineSlot(startsAt),
 				null,
 				null));
-		return toResponse(mentorshipRequestRepository.findById(created.id())
-				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + created.id())));
+		MentorshipRequest saved = mentorshipRequestRepository.findById(created.id())
+				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + created.id()));
+		saved.setMeetingPlace(place);
+		return toResponse(saved);
 	}
 
 	/**

@@ -631,12 +631,17 @@ public class MentorshipRequestService {
 
 	/**
 	 * A face-to-face session takes the mentor's place as it is when booked, so a later change to it does not move
-	 * sessions already planned. Only peer mentors name a place, so other requests are unchanged.
+	 * sessions already planned. A mentor who has cleared theirs since leaves the place named on the request, which
+	 * the meeting starts with. Only peer mentors name a place, so other requests are unchanged.
 	 */
 	private Meeting withPlace(Meeting meeting) {
 		MentorshipRequest request = meeting.getMentorshipRequest();
 		if (request.getMeetingMode() == MeetingMode.IN_PERSON) {
-			meeting.setPlace(mentorProfileService.meetingPlaceOf(request.getMentor().getId()));
+			@Nullable
+			String current = mentorProfileService.meetingPlaceOf(request.getMentor().getId());
+			if (current != null) {
+				meeting.setPlace(current);
+			}
 		}
 		return meeting;
 	}

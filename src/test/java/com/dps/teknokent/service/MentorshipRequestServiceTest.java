@@ -411,6 +411,25 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void decide_acceptingAFaceToFaceRequestAfterTheMentorClearedTheirPlaceBooksThePlaceItWasSentFor() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		request.setMeetingPlace("Kütüphane, 2. kat");
+		when(mentorProfileService.meetingPlaceOf(MENTOR_ID)).thenReturn(null);
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+		stubResponseLookups();
+
+		mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Talebini kabul ettim.", null));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getPlace()).isEqualTo("Kütüphane, 2. kat");
+	}
+
+	@Test
 	void decide_acceptingAnOnlineRequestBooksNoPlace() {
 		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
 		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");

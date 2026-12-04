@@ -392,6 +392,10 @@ class PeerMentoringServiceTest {
 		when(profiles.meetingPlaceOf(peerMentor.getId())).thenReturn("Kütüphane, 2. kat");
 
 		assertThat(sentMode(PeerMeetingFormat.IN_PERSON)).isEqualTo(MeetingMode.IN_PERSON);
+		// The request keeps the place it was sent for, so a mentor clearing theirs later leaves the student one.
+		assertThat(lastSent.getMeetingPlace()).isEqualTo("Kütüphane, 2. kat");
+		sentMode(PeerMeetingFormat.ONLINE);
+		assertThat(lastSent.getMeetingPlace()).isNull();
 	}
 
 	@Test
@@ -418,6 +422,9 @@ class PeerMentoringServiceTest {
 	}
 
 	/** Sends a request in the given format and returns the meeting mode the ordinary request flow got. */
+	// The request sentMode last sent, as the repository holds it.
+	private MentorshipRequest lastSent = new MentorshipRequest();
+
 	private MeetingMode sentMode(@Nullable PeerMeetingFormat format) {
 		Organization personal = new Organization();
 		personal.setId(UUID.randomUUID());
@@ -428,8 +435,8 @@ class PeerMentoringServiceTest {
 		MentorshipRequestResponse created = mock(MentorshipRequestResponse.class);
 		when(created.id()).thenReturn(requestId);
 		when(requestService.create(any())).thenReturn(created);
-		when(requests.findById(requestId))
-				.thenReturn(Optional.of(request(requestId, peerMentor, PeerTopicCategory.CAREER_INTERNSHIP.name())));
+		lastSent = request(requestId, peerMentor, PeerTopicCategory.CAREER_INTERNSHIP.name());
+		when(requests.findById(requestId)).thenReturn(Optional.of(lastSent));
 		when(slots.findById(SLOT_ID))
 				.thenReturn(Optional.of(slot(peerMentor, MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00"))));
 		clearInvocations(requestService);

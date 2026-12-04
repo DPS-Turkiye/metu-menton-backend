@@ -138,6 +138,10 @@ public class MentorshipRequest {
 	@Column(name = "meeting_mode", nullable = false)
 	private MeetingMode meetingMode;
 
+	/** Where a face-to-face peer session meets, as the mentor named it when the request was sent. */
+	@Column(name = "meeting_place", length = 200)
+	private String meetingPlace;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private MentorshipRequestStatus status;

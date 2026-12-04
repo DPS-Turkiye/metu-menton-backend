@@ -157,6 +157,24 @@ class PeerAppointmentServiceTest {
 		assertThat(request.endsAt()).isEqualTo(picked.plus(Duration.ofMinutes(30)));
 		assertThat(request.onlineUrl()).isNull();
 		assertThat(request.format()).isEqualTo(PeerMeetingFormat.ONLINE);
+		assertThat(request.place()).isNull();
+	}
+
+	@Test
+	void aSentFaceToFaceRequestShowsThePlaceItWasSentFor() {
+		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
+		MentorshipRequest holding = pending(zeynep, mehmet, picked, Instant.now());
+		holding.setMeetingMode(MeetingMode.IN_PERSON);
+		holding.setMeetingPlace("Kütüphane, 2. kat");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(holding));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of());
+		when(holds.minutesAt(mehmet.getId(), picked)).thenReturn(30);
+
+		AppointmentResponse request = service.appointments(zeynep.getId()).getFirst();
+
+		assertThat(request.format()).isEqualTo(PeerMeetingFormat.IN_PERSON);
+		assertThat(request.place()).isEqualTo("Kütüphane, 2. kat");
 	}
 
 	@Test
