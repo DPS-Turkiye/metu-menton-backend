@@ -1,7 +1,8 @@
 package com.dps.teknokent.service;
 
-import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,7 +15,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorStatus;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.PostProgramAnnouncementRequest;
 import com.dps.teknokent.dto.responses.ProgramAnnouncementResponse;
@@ -23,6 +26,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramAnnouncement;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.ProgramStartup;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.ProgramAnnouncementRepository;
@@ -35,13 +39,19 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * "Duyurular": a coordinator posts to a whole program. Every team member and accepted mentor gets a notification,
- * and reads the announcements in a read-only thread in their Mesajlar. Newest first.
+ * and reads the announcements in a read-only thread in their Mesajlar. Newest first. An ODTÜ program also reaches its
+ * students, who join it on their own account rather than as a team; an İŞKUR program has its own Genel Duyurular
+ * channel instead, so its students have one place to read announcements (Trello #101).
  */
 @Service
 @RequiredArgsConstructor
 public class ProgramAnnouncementService {
 
 	private static final int PREVIEW_LENGTH = 140;
+	/** The error code of a post to an İŞKUR program, for the frontend to branch on. */
+	public static final String ISKUR_CHANNEL_CODE = "ANNOUNCEMENT_VIA_ISKUR_CHANNEL";
+	/** The student workspace's Mesajlar, opened on the program's Duyurular thread. */
+	private static final String STUDENT_MESSAGES = "/student/messages?announcements=";
 
 	private final CoordinatorProgramService programService;
 	private final ProgramAnnouncementRepository announcementRepository;
@@ -54,6 +64,9 @@ public class ProgramAnnouncementService {
 	@Transactional
 	public ProgramAnnouncementResponse post(UUID actorId, UUID programId, PostProgramAnnouncementRequest request) {
 		Program program = programService.requireManagedProgram(actorId, programId);
+		if (program.has(ProgramFeature.ISKUR)) {
+			throw new ConflictException(Texts.forRequest("error.announcementViaIskurChannel"), ISKUR_CHANNEL_CODE);
+		}
 		ProgramAnnouncement announcement = new ProgramAnnouncement();
 		announcement.setId(UUID.randomUUID());
 		announcement.setProgramId(programId);
@@ -61,16 +74,23 @@ public class ProgramAnnouncementService {
 		announcement.setBody(request.body().strip());
 		ProgramAnnouncement saved = announcementRepository.saveAndFlush(announcement);
 
-		Audience audience = audience(programId);
+		Audience audience = audience(program, true);
 		String preview = preview(saved.getBody());
-		for (AppUser member : audience.members()) {
-			notificationService.create(member, NotificationCategory.GENERAL,
-					Texts.get(member, "notification.announcement.title", program.getName()), preview, "/messages");
-		}
-		for (AppUser mentor : audience.mentors()) {
-			notificationService.create(mentor, NotificationCategory.GENERAL,
-					Texts.get(mentor, "notification.announcement.title", program.getName()), preview,
-					"/mentor-dashboard/messages");
+		// Someone who is both a student and a mentor of the program hears about it once.
+		Map<UUID, Recipient> recipients = new LinkedHashMap<>();
+		boolean odtu = isOdtu(program);
+		String studentHref = STUDENT_MESSAGES + programId;
+		audience.members().forEach(member -> recipients.putIfAbsent(member.getId(),
+				new Recipient(member, odtu ? studentHref : "/messages")));
+		audience.students().forEach(student -> recipients.putIfAbsent(student.getId(),
+				new Recipient(student, studentHref)));
+		// An ODTÜ program's mentors are peer mentors, students who read it in their own workspace.
+		audience.mentors().forEach(mentor -> recipients.putIfAbsent(mentor.getId(),
+				new Recipient(mentor, odtu ? studentHref : "/mentor-dashboard/messages")));
+		for (Recipient recipient : recipients.values()) {
+			notificationService.create(recipient.user(), NotificationCategory.GENERAL,
+					Texts.get(recipient.user(), "notification.announcement.title", program.getName()), preview,
+					recipient.href());
 		}
 		return response(saved, program, nameOf(actorId), audience);
 	}
@@ -82,25 +102,37 @@ public class ProgramAnnouncementService {
 				Map.of(programId, program));
 	}
 
-	/** The announcements of every program the viewer's team is in, or that they mentor in. */
+	/**
+	 * The announcements of every program the viewer's team is in, that they mentor in, or that they study in (an ODTÜ
+	 * program without İŞKUR).
+	 */
 	@Transactional(readOnly = true)
 	public List<ProgramAnnouncementResponse> mine(UUID actorId) {
 		AppUser actor = appUserRepository.findById(actorId)
 				.orElseThrow(() -> new ResourceNotFoundException("User not found: " + actorId));
-		List<UUID> programIds = new ArrayList<>();
+		Set<UUID> byRole = new LinkedHashSet<>();
 		if (actor.has(UserRole.MENTOR)) {
 			programMentorRepository.findByMentorIdAndStatusOrderByCreatedAtDesc(actorId, ProgramMentorStatus.ACCEPTED)
-					.forEach(row -> programIds.add(row.getProgramId()));
+					.forEach(row -> byRole.add(row.getProgramId()));
 		}
 		if (actor.getOrganization() != null) {
 			programStartupRepository.findByOrganizationIdOrderByCreatedAtAsc(actor.getOrganization().getId())
-					.forEach(row -> programIds.add(row.getProgramId()));
+					.forEach(row -> byRole.add(row.getProgramId()));
+		}
+		Set<UUID> programIds = new LinkedHashSet<>(byRole);
+		if (actor.has(UserRole.MENTEE) && actor.getProgramId() != null) {
+			programIds.add(actor.getProgramId());
 		}
 		if (programIds.isEmpty()) {
 			return List.of();
 		}
-		Map<UUID, Program> programs = programRepository.findAllById(programIds).stream()
+		Map<UUID, Program> programs = programRepository.findAllById(List.copyOf(programIds)).stream()
+				// As only its student, someone reads a program's announcements when it reaches students.
+				.filter(program -> byRole.contains(program.getId()) || reachesStudents(program))
 				.collect(Collectors.toMap(Program::getId, Function.identity()));
+		if (programs.isEmpty()) {
+			return List.of();
+		}
 		return responses(announcementRepository.findByProgramIdInOrderByCreatedAtDesc(programs.keySet()), programs);
 	}
 
@@ -110,16 +142,17 @@ public class ProgramAnnouncementService {
 		Map<UUID, String> authors = appUserRepository
 				.findAllById(announcements.stream().map(ProgramAnnouncement::getAuthorId).distinct().toList()).stream()
 				.collect(Collectors.toMap(AppUser::getId, AppUser::getFullName));
-		return announcements.stream()
-				.map(announcement -> response(
-						announcement,
-						programs.get(announcement.getProgramId()),
-						authors.get(announcement.getAuthorId()),
-						audiences.computeIfAbsent(announcement.getProgramId(), this::audience)))
-				.toList();
+		return announcements.stream().map(announcement -> {
+			Program program = programs.get(announcement.getProgramId());
+			Audience audience = program == null ? Audience.NONE
+					: audiences.computeIfAbsent(program.getId(), id -> audience(program, false));
+			return response(announcement, program, authors.get(announcement.getAuthorId()), audience);
+		}).toList();
 	}
 
-	private Audience audience(UUID programId) {
+	/** Who the program reaches; {@code listStudents} loads its students, else they are only counted. */
+	private Audience audience(Program program, boolean listStudents) {
+		UUID programId = program.getId();
 		Set<UUID> organizationIds = programStartupRepository.findByProgramIdOrderByCreatedAtAsc(programId).stream()
 				.map(ProgramStartup::getOrganizationId)
 				.collect(Collectors.toSet());
@@ -131,7 +164,30 @@ public class ProgramAnnouncementService {
 				.filter(row -> row.getStatus() == ProgramMentorStatus.ACCEPTED)
 				.map(ProgramMentor::getMentorId)
 				.toList();
-		return new Audience(organizationIds.size(), members, appUserRepository.findAllById(mentorIds));
+		List<AppUser> students = List.of();
+		long studentCount = 0;
+		if (reachesStudents(program)) {
+			if (listStudents) {
+				students = appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(programId,
+						UserRole.MENTEE, UserAccountStatus.APPROVED);
+				studentCount = students.size();
+			} else {
+				studentCount = appUserRepository.countByProgramIdAndPermissionAndStatus(programId, UserRole.MENTEE,
+						UserAccountStatus.APPROVED);
+			}
+		}
+		return new Audience(organizationIds.size(), members, students, Math.toIntExact(studentCount),
+				appUserRepository.findAllById(mentorIds));
+	}
+
+	/** An ODTÜ program runs at least one ODTÜ feature; a startup mentoring program runs none. */
+	private static boolean isOdtu(Program program) {
+		return !program.features().isEmpty();
+	}
+
+	/** An ODTÜ program's students get its announcements, except in İŞKUR, where Genel Duyurular reaches them. */
+	private static boolean reachesStudents(Program program) {
+		return isOdtu(program) && !program.has(ProgramFeature.ISKUR);
 	}
 
 	private @Nullable String nameOf(UUID userId) {
@@ -153,9 +209,16 @@ public class ProgramAnnouncementService {
 				announcement.getBody(),
 				announcement.getCreatedAt(),
 				audience.teamCount(),
+				audience.studentCount(),
 				audience.mentors().size());
 	}
 
-	private record Audience(int teamCount, List<AppUser> members, List<AppUser> mentors) {
+	private record Audience(int teamCount, List<AppUser> members, List<AppUser> students, int studentCount,
+			List<AppUser> mentors) {
+
+		static final Audience NONE = new Audience(0, List.of(), List.of(), 0, List.of());
+	}
+
+	private record Recipient(AppUser user, String href) {
 	}
 }

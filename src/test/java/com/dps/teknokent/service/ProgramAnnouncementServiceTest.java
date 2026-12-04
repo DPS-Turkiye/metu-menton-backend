@@ -1,6 +1,7 @@
 package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -24,7 +26,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PermissionSource;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorStatus;
+import com.dps.teknokent.domain.ProgramType;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.PostProgramAnnouncementRequest;
 import com.dps.teknokent.dto.responses.ProgramAnnouncementResponse;
@@ -34,6 +40,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramAnnouncement;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.ProgramStartup;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.ProgramAnnouncementRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
@@ -139,6 +146,94 @@ class ProgramAnnouncementServiceTest {
 		assertThat(service.mine(loner.getId())).isEmpty();
 	}
 
+	@Test
+	void anOdtuProgramReachesItsStudentsAndPeerMentorsOnceEachInTheStudentWorkspace() {
+		Program semester = semester(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.OFFICE_HOURS));
+		AppUser zeynep = student("Zeynep Kaya", semester);
+		AppUser peerMentor = student("Mert Aydın", semester);
+		peerMentor.grant(UserRole.MENTOR, PermissionSource.BADGE, Instant.now());
+		when(programService.requireManagedProgram(coordinator.getId(), semester.getId())).thenReturn(semester);
+		when(announcementRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+		when(appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(semester.getId(),
+				UserRole.MENTEE, UserAccountStatus.APPROVED)).thenReturn(List.of(zeynep, peerMentor));
+		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(semester.getId()))
+				.thenReturn(List.of(programMentor(peerMentor.getId(), ProgramMentorStatus.ACCEPTED)));
+		when(appUserRepository.findAllById(List.of(peerMentor.getId()))).thenReturn(List.of(peerMentor));
+
+		ProgramAnnouncementResponse response = service.post(coordinator.getId(), semester.getId(),
+				new PostProgramAnnouncementRequest(null, "Final haftası randevuları açıldı"));
+
+		assertThat(response.studentCount()).isEqualTo(2);
+		assertThat(response.mentorCount()).isEqualTo(1);
+		assertThat(response.teamCount()).isZero();
+		verify(notificationService).create(eq(zeynep), eq(NotificationCategory.GENERAL), anyString(), anyString(),
+				eq("/student/messages?announcements=" + semester.getId()));
+		verify(notificationService).create(eq(peerMentor), eq(NotificationCategory.GENERAL), anyString(), anyString(),
+				eq("/student/messages?announcements=" + semester.getId()));
+		verify(notificationService, never()).create(any(), any(), anyString(), anyString(),
+				eq("/mentor-dashboard/messages"));
+	}
+
+	@Test
+	void anIskurProgramPostsInGenelDuyurularInstead() {
+		Program iskur = semester(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR));
+		when(programService.requireManagedProgram(coordinator.getId(), iskur.getId())).thenReturn(iskur);
+
+		assertThatThrownBy(() -> service.post(coordinator.getId(), iskur.getId(),
+				new PostProgramAnnouncementRequest(null, "Duyuru")))
+				.isInstanceOfSatisfying(ConflictException.class,
+						conflict -> assertThat(conflict.code())
+								.isEqualTo(ProgramAnnouncementService.ISKUR_CHANNEL_CODE));
+		verify(announcementRepository, never()).saveAndFlush(any());
+		verify(notificationService, never()).create(any(), any(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void aStudentReadsTheirOwnOdtuProgramsAnnouncementsWithTheStudentCount() {
+		Program semester = semester(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		AppUser zeynep = student("Zeynep Kaya", semester);
+		ProgramAnnouncement announcement = announcement();
+		announcement.setProgramId(semester.getId());
+		when(appUserRepository.findById(zeynep.getId())).thenReturn(Optional.of(zeynep));
+		when(programRepository.findAllById(List.of(semester.getId()))).thenReturn(List.of(semester));
+		when(announcementRepository.findByProgramIdInOrderByCreatedAtDesc(Set.of(semester.getId())))
+				.thenReturn(List.of(announcement));
+		when(appUserRepository.countByProgramIdAndPermissionAndStatus(semester.getId(), UserRole.MENTEE,
+				UserAccountStatus.APPROVED)).thenReturn(120L);
+
+		assertThat(service.mine(zeynep.getId())).singleElement().satisfies(item -> {
+			assertThat(item.programName()).isEqualTo("2026 Güz");
+			assertThat(item.studentCount()).isEqualTo(120);
+		});
+	}
+
+	@Test
+	void anIskurStudentReadsNothingHereFromTheirOwnProgram() {
+		Program iskur = semester(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR));
+		AppUser intern = student("Ece Yılmaz", iskur);
+		when(appUserRepository.findById(intern.getId())).thenReturn(Optional.of(intern));
+		when(programRepository.findAllById(List.of(iskur.getId()))).thenReturn(List.of(iskur));
+
+		assertThat(service.mine(intern.getId())).isEmpty();
+		verify(announcementRepository, never()).findByProgramIdInOrderByCreatedAtDesc(any());
+	}
+
+	@Test
+	void aStartupProgramStillReachesOnlyItsTeamsAndMentors() {
+		AppUser founder = user("Kaan Er", UserRole.MENTEE, lumen);
+		founder.setProgramId(program.getId());
+		when(appUserRepository.findById(founder.getId())).thenReturn(Optional.of(founder));
+		when(programStartupRepository.findByOrganizationIdOrderByCreatedAtAsc(lumen.getId()))
+				.thenReturn(List.of(startup(lumen.getId())));
+		when(programRepository.findAllById(List.of(program.getId()))).thenReturn(List.of(program));
+		when(announcementRepository.findByProgramIdInOrderByCreatedAtDesc(Set.of(program.getId())))
+				.thenReturn(List.of(announcement()));
+
+		assertThat(service.mine(founder.getId())).singleElement()
+				.satisfies(item -> assertThat(item.studentCount()).isZero());
+		verify(appUserRepository, never()).countByProgramIdAndPermissionAndStatus(any(), any(), any());
+	}
+
 	private ProgramAnnouncement announcement() {
 		ProgramAnnouncement announcement = new ProgramAnnouncement();
 		announcement.setId(UUID.randomUUID());
@@ -176,6 +271,21 @@ class ProgramAnnouncementServiceTest {
 		program.setId(UUID.randomUUID());
 		program.setName("METU Stars 2026");
 		return program;
+	}
+
+	private static Program semester(Set<ProgramFeature> features) {
+		Program semester = new Program();
+		semester.setId(UUID.randomUUID());
+		semester.setName("2026 Güz");
+		semester.setProgramType(ProgramType.SEMESTER);
+		semester.setFeatures(features);
+		return semester;
+	}
+
+	private static AppUser student(String name, Program program) {
+		AppUser student = user(name, UserRole.MENTEE, null);
+		student.setProgramId(program.getId());
+		return student;
 	}
 
 	private static AppUser user(String name, UserRole role, Organization organization) {

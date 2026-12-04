@@ -54,7 +54,7 @@ class ProgramAnnouncementControllerTest {
 	void aCoordinatorPostsAndReadsAndAMemberReadsTheirs() throws Exception {
 		ProgramAnnouncementResponse announcement = new ProgramAnnouncementResponse(
 				UUID.randomUUID(), PROGRAM_ID, "METU Stars 2026", "Elif Demir", "Atölye bugün 16:00'da", Instant.now(),
-				42, 28);
+				42, 7, 28);
 		when(announcementService.post(eq(SIGNED_IN_ID), eq(PROGRAM_ID), any(PostProgramAnnouncementRequest.class)))
 				.thenReturn(announcement);
 		when(announcementService.coordinatorList(SIGNED_IN_ID, PROGRAM_ID)).thenReturn(List.of(announcement));
@@ -65,7 +65,8 @@ class ProgramAnnouncementControllerTest {
 				.content("{\"body\":\"Atölye bugün 16:00'da\"}")
 				.with(authentication(signedIn(UserRole.COORDINATOR))))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.teamCount").value(42));
+				.andExpect(jsonPath("$.teamCount").value(42))
+				.andExpect(jsonPath("$.studentCount").value(7));
 		mockMvc.perform(get("/api/coordinator/programs/{id}/announcements", PROGRAM_ID)
 				.with(authentication(signedIn(UserRole.COORDINATOR))))
 				.andExpect(status().isOk());
