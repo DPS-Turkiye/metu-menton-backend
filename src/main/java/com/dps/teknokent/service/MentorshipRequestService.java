@@ -25,6 +25,7 @@ import com.dps.teknokent.domain.MentorshipRequestMessageType;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipWorkspaceTab;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.AcceptProposedSlotRequest;
@@ -188,6 +189,11 @@ public class MentorshipRequestService {
 		if (own == null || (request.organizationId() != null && !own.equals(request.organizationId()))) {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
 					Texts.forRequest("error.mentorshipRequestOwnStartup"));
+		}
+		// A peer topic code marks a peer request, whose one picked time holds the mentor's slot; only the peer flow
+		// checks that time, so a caller's own request may not claim one.
+		if (PeerTopicCategory.fromCode(TextUtils.trim(request.supportArea())) != null) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerRequestViaPeerFlow"));
 		}
 		return create(request.from(requesterId, own));
 	}
@@ -433,6 +439,7 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
 		}
 
+		mentorSlotHolds.lock(request.getMentor().getId());
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(booking.slotId())
 				.orElseThrow(() -> new ResourceNotFoundException("Availability slot not found: " + booking.slotId()));
 		if (!slot.getMentor().getId().equals(request.getMentor().getId())) {

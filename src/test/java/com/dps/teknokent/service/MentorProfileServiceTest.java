@@ -70,6 +70,7 @@ import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
@@ -108,6 +109,9 @@ class MentorProfileServiceTest {
 
 	private MentorProfileService mentorProfileService;
 
+	@Mock
+	private AppUserRepository appUserRepository;
+
 	private final UUID mentorId = UUID.randomUUID();
 	private final UUID programId = UUID.randomUUID();
 
@@ -116,9 +120,9 @@ class MentorProfileServiceTest {
 		mentorProfileService = new MentorProfileService(
 				mentorProfileRepository, mentorAvailabilityRuleRepository, mentorAvailabilityExceptionRepository,
 				mentorAvailabilitySlotRepository,
-				meetingRepository, domainLookupService, mentorshipRepository, programMentorRepository,
+				domainLookupService, mentorshipRepository, programMentorRepository,
 				menteeProgramService, new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
-						mentorAvailabilitySlotRepository));
+						mentorAvailabilitySlotRepository, appUserRepository));
 	}
 
 	private AppUser mentor() {
@@ -212,6 +216,29 @@ class MentorProfileServiceTest {
 		assertThatThrownBy(() -> mentorProfileService.deleteAvailabilitySlot(mentorId, slotId))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(mentorAvailabilitySlotRepository, never()).delete(any());
+	}
+
+	@Test
+	void aSlotAStudentsOpenRequestHoldsCanNeitherBeRemovedNorReadAsFree() {
+		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor());
+		Instant pickedAt = MeetingSlotTimes.parseMachineSlot("2099-03-04T17:00");
+		MentorAvailabilitySlot held = slotAt(mentor(), pickedAt);
+		held.setId(UUID.randomUUID());
+		held.setDurationMinutes(30);
+		when(mentorAvailabilitySlotRepository.findById(held.getId())).thenReturn(Optional.of(held));
+		when(mentorAvailabilitySlotRepository.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(eq(mentorId), any()))
+				.thenReturn(List.of(held));
+		MentorshipRequest open = new MentorshipRequest();
+		open.setStatus(MentorshipRequestStatus.PENDING);
+		open.setSupportArea("CAREER_INTERNSHIP");
+		open.setRequesterMessage("preferredSlots:2099-03-04T17:00");
+		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentorId), any())).thenReturn(List.of(open));
+
+		assertThatThrownBy(() -> mentorProfileService.deleteAvailabilitySlot(mentorId, held.getId()))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(mentorAvailabilitySlotRepository, never()).delete(any());
+		assertThat(mentorProfileService.findAvailability(mentorId)).singleElement()
+				.satisfies(slot -> assertThat(slot.booked()).isTrue());
 	}
 
 	@Test
@@ -804,6 +831,7 @@ class MentorProfileServiceTest {
 				.thenReturn(List.of(held));
 		MentorshipRequest open = new MentorshipRequest();
 		open.setStatus(MentorshipRequestStatus.PENDING);
+		open.setSupportArea("CAREER_INTERNSHIP");
 		open.setRequesterMessage("preferredSlots:2099-03-04T17:00");
 		when(mentorshipRequestRepository.findByMentorIdAndStatusIn(eq(mentorId), any())).thenReturn(List.of(open));
 

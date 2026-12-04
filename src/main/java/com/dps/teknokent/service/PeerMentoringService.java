@@ -347,6 +347,8 @@ public class PeerMentoringService {
 		if (!notAccepting(List.of(mentorProfile)).isEmpty()) {
 			throw new ConflictException(Texts.forRequest("error.peerMentorNotAccepting"));
 		}
+		// Locked before the checks, so a double send can't open two requests or take one time twice.
+		mentorSlotHolds.lock(request.mentorId());
 		boolean alreadyOpen = mentorshipRequestRepository.findByRequesterIdOrderByCreatedAtDesc(student.getId())
 				.stream()
 				.anyMatch(existing -> existing.getMentor().getId().equals(request.mentorId())
@@ -389,12 +391,8 @@ public class PeerMentoringService {
 				.toList();
 	}
 
-	/**
-	 * The start of the mentor's slot the student picked, once it is known to be theirs to take. The mentor's row is
-	 * locked first, so two students sending for the same time at once can't both get it.
-	 */
+	/** The start of the mentor's slot the student picked, once it is known to be theirs to take (mentor locked). */
 	private Instant requireFreeSlot(UUID mentorId, UUID slotId) {
-		appUserRepository.findByIdForUpdate(mentorId);
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(slotId)
 				.filter(found -> found.getMentor().getId().equals(mentorId))
 				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.peerSlotUnavailable")));

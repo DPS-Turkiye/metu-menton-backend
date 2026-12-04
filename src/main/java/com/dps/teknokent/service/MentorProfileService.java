@@ -10,12 +10,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -42,7 +42,6 @@ import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
-import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
@@ -63,7 +62,6 @@ public class MentorProfileService {
 	private final MentorAvailabilityRuleRepository mentorAvailabilityRuleRepository;
 	private final MentorAvailabilityExceptionRepository mentorAvailabilityExceptionRepository;
 	private final MentorAvailabilitySlotRepository mentorAvailabilitySlotRepository;
-	private final MeetingRepository meetingRepository;
 	private final DomainLookupService domainLookupService;
 	private final MentorshipRepository mentorshipRepository;
 	private final ProgramMentorRepository programMentorRepository;
@@ -175,10 +173,11 @@ public class MentorProfileService {
 	}
 
 	private void removeUnbookedSlotsInExceptions(UUID mentorId) {
+		Predicate<Instant> taken = mentorSlotHolds.takenFor(mentorId);
 		mentorAvailabilitySlotRepository.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentorId, Instant.now())
 				.stream()
 				.filter(slot -> isExcluded(mentorId, slot.getStartsAt().atZone(BUSINESS_ZONE).toLocalDate()))
-				.filter(slot -> !isBooked(slot))
+				.filter(slot -> !taken.test(slot.getStartsAt()))
 				.forEach(mentorAvailabilitySlotRepository::delete);
 	}
 
@@ -220,10 +219,12 @@ public class MentorProfileService {
 				.findByIdAndMentorId(ruleId, mentorId)
 				.orElseThrow(() -> new ResourceNotFoundException("Availability rule not found: " + ruleId));
 
+		// Booked, or held by a mentee's open request: both keep their slot.
+		Predicate<Instant> taken = mentorSlotHolds.takenFor(mentorId);
 		List<MentorAvailabilitySlot> removable = new ArrayList<>();
 		for (MentorAvailabilitySlot slot : mentorAvailabilitySlotRepository.findByRuleIdAndStartsAtAfter(ruleId,
 				Instant.now())) {
-			if (isBooked(slot)) {
+			if (taken.test(slot.getStartsAt())) {
 				// A kept slot still pointing at the deleted rule makes Hibernate refuse the flush.
 				slot.setRule(null);
 			} else {
@@ -245,11 +246,6 @@ public class MentorProfileService {
 			line.setEndedOn(previous.getEndedOn());
 		}
 		return line;
-	}
-
-	/** Booked, or held by a mentee's open request, so an edit of the weekly hours keeps it. */
-	private boolean isBooked(MentorAvailabilitySlot slot) {
-		return mentorSlotHolds.isTaken(slot.getMentor().getId(), slot.getStartsAt());
 	}
 
 	private void materialise(AppUser mentor, MentorAvailabilityRule rule) {
@@ -359,6 +355,8 @@ public class MentorProfileService {
 	@Transactional(readOnly = true)
 	public List<MentorAvailabilitySlotResponse> findAvailability(UUID mentorId) {
 		requireMentor(mentorId);
+		// A time held by a mentee's open request reads as booked: no one else can take it.
+		Predicate<Instant> taken = mentorSlotHolds.takenFor(mentorId);
 		return mentorAvailabilitySlotRepository
 				.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentorId, Instant.now())
 				.stream()
@@ -366,8 +364,7 @@ public class MentorProfileService {
 						slot.getId(),
 						slot.getStartsAt(),
 						slot.getDurationMinutes(),
-						meetingRepository.existsByMentorIdAndScheduledAtAndStatus(
-								mentorId, slot.getStartsAt(), MeetingStatus.SCHEDULED)))
+						taken.test(slot.getStartsAt())))
 				.toList();
 	}
 
@@ -461,9 +458,9 @@ public class MentorProfileService {
 		if (!slot.getMentor().getId().equals(mentorId)) {
 			throw new InvalidRequestException("This slot does not belong to the given mentor");
 		}
-		if (meetingRepository.existsByMentorIdAndScheduledAtAndStatus(mentorId, slot.getStartsAt(),
-				MeetingStatus.SCHEDULED)) {
-			throw new InvalidRequestException("Cannot remove a slot that already has a scheduled meeting");
+		if (mentorSlotHolds.isTaken(mentorId, slot.getStartsAt())) {
+			throw new InvalidRequestException(
+					"Cannot remove a slot that has a scheduled meeting or is held by an open request");
 		}
 		mentorAvailabilitySlotRepository.delete(slot);
 	}

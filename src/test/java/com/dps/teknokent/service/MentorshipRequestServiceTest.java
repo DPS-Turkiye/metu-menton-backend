@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,6 +24,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -966,6 +968,10 @@ class MentorshipRequestServiceTest {
 		var meeting = mentorshipRequestService.scheduleMeeting(REQUEST_ID,
 				new ScheduleMentorshipRequest(REQUESTER_ID, chosen.getId()));
 
+		// Locked before the check, like a peer request taking a time.
+		InOrder order = inOrder(mentorSlotHolds);
+		order.verify(mentorSlotHolds).lock(MENTOR_ID);
+		order.verify(mentorSlotHolds).isTaken(MENTOR_ID, startsAt);
 		assertThat(meeting.scheduledAt()).isEqualTo(startsAt);
 		assertThat(meeting.durationMinutes()).isEqualTo(45);
 		assertThat(meeting.status()).isEqualTo(MeetingStatus.SCHEDULED);
@@ -1883,6 +1889,27 @@ class MentorshipRequestServiceTest {
 						null, null)))
 				.isInstanceOfSatisfying(ResponseStatusException.class,
 						error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+
+		verify(mentorshipRequestRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void aCallersOwnRequestMayNotPassForAPeerRequest() {
+		AppUser requester = new AppUser();
+		requester.setId(UUID.randomUUID());
+		Organization own = new Organization();
+		own.setId(UUID.randomUUID());
+		requester.setOrganization(own);
+		when(domainLookupService.requireUser(requester.getId())).thenReturn(requester);
+
+		// A peer topic code marks the request whose one picked time holds the mentor's slot.
+		assertThatThrownBy(() -> mentorshipRequestService.submit(requester.getId(),
+				new CreateMentorshipRequestSubmission(
+						requester.getId(), null, UUID.randomUUID(), "Ekip", " CAREER_INTERNSHIP ", "Özet",
+						MentorshipRequestUrgency.NOT_URGENT, MentorshipRequestFormat.SINGLE_MEETING, MeetingMode.ONLINE,
+						"preferredSlots:2099-03-04T17:00, 2099-03-04T17:30",
+						null, null)))
+				.isInstanceOf(InvalidRequestException.class);
 
 		verify(mentorshipRequestRepository, never()).saveAndFlush(any());
 	}

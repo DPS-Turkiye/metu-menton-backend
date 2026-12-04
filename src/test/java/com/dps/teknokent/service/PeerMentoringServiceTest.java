@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -27,6 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -366,7 +368,10 @@ class PeerMentoringServiceTest {
 		assertThat(submission.getValue().supportArea()).isEqualTo("CAREER_INTERNSHIP");
 		assertThat(submission.getValue().summary()).isEqualTo("Staj başvurusu için CV'me bakar mısın?");
 		assertThat(submission.getValue().requesterMessage()).isEqualTo("preferredSlots:2099-03-04T17:00");
-		verify(users).findByIdForUpdate(peerMentor.getId());
+		// The mentor is locked before the open-request check, so a double send can't open two.
+		InOrder order = inOrder(holds, requests);
+		order.verify(holds).lock(peerMentor.getId());
+		order.verify(requests).findByRequesterIdOrderByCreatedAtDesc(student.getId());
 		assertThat(response.category()).isEqualTo(PeerTopicCategory.CAREER_INTERNSHIP);
 		assertThat(response.mentor().fullName()).isEqualTo("Zeynep Demir");
 		assertThat(response.proposedStartsAt()).isEqualTo(startsAt);
