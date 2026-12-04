@@ -68,6 +68,7 @@ import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationRun;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.MeetingRepository;
@@ -1733,6 +1734,27 @@ class MentorshipRequestServiceTest {
 		verify(notificationService).create(request.getMentor(), NotificationCategory.MEETING_CHANGE,
 				Texts.get(request.getMentor(), "notification.slotChosen.title"),
 				Texts.get(request.getMentor(), "notification.slotChosen.body", "Ayşe Demir"), "/mentorships");
+	}
+
+	@Test
+	void acceptProposedSlot_refusesATimeAnotherRequestHoldsOrBooked() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
+		request.setMentorMessage("Alternatif.\nproposedSlots:2099-09-12T15:00");
+		Instant startsAt = MeetingSlotTimes.parseMachineSlot("2099-09-12T15:00");
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(mentorSlotHolds.isTaken(MENTOR_ID, startsAt)).thenReturn(true);
+
+		assertThatThrownBy(() -> mentorshipRequestService.acceptProposedSlot(REQUEST_ID,
+				new AcceptProposedSlotRequest(REQUESTER_ID, "2099-09-12T15:00")))
+				.isInstanceOf(ConflictException.class);
+
+		InOrder order = inOrder(mentorSlotHolds, mentorshipRequestRepository);
+		order.verify(mentorSlotHolds).lock(MENTOR_ID);
+		order.verify(mentorshipRequestRepository).saveAndFlush(request);
+		order.verify(mentorSlotHolds).isTaken(MENTOR_ID, startsAt);
+		verify(meetingRepository, never()).saveAndFlush(any());
+		verify(notificationService, never()).create(any(), any(NotificationCategory.class), any(), any(), any());
 	}
 
 	@Test

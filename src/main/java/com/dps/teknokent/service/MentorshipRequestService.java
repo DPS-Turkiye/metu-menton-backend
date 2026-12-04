@@ -55,6 +55,7 @@ import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationRun;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.RecommendationEvidenceSnapshot;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.MeetingRepository;
@@ -313,9 +314,16 @@ public class MentorshipRequestService {
 		if (!ProposedSlots.contains(request.getMentorMessage(), selectedSlot)) {
 			throw new InvalidRequestException("Selected slot is not among the mentor proposals");
 		}
+		mentorSlotHolds.lock(request.getMentor().getId());
+		Instant startsAt = MeetingSlotTimes.parseMachineSlot(selectedSlot);
 		request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Görüşme saati: " + selectedSlot);
 		MentorshipRequest savedRequest = mentorshipRequestRepository.saveAndFlush(request);
-		ensureMeetingForAccepted(savedRequest, MeetingSlotTimes.parseMachineSlot(selectedSlot));
+		// Checked once this request is no longer open, so only someone else's meeting or held time counts; the throw
+		// rolls the acceptance back.
+		if (startsAt != null && mentorSlotHolds.isTaken(request.getMentor().getId(), startsAt)) {
+			throw new ConflictException(Texts.forRequest("error.proposedSlotTaken"));
+		}
+		ensureMeetingForAccepted(savedRequest, startsAt);
 		notificationService.create(
 				request.getMentor(),
 				NotificationCategory.MEETING_CHANGE,
