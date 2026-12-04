@@ -30,6 +30,7 @@ import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PeerTopicLevel;
 import com.dps.teknokent.domain.ProgramMentorStatus;
@@ -134,9 +135,10 @@ public class PeerMentoringService {
 				.toList();
 		Set<UUID> free = freeThisWeek(mentors);
 		Set<UUID> paused = notAccepting(mentors);
+		Map<UUID, String> places = placesOf(mentors.stream().map(MentorProfileResponse::id).toList());
 		return mentors.stream()
 				.map(profile -> toCard(profile, department, active, free.contains(profile.id()),
-						!paused.contains(profile.id())))
+						!paused.contains(profile.id()), places.get(profile.id())))
 				.filter(card -> !card.categories().isEmpty())
 				.filter(card -> category == null || card.categories().contains(category))
 				.filter(card -> !availableThisWeek || card.availableThisWeek())
@@ -194,10 +196,15 @@ public class PeerMentoringService {
 		String department = departmentOf(student.getId(), null);
 		Set<UUID> free = freeThisWeek(offering);
 		Map<UUID, PeerTopicLevel> levels = new HashMap<>();
+		Map<UUID, String> places = new HashMap<>();
 		mentorProfileRepository.findAllById(ids).forEach(profile -> {
 			PeerTopicLevel level = profile.getCategoryLevels().get(category);
 			if (level != null) {
 				levels.put(profile.getId(), level);
+			}
+			String place = TextUtils.normalizeOptional(profile.getMeetingPlace());
+			if (place != null) {
+				places.put(profile.getId(), place);
 			}
 		});
 		Map<UUID, Long> waiting = mentorshipRequestRepository.countByMentorIdInAndStatusIn(ids, OPEN).stream()
@@ -205,7 +212,7 @@ public class PeerMentoringService {
 		return offering.stream()
 				.map(profile -> {
 					PeerMentorCardResponse card = toCard(profile, department, active, free.contains(profile.id()),
-							true);
+							true, places.get(profile.id()));
 					return new Candidate(
 							new PeerMentorMatchResponse.Match(card,
 									wanted.stream().filter(subTopic -> offers(profile, subTopic)).toList(),
@@ -253,7 +260,8 @@ public class PeerMentoringService {
 				.findFirst()
 				.orElseThrow(() -> mentorNotFound(mentorId));
 		PeerMentorCardResponse card = toCard(profile, departmentOf(student.getId(), null), active,
-				!freeThisWeek(List.of(profile)).isEmpty(), notAccepting(List.of(profile)).isEmpty());
+				!freeThisWeek(List.of(profile)).isEmpty(), notAccepting(List.of(profile)).isEmpty(),
+				mentorProfileService.meetingPlaceOf(mentorId));
 		if (card.categories().isEmpty()) {
 			throw mentorNotFound(mentorId);
 		}
@@ -346,6 +354,14 @@ public class PeerMentoringService {
 		if (!notAccepting(List.of(mentorProfile)).isEmpty()) {
 			throw new ConflictException(Texts.forRequest("error.peerMentorNotAccepting"));
 		}
+		// Face to face only where the mentor named a place; online is always on offer.
+		@Nullable
+		String place = request.format() == PeerMeetingFormat.IN_PERSON
+				? mentorProfileService.meetingPlaceOf(request.mentorId())
+				: null;
+		if (request.format() == PeerMeetingFormat.IN_PERSON && place == null) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerInPersonUnavailable"));
+		}
 		// Locked before the checks, so a double send can't open two requests or take one time twice.
 		mentorSlotHolds.lock(request.mentorId());
 		boolean alreadyOpen = mentorshipRequestRepository.findByRequesterIdOrderByCreatedAtDesc(student.getId())
@@ -366,12 +382,14 @@ public class PeerMentoringService {
 				request.message().trim(),
 				MentorshipRequestUrgency.NOT_URGENT,
 				MentorshipRequestFormat.SINGLE_MEETING,
-				MeetingMode.NO_PREFERENCE,
+				request.format() == null ? MeetingMode.NO_PREFERENCE : request.format().mode(),
 				ProposedSlots.PREFERRED_LINE_PREFIX + MeetingSlotTimes.formatMachineSlot(startsAt),
 				null,
 				null));
-		return toResponse(mentorshipRequestRepository.findById(created.id())
-				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + created.id())));
+		MentorshipRequest saved = mentorshipRequestRepository.findById(created.id())
+				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + created.id()));
+		saved.setMeetingPlace(place);
+		return toResponse(saved);
 	}
 
 	/**
@@ -450,6 +468,9 @@ public class PeerMentoringService {
 		profile.setAbout(request.helpWith().trim());
 		person.map(InstitutionPerson::getDepartmentName).ifPresent(profile::setDepartment);
 		person.map(InstitutionPerson::getClassYear).map(String::valueOf).ifPresent(profile::setStudyYear);
+		if (request.meetingPlace() != null) {
+			profile.setMeetingPlace(TextUtils.normalizeOptional(request.meetingPlace()));
+		}
 		mentor.setLinkedinUrl(TextUtils.normalizeOptional(request.linkedinUrl()));
 		appUserRepository.save(mentor);
 		peerMentorDraftRepository.deleteByUserId(mentor.getId());
@@ -491,7 +512,8 @@ public class PeerMentoringService {
 				profile.getMenteeCapacity(),
 				profile.isAcceptingRequests(),
 				levelsFor(profile, offered),
-				cardsOf(profile));
+				cardsOf(profile),
+				TextUtils.normalizeOptional(profile.getMeetingPlace()));
 	}
 
 	/** Months are whole: a card stores the first day of its start and end months. */
@@ -655,7 +677,8 @@ public class PeerMentoringService {
 
 	/** Only the categories active in the student's program show on the card. */
 	private PeerMentorCardResponse toCard(MentorProfileResponse profile, @Nullable String studentDepartment,
-			Set<PeerTopicCategory> active, boolean availableThisWeek, boolean acceptingRequests) {
+			Set<PeerTopicCategory> active, boolean availableThisWeek, boolean acceptingRequests,
+			@Nullable String meetingPlace) {
 		Optional<InstitutionPerson> person = institutionPersonRepository
 				.findFirstByUserIdOrderBySyncedAtDesc(profile.id());
 		String fallbackDepartment = profile.studentProfile() == null ? null : profile.studentProfile().department();
@@ -672,7 +695,23 @@ public class PeerMentoringService {
 				: List.of();
 		return new PeerMentorCardResponse(profile.id(), profile.fullName(), department, classYear, categories,
 				profile.offerings() == null ? List.of() : List.copyOf(profile.offerings()), helpWith,
-				reasons, isFull(profile), acceptingRequests, badgeService.publicOf(profile.id()), availableThisWeek);
+				reasons, isFull(profile), acceptingRequests, badgeService.publicOf(profile.id()), availableThisWeek,
+				meetingPlace);
+	}
+
+	/** Each listed mentor's face-to-face place, in one query; a mentor who meets online only has none. */
+	private Map<UUID, String> placesOf(Collection<UUID> mentorIds) {
+		Map<UUID, String> places = new HashMap<>();
+		if (mentorIds.isEmpty()) {
+			return places;
+		}
+		mentorProfileRepository.findAllById(mentorIds).forEach(profile -> {
+			String place = TextUtils.normalizeOptional(profile.getMeetingPlace());
+			if (place != null) {
+				places.put(profile.getId(), place);
+			}
+		});
+		return places;
 	}
 
 	private static boolean sameDepartment(@Nullable String department, @Nullable String studentDepartment) {
@@ -701,7 +740,8 @@ public class PeerMentoringService {
 						.map(MeetingSlotTimes::parseMachineSlot)
 						.filter(Objects::nonNull)
 						.findFirst()
-						.orElse(null));
+						.orElse(null),
+				PeerMeetingFormat.of(request.getMeetingMode()));
 	}
 
 	@Nullable

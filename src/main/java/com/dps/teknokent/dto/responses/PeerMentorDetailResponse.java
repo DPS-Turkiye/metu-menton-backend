@@ -33,7 +33,9 @@ public record PeerMentorDetailResponse(
 		List<MentorAvailabilityRuleResponse> weeklyHours,
 		/* Levels for the categories on the card only. */
 		Map<PeerTopicCategory, PeerTopicLevel> levels,
-		List<PeerExperienceCardResponse> experiences) {
+		List<PeerExperienceCardResponse> experiences,
+		/* Where the mentor meets face to face; null: online only. */
+		@Nullable String meetingPlace) {
 
 	public static PeerMentorDetailResponse of(PeerMentorCardResponse card, MentorProfileResponse profile,
 			@Nullable String linkedinUrl, List<MentorAvailabilityRuleResponse> weeklyHours,
@@ -50,6 +52,7 @@ public record PeerMentorDetailResponse(
 				linkedinUrl,
 				List.copyOf(weeklyHours),
 				Map.copyOf(levels),
-				List.copyOf(experiences));
+				List.copyOf(experiences),
+				card.meetingPlace());
 	}
 }

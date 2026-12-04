@@ -57,6 +57,7 @@ public class Meeting {
 		copy.notes = notes;
 		copy.outcomes = outcomes;
 		copy.meetLink = meetLink;
+		copy.place = place;
 		copy.transcribeRequested = transcribeRequested;
 		copy.botDispatchedAt = botDispatchedAt;
 		copy.status = status;
@@ -83,6 +84,7 @@ public class Meeting {
 		meeting.notes = TextUtils.normalizeOptional(notes);
 		meeting.outcomes = TextUtils.normalizeOptional(outcomes);
 		meeting.meetLink = TextUtils.normalizeOptional(meetLink);
+		meeting.place = request.getMeetingPlace();
 		meeting.status = status;
 		meeting.transcribeRequested = transcribeRequested;
 		return meeting;
@@ -96,6 +98,7 @@ public class Meeting {
 		meeting.scheduledAt = slot.getStartsAt();
 		meeting.durationMinutes = slot.getDurationMinutes();
 		meeting.agenda = request.getSupportArea() + " — Mentorluk Görüşmesi";
+		meeting.place = request.getMeetingPlace();
 		meeting.status = MeetingStatus.SCHEDULED;
 		return meeting;
 	}
@@ -133,6 +136,12 @@ public class Meeting {
 
 	@Column(name = "meet_link", length = 2048)
 	private String meetLink;
+
+	/**
+	 * Where a face-to-face session is held: the mentor's place when it is booked, else the one named on the request.
+	 */
+	@Column(length = 200)
+	private String place;
 
 	@Column(name = "transcribe_requested", nullable = false)
 	private boolean transcribeRequested;

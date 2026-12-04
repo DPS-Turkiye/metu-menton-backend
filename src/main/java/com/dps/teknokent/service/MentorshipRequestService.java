@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestMessageType;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
@@ -461,7 +462,7 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException("This slot has just been booked. Please choose another time");
 		}
 
-		Meeting savedMeeting = meetingRepository.saveAndFlush(Meeting.forMentorshipRequest(request, slot));
+		Meeting savedMeeting = meetingRepository.saveAndFlush(withPlace(Meeting.forMentorshipRequest(request, slot)));
 		notificationService.create(
 				request.getMentor(),
 				NotificationCategory.MEETING_CHANGE,
@@ -614,7 +615,7 @@ public class MentorshipRequestService {
 					.findFirstByMentorIdAndStartsAt(request.getMentor().getId(), scheduledAt)
 					.map(MentorAvailabilitySlot::getDurationMinutes)
 					.orElse(MentorSlotHolds.DEFAULT_MINUTES);
-			meeting = meetingRepository.saveAndFlush(Meeting.forLoggedEntry(
+			meeting = meetingRepository.saveAndFlush(withPlace(Meeting.forLoggedEntry(
 					request,
 					scheduledAt,
 					minutes,
@@ -623,9 +624,26 @@ public class MentorshipRequestService {
 					null,
 					MeetingStatus.SCHEDULED,
 					null,
-					false));
+					false)));
 		}
 		documentRequestService.copyFromRequestToMeeting(request, meeting);
+	}
+
+	/**
+	 * A face-to-face session takes the mentor's place as it is when booked, so a later change to it does not move
+	 * sessions already planned. A mentor who has cleared theirs since leaves the place named on the request, which
+	 * the meeting starts with. Only peer mentors name a place, so other requests are unchanged.
+	 */
+	private Meeting withPlace(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		if (request.getMeetingMode() == MeetingMode.IN_PERSON) {
+			@Nullable
+			String current = mentorProfileService.meetingPlaceOf(request.getMentor().getId());
+			if (current != null) {
+				meeting.setPlace(current);
+			}
+		}
+		return meeting;
 	}
 
 	private MentorshipRequestResponse toResponse(MentorshipRequest request) {

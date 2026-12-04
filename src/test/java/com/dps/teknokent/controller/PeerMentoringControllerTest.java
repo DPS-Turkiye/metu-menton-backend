@@ -129,7 +129,8 @@ class PeerMentoringControllerTest {
 						LocalTime.of(18, 0), LocalTime.of(20, 0), 60)),
 				Map.of(PeerTopicCategory.CAREER_INTERNSHIP, PeerTopicLevel.ADVANCED),
 				List.of(new PeerExperienceCardResponse(PeerExperienceKind.INTERNSHIP, "Yazılım stajyeri", "Aselsan",
-						YearMonth.of(2025, 6), null, null))));
+						YearMonth.of(2025, 6), null, null)),
+				null));
 
 		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR).with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
@@ -310,7 +311,7 @@ class PeerMentoringControllerTest {
 						new PeerMentorCardResponse(MENTOR, "Zeynep Demir", "Psikoloji", 4,
 								List.of(PeerTopicCategory.CAREER_INTERNSHIP), List.of("cv"), "CV ve staj", List.of(),
 								false, true,
-								List.of(), true),
+								List.of(), true, null),
 						List.of("cv"), PeerTopicLevel.ADVANCED)),
 						List.of(new PeerCategoryCountResponse(PeerTopicCategory.INTERNATIONAL, 2))));
 

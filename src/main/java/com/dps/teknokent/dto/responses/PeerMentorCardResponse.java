@@ -24,5 +24,7 @@ public record PeerMentorCardResponse(
 		/* Active badges, as anyone may see them; a card shows the achievements. */
 		List<PublicBadgeResponse> badges,
 		/* A free slot in the coming week ("Bu hafta müsait"). */
-		boolean availableThisWeek) {
+		boolean availableThisWeek,
+		/* Where the mentor meets face to face, so a student may pick "Yüz yüze"; null: online only. */
+		@Nullable String meetingPlace) {
 }

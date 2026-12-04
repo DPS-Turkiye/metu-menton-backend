@@ -6,6 +6,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 
 /**
@@ -23,7 +24,9 @@ public record PeerMentoringRequestResponse(
 		/* When the mentor accepted: the mentorship's start date; null until then. */
 		Instant acceptedAt,
 		/* The first meeting's time the student picked when sending it; null on requests sent before that. */
-		@Nullable Instant proposedStartsAt) {
+		@Nullable Instant proposedStartsAt,
+		/* Online or face to face, as the student picked; null on requests sent before the choice existed. */
+		@Nullable PeerMeetingFormat format) {
 
 	public record Person(UUID userId, String fullName, @Nullable String department) {
 	}

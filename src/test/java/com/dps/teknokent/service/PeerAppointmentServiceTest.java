@@ -22,8 +22,10 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.AppointmentKind;
 import com.dps.teknokent.domain.AppointmentStatus;
+import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
@@ -96,10 +98,40 @@ class PeerAppointmentServiceTest {
 	}
 
 	@Test
+	void aSessionCarriesTheFormatTheStudentPickedAndAFaceToFaceOneItsPlace() {
+		Instant later = Instant.parse("2026-11-20T09:00:00Z");
+		Instant sooner = Instant.parse("2026-11-12T11:00:00Z");
+		Instant earliest = Instant.parse("2026-11-10T11:00:00Z");
+		MentorshipRequest faceToFace = request(zeynep, mehmet, "CAREER_INTERNSHIP", "CV'me bakar mısın?");
+		faceToFace.setMeetingMode(MeetingMode.IN_PERSON);
+		MentorshipRequest online = request(zeynep, ayse, "INTERNATIONAL", "Erasmus başvurusu");
+		online.setMeetingMode(MeetingMode.ONLINE);
+		MentorshipRequest older = request(zeynep, ayse, "CAMPUS_LIFE", "Kulüpler");
+		older.setMeetingMode(MeetingMode.NO_PREFERENCE);
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId()))
+				.thenReturn(List.of(faceToFace, online, older));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		Meeting inPerson = meeting(faceToFace, earliest, 45, MeetingStatus.SCHEDULED);
+		inPerson.setMeetLink(null);
+		inPerson.setPlace("Kütüphane, 2. kat");
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of(inPerson,
+				meeting(online, sooner, 45, MeetingStatus.SCHEDULED), meeting(older, later, 45,
+						MeetingStatus.SCHEDULED)));
+
+		List<AppointmentResponse> result = service.appointments(zeynep.getId());
+
+		assertThat(result).extracting(AppointmentResponse::format).containsExactly(PeerMeetingFormat.IN_PERSON,
+				PeerMeetingFormat.ONLINE, null);
+		assertThat(result).extracting(AppointmentResponse::place).containsExactly("Kütüphane, 2. kat", null, null);
+		assertThat(result.get(0).onlineUrl()).isNull();
+	}
+
+	@Test
 	void aSentRequestThatStillHoldsItsTimeIsAPendingAppointmentAtThatTime() {
 		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
 		Instant booked = picked.plus(Duration.ofDays(2));
 		MentorshipRequest holding = pending(zeynep, mehmet, picked, Instant.now());
+		holding.setMeetingMode(MeetingMode.ONLINE);
 		MentorshipRequest withMeeting = request(zeynep, ayse, "INTERNATIONAL", "Erasmus");
 		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(holding,
 				withMeeting));
@@ -124,6 +156,25 @@ class PeerAppointmentServiceTest {
 		assertThat(request.startsAt()).isEqualTo(picked);
 		assertThat(request.endsAt()).isEqualTo(picked.plus(Duration.ofMinutes(30)));
 		assertThat(request.onlineUrl()).isNull();
+		assertThat(request.format()).isEqualTo(PeerMeetingFormat.ONLINE);
+		assertThat(request.place()).isNull();
+	}
+
+	@Test
+	void aSentFaceToFaceRequestShowsThePlaceItWasSentFor() {
+		Instant picked = Instant.now().plus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MINUTES);
+		MentorshipRequest holding = pending(zeynep, mehmet, picked, Instant.now());
+		holding.setMeetingMode(MeetingMode.IN_PERSON);
+		holding.setMeetingPlace("Kütüphane, 2. kat");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(holding));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of());
+		when(holds.minutesAt(mehmet.getId(), picked)).thenReturn(30);
+
+		AppointmentResponse request = service.appointments(zeynep.getId()).getFirst();
+
+		assertThat(request.format()).isEqualTo(PeerMeetingFormat.IN_PERSON);
+		assertThat(request.place()).isEqualTo("Kütüphane, 2. kat");
 	}
 
 	@Test
