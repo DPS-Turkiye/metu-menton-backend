@@ -69,10 +69,13 @@ public class AppUserService {
 				.toList();
 	}
 
+	/** The e-mail only where {@link PersonAccessService#seesEmail} allows. */
 	@Transactional(readOnly = true)
 	public UserResponse findById(UUID actorId, UUID id) {
 		AppUser user = personAccessService.requireVisible(actorId, id);
-		return UserResponse.fromEntity(user).withProgramFeatures(menteeProgramService.semesterFeaturesOf(user));
+		UserResponse account = UserResponse.fromEntity(user)
+				.withProgramFeatures(menteeProgramService.semesterFeaturesOf(user));
+		return personAccessService.seesEmail(actorId, id) ? account : account.withoutEmail();
 	}
 
 	/** The browser started a session: the person is here, even if they only read. */
@@ -89,12 +92,14 @@ public class AppUserService {
 				.orElseThrow(() -> new ResourceNotFoundException("User not found: " + id));
 	}
 
+	/** Phone and contact preferences for the person and admins; the e-mail where {@code seesEmail} allows. */
 	@Transactional(readOnly = true)
 	public UserProfileResponse findProfile(UUID actorId, UUID id) {
 		AppUser person = personAccessService.requireVisible(actorId, id);
-		return personAccessService.seesContactDetails(actorId, id)
+		UserProfileResponse profile = personAccessService.seesContactDetails(actorId, id)
 				? UserProfileResponse.fromEntity(person)
 				: UserProfileResponse.withoutContactDetails(person);
+		return personAccessService.seesEmail(actorId, id) ? profile : profile.withoutEmail();
 	}
 
 	@Transactional

@@ -99,6 +99,26 @@ public class PersonAccessService {
 		return actor.getStatus() == UserAccountStatus.APPROVED && actor.has(UserRole.ADMIN);
 	}
 
+	/**
+	 * Whether the account and the full profile carry the person's e-mail, for a caller who may open them. A mentee
+	 * gets neither their mentor's nor their program coordinator's: they reach both through Menton's requests and
+	 * messages. The person, approved admins, teammates, the coordinators of the person's programs, and a program's
+	 * mentors for the people who run it keep it.
+	 */
+	@Transactional(readOnly = true)
+	public boolean seesEmail(UUID actorId, UUID personId) {
+		if (personId.equals(actorId)) {
+			return true;
+		}
+		AppUser actor = domainLookupService.requireUser(actorId);
+		if (actor.getStatus() != UserAccountStatus.APPROVED) {
+			return false;
+		}
+		AppUser person = domainLookupService.requireUser(personId);
+		return actor.has(UserRole.ADMIN) || sameStartup(actor, person) || coordinatesProgramOf(actor, person)
+				|| (actor.has(UserRole.MENTOR) && coordinatesAnyOf(person, acceptedPools(actor)));
+	}
+
 	/** The account list: approved admins only. */
 	@Transactional(readOnly = true)
 	public void requireAdmin(UUID actorId) {
@@ -207,6 +227,15 @@ public class PersonAccessService {
 		return programStartupRepository.findByOrganizationIdOrderByCreatedAtAsc(organizationId).stream()
 				.map(ProgramStartup::getProgramId)
 				.toList();
+	}
+
+	private Set<UUID> acceptedPools(AppUser mentor) {
+		Set<UUID> ids = new LinkedHashSet<>();
+		pools(mentor).stream()
+				.filter(row -> row.getStatus() == ProgramMentorStatus.ACCEPTED)
+				.map(ProgramMentor::getProgramId)
+				.forEach(ids::add);
+		return ids;
 	}
 
 	private List<ProgramMentor> pools(AppUser mentor) {

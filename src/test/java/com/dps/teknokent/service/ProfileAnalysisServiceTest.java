@@ -90,6 +90,8 @@ class ProfileAnalysisServiceTest {
 	private DataProcessingConsentService consents;
 	@Mock
 	private StartupAccessService startupAccessService;
+	@Mock
+	private MentorEmailAccess mentorEmailAccess;
 
 	private static final ConsentAnswer CONSENT = new ConsentAnswer(true, "cv-parsing-2026-11-13");
 	private static final ConsentAnswer REFUSED = new ConsentAnswer(false, null);
@@ -1007,8 +1009,11 @@ class ProfileAnalysisServiceTest {
 				"openai:text-embedding-3-small", Instant.parse("2026-11-14T10:00:00Z"), List.of());
 		ArgumentCaptor<RecommendMentorsRequest> asked = ArgumentCaptor.forClass(RecommendMentorsRequest.class);
 		when(mentorRecommendationService.recommend(asked.capture())).thenReturn(ranked);
+		MentorRecommendationResult seen = new MentorRecommendationResult(ranked.matchingMethod(),
+				ranked.matchingModel(), ranked.generatedAt(), List.of());
+		when(mentorEmailAccess.asSeenBy(founder, ranked)).thenReturn(seen);
 
-		assertThat(profileAnalysisService.recommendations(founder, id)).isSameAs(ranked);
+		assertThat(profileAnalysisService.recommendations(founder, id)).isSameAs(seen);
 		RecommendMentorsRequest request = asked.getValue();
 		assertThat(request.supportArea()).isEqualTo("Fiyatlandırma");
 		assertThat(request.summary()).isEqualTo("B2B SaaS");

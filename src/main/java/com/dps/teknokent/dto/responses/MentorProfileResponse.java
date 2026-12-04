@@ -10,10 +10,16 @@ import com.dps.teknokent.domain.MentorLanguage;
 import com.dps.teknokent.domain.PrepFileRequirement;
 import com.dps.teknokent.entity.MentorProfile;
 
+/**
+ * A mentor's profile.
+ *
+ * @param email for the mentor, admins and the coordinators of the mentor's programs; null for other mentors and
+ *              mentees (see {@code MentorEmailAccess})
+ */
 public record MentorProfileResponse(
 		UUID id,
 		String fullName,
-		String email,
+		@Nullable String email,
 		String initials,
 		String professionalTitle,
 		String company,
@@ -122,6 +128,15 @@ public record MentorProfileResponse(
 				meetingFrequency, prepFileRequirement, languages, activeMentees, completedMentorships,
 				joinedPrograms.stream().map(MentorProgramResponse::name).toList(), List.copyOf(joinedPrograms),
 				experiences, offerings, studentProfile, educations);
+	}
+
+	public MentorProfileResponse withoutEmail() {
+		return new MentorProfileResponse(id, fullName, null, initials, professionalTitle, company,
+				availabilityLabel, responseTimeLabel, meetingMode, communicationPreference, mentoringStyle, fitLabel,
+				experienceLevel, sectorExperience, startupStages, specialties, recommendationReasons,
+				recommendationEvidence, menteeCapacity, about, defaultMeetingDurationMinutes, meetingBufferMinutes,
+				meetingFrequency, prepFileRequirement, languages, activeMenteeCount, completedMentorshipCount,
+				programNames, programs, experiences, offerings, studentProfile, educations);
 	}
 
 	public MentorProfileResponse withRecommendation(List<String> reasons, List<MentorEvidenceResponse> evidence) {
