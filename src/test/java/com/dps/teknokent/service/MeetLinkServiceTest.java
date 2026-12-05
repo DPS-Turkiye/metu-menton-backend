@@ -1,8 +1,10 @@
 package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,6 +15,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -176,8 +180,66 @@ class MeetLinkServiceTest {
 		runner.run(context -> assertThat(context).doesNotHaveBean(MeetLinkScheduler.class));
 		runner.withPropertyValues("app.google-meet.enabled=true").run(context -> {
 			context.getBean(MeetLinkScheduler.class).createMissingLinks();
-			verify(context.getBean(MeetLinkService.class)).createMissingLinks();
+			verify(context.getBean(MeetLinkService.class), timeout(5000)).createMissingLinks();
 		});
+	}
+
+	@Test
+	void theSchedulerHandsTheRunToItsOwnThreadAndSkipsATickWhileOneIsGoing() throws Exception {
+		MeetLinkService slow = mock(MeetLinkService.class);
+		CountDownLatch started = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		String[] ranOn = new String[1];
+		doAnswer(call -> {
+			ranOn[0] = Thread.currentThread().getName();
+			started.countDown();
+			release.await(5, TimeUnit.SECONDS);
+			return null;
+		}).when(slow).createMissingLinks();
+		MeetLinkScheduler scheduler = new MeetLinkScheduler(slow);
+
+		scheduler.createMissingLinks();
+		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+		// The pool's thread is back at once, and a tick during the run does not start a second one.
+		scheduler.createMissingLinks();
+		release.countDown();
+
+		verify(slow, timeout(5000).times(1)).createMissingLinks();
+		assertThat(ranOn[0]).isEqualTo("meet-link");
+		scheduler.stop();
+	}
+
+	@Test
+	void aGuestCopyTakesItsOriginalsLinkInsteadOfASecondRoom() {
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+
+		service(NOW).createMissingLinks();
+
+		assertThat(linkOf(original)).isEqualTo(LINK);
+		assertThat(linkOf(copy)).isEqualTo(LINK);
+		verify(google, times(1)).createMeeting();
+	}
+
+	@Test
+	void aGuestCopyOfACancelledMeetingGetsALinkOfItsOwn() {
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+		original.setStatus(MeetingStatus.CANCELLED);
+		meetingRepository.saveAndFlush(original);
+
+		service(NOW).createMissingLinks();
+
+		assertThat(linkOf(copy)).isEqualTo(LINK);
+		assertThat(linkOf(original)).isNull();
+
+		// Removing the original keeps the copy as a meeting of its own.
+		meetingRepository.deleteById(original.getId());
+		meetingRepository.flush();
+		entityManager.clear();
+		assertThat(meetingRepository.findById(copy.getId()).orElseThrow().getCopyOf()).isNull();
 	}
 
 	private MeetLinkService service(Instant now) {

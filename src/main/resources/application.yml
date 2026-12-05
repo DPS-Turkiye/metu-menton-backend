@@ -36,8 +36,8 @@ spring:
           time_zone: UTC
 
 
-  # One thread per @Scheduled job (transcript bots, reminders, user-deletion cleanup), so a slow tick of one does
-  # not hold back the others. Each job is fixedDelay, so it still never overlaps itself.
+  # A small pool every @Scheduled job shares (reminders, transcript bots, cleanups). Each job is fixedDelay, so it
+  # never overlaps itself; one that may wait long on another service (the Meet link job) runs on a thread of its own.
   task:
     scheduling:
       pool:

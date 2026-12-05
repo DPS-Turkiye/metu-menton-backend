@@ -111,12 +111,14 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	/**
 	 * Planned meetings with a mentor, neither asked for face to face nor given a place, made before
-	 * {@code madeBefore}; soonest first.
+	 * {@code madeBefore}; soonest first. A guest copy is left out while its original is planned: it takes the
+	 * original's link.
 	 */
 	@Query("""
 			select m.id as id, mentor.id as mentorId, m.scheduledAt as scheduledAt
-			from Meeting m join m.mentor mentor left join m.mentorshipRequest r
+			from Meeting m join m.mentor mentor left join m.mentorshipRequest r left join m.copyOf original
 			where m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED
+			and (original is null or original.status <> com.dps.teknokent.domain.MeetingStatus.SCHEDULED)
 			and m.scheduledAt > :now and m.createdAt <= :madeBefore
 			and (m.meetLink is null or m.meetLink = '') and m.place is null
 			and (r is null or r.meetingMode <> com.dps.teknokent.domain.MeetingMode.IN_PERSON)
@@ -125,12 +127,12 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	List<MissingLink> findUpcomingWithoutLink(
 			@Param("now") Instant now, @Param("madeBefore") Instant madeBefore, Limit limit);
 
-	/** Never replaces a link someone entered meanwhile. */
+	/** The meetings and their guest copies; never replaces a link someone entered meanwhile. */
 	@Transactional
 	@Modifying
 	@Query("""
 			update Meeting m set m.meetLink = :link, m.updatedAt = :at
-			where m.id in :ids and (m.meetLink is null or m.meetLink = '')
+			where (m.id in :ids or m.copyOf.id in :ids) and (m.meetLink is null or m.meetLink = '')
 			and m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED""")
 	int setMissingLink(@Param("ids") Collection<UUID> ids, @Param("link") String link, @Param("at") Instant at);
 }

@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import com.dps.teknokent.domain.MeetingStatus;
@@ -49,6 +51,7 @@ public class Meeting {
 
 	public Meeting copyFor(Organization guestOrganization, AppUser guestMentor) {
 		Meeting copy = new Meeting();
+		copy.copyOf = copyOf != null ? copyOf : this;
 		copy.organization = guestOrganization;
 		copy.mentor = guestMentor;
 		copy.scheduledAt = scheduledAt;
@@ -110,6 +113,12 @@ public class Meeting {
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "organization_id", nullable = false)
 	private Organization organization;
+
+	/** The meeting a guest copy was made from, so both share one room; null for any other meeting. */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "copy_of_id")
+	@OnDelete(action = OnDeleteAction.SET_NULL)
+	private Meeting copyOf;
 
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "mentor_id")

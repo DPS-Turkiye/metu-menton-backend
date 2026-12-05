@@ -675,6 +675,11 @@ class MeetingServiceTest {
 		assertThat(result.organizationId()).isEqualTo(guestOrgId);
 		assertThat(result.meetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
 		assertThat(result.mentorId()).isEqualTo(mentorId);
+		ArgumentCaptor<Meeting> copy = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).save(copy.capture());
+		// The copy shares the source's room, and a copy of the copy still points at the source.
+		assertThat(copy.getValue().getCopyOf()).isSameAs(source);
+		assertThat(copy.getValue().copyFor(guestOrg, null).getCopyOf()).isSameAs(source);
 	}
 
 	@Test
