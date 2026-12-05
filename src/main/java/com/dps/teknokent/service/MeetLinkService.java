@@ -14,8 +14,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
-import com.dps.teknokent.domain.MeetingStatus;
-import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.repository.MeetingRepository;
 
 import lombok.extern.slf4j.Slf4j;
@@ -81,10 +79,7 @@ public class MeetLinkService {
 	}
 
 	private void give(Room room, List<UUID> meetingIds, Instant now) {
-		String link = meetingRepository.findByMentorIdAndScheduledAt(room.mentorId(), room.startsAt()).stream()
-				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED)
-				.map(Meeting::getMeetLink)
-				.filter(existing -> existing != null && !existing.isBlank())
+		String link = meetingRepository.findLinksInRoom(room.mentorId(), room.startsAt()).stream()
 				.findFirst()
 				.orElseGet(googleMeetClient::createMeeting);
 		if (meetingRepository.setMissingLink(meetingIds, link, now) == 0) {

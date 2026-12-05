@@ -147,6 +147,21 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	List<MissingLink> findUpcomingWithoutLink(
 			@Param("now") Instant now, @Param("madeBefore") Instant madeBefore, Limit limit);
 
+	/**
+	 * Links already in a mentor's room at a start, oldest first: the mentor's own meetings there, and guest copies of
+	 * them still at that start, so a copy linked first gives its link to the original.
+	 */
+	@Query("""
+			select m.meetLink from Meeting m left join m.mentor mentor left join m.copyOf original
+			left join original.mentor originalMentor
+			where m.scheduledAt = :at and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED
+			and m.meetLink is not null and m.meetLink <> ''
+			and (mentor.id = :mentorId or (originalMentor.id = :mentorId and original.scheduledAt = :at
+			and original.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED))
+			order by m.createdAt, m.id
+			""")
+	List<String> findLinksInRoom(@Param("mentorId") UUID mentorId, @Param("at") Instant at);
+
 	/** Never replaces a link someone entered meanwhile. */
 	@Transactional
 	@Modifying
