@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
 
+import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.repository.MeetingRepository;
 
@@ -23,9 +24,19 @@ public class RecordingConsentGate {
 
 	private final EditionService editionService;
 	private final MeetingRepository meetingRepository;
+	private final PeerRecordingSettings settings;
 
+	/**
+	 * Whether the bot may be sent: both agreed, and the session (perhaps moved since they did) is inside the bot's
+	 * hours, when its host runs.
+	 */
 	public boolean mayRecord(Meeting meeting) {
-		return !editionService.current().recordsOnlyByConsent() || bothAgreed(meeting);
+		if (!editionService.current().recordsOnlyByConsent()) {
+			return true;
+		}
+		Integer minutes = meeting.getDurationMinutes();
+		return bothAgreed(meeting) && settings.withinHours(meeting.getScheduledAt(),
+				minutes == null ? TranscriptBotConstants.DEFAULT_DURATION_MINUTES : minutes);
 	}
 
 	/** The ids among {@code meetingIds} that may keep a transcript and report, in their given order. */

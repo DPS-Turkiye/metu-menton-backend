@@ -414,6 +414,8 @@ public class MeetingService {
 	 */
 	@Transactional
 	public MeetingResponse update(UUID meetingId, UUID actorId, UpdateMeetingRequest request) {
+		// Locked before it is read, as PeerRecordingService does: a link change may clear a consent given meanwhile.
+		meetingRepository.findForUpdate(meetingId);
 		Meeting meeting = meetingRepository.findById(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		requireMayUpdate(meeting, actorId, request);

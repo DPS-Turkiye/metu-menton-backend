@@ -75,7 +75,8 @@ class MeetingTranscriptBotWatchdogTest {
 			String edition) {
 		AssistantService assistantService = new AssistantService(providerClient, meetingReportService, null, null,
 				aiFeatures, meetingService);
-		RecordingConsentGate consentGate = new RecordingConsentGate(new EditionService(edition), meetingRepository);
+		RecordingConsentGate consentGate = new RecordingConsentGate(new EditionService(edition), meetingRepository,
+				new PeerRecordingSettings("", "", new MeetingProviderStatus("", ""), "", "", ""));
 		return new MeetingTranscriptBotWatchdog(
 				meetingRepository, meetingService, assistantService, shareService, transcriptCleanupService,
 				aiFeatures, consentGate, reportExecutor);

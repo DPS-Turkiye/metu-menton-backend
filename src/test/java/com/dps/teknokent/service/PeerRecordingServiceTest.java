@@ -224,6 +224,12 @@ class PeerRecordingServiceTest {
 		assertThat(missed).isNotNull();
 		assertThat(missed.missed()).isTrue();
 
+		session.setStatus(MeetingStatus.CANCELLED);
+		AppointmentResponse.Recording cancelled = service(true).state(session, request, true, null);
+		assertThat(cancelled).isNotNull();
+		assertThat(cancelled.missed()).isFalse();
+		session.setStatus(MeetingStatus.COMPLETED);
+
 		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
 		share.setTranscript("[]");
 		AppointmentResponse.Recording recorded = service(true).state(session, request, true, share);

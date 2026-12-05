@@ -28,6 +28,10 @@ import com.dps.teknokent.repository.MeetingRepository;
 @ExtendWith(MockitoExtension.class)
 class MeetingTranscriptBotDispatcherTest {
 
+	// The default bot hours: weekdays 08:00-21:00, Istanbul.
+	private static final PeerRecordingSettings BOT_HOURS = new PeerRecordingSettings("", "",
+			new MeetingProviderStatus("", ""), "", "", "");
+
 	@Mock
 	private MeetingRepository meetingRepository;
 	@Mock
@@ -42,7 +46,7 @@ class MeetingTranscriptBotDispatcherTest {
 
 	private MeetingTranscriptBotDispatcher dispatcherFor(String edition) {
 		return new MeetingTranscriptBotDispatcher(meetingRepository, assistantService,
-				new RecordingConsentGate(new EditionService(edition), meetingRepository));
+				new RecordingConsentGate(new EditionService(edition), meetingRepository, BOT_HOURS));
 	}
 
 	@Test
@@ -66,6 +70,23 @@ class MeetingTranscriptBotDispatcherTest {
 		verify(assistantService).addBot(captor.capture());
 		assertThat(captor.getValue().meetingUrl()).isEqualTo("https://meet.google.com/aaa-bbbb-ccc");
 		verify(meetingRepository).markBotDispatched(List.of(agreed.getId()), now);
+	}
+
+	@Test
+	void atOdtuAnAgreedSessionMovedOutsideTheBotsHoursGetsNoBot() {
+		// Saturday 5 Sep 2026, 15:00 Istanbul.
+		Instant now = Instant.parse("2026-09-05T12:00:00Z");
+		Meeting moved = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		moved.setScheduledAt(now);
+		moved.setRecordConsentMentorAt(now.minusSeconds(86400));
+		moved.setRecordConsentMenteeAt(now.minusSeconds(86400));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(moved));
+
+		assertThat(dispatcherFor("ODTU").dispatchDueMeetings(now)).isZero();
+
+		verify(assistantService, never()).addBot(any());
+		verify(meetingRepository, never()).markBotDispatched(any(), any());
 	}
 
 	@Test

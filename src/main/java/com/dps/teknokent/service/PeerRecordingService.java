@@ -125,6 +125,7 @@ public class PeerRecordingService {
 		Instant mentor = meeting.getRecordConsentMentorAt();
 		Instant mentee = meeting.getRecordConsentMenteeAt();
 		boolean missed = RecordingConsentGate.bothAgreed(meeting) && !transcriptReady
+				&& meeting.getStatus() != MeetingStatus.CANCELLED
 				&& clock.instant().isAfter(endsAt(meeting).plus(MISSED_AFTER));
 		return new AppointmentResponse.Recording(
 				settings.available() && changeable(meeting, request),
