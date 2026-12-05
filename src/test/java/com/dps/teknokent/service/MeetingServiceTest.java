@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -76,6 +78,8 @@ class MeetingServiceTest {
 	private MentorMeetingTargets mentorMeetingTargets;
 	@Mock
 	private StartupAccessService startupAccessService;
+	@Mock
+	private MeetingAssistantShareService shareService;
 
 	private MeetingService meetingService;
 
@@ -94,10 +98,11 @@ class MeetingServiceTest {
 				appUserRepository,
 				notificationService,
 				documentRequestService,
-				new TranscriptBotCapacityService(meetingRepository, 2),
+				new TranscriptBotCapacityService(meetingRepository, 2, TestRecordingGates.teknokent(meetingRepository)),
 				eventPublisher,
 				mentorMeetingTargets,
-				startupAccessService);
+				startupAccessService,
+				shareService);
 		lenient().when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(any()))
 				.thenReturn(List.of());
 	}
@@ -448,6 +453,253 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void nobodySwitchesAPeerSessionsRecordingWithoutBothConsentsAndItsLinkMustBeAMeetOne() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED, null,
+				false);
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, null, true)))
+				.isInstanceOf(ConflictException.class);
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "https://zoom.us/j/123", null)))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+		assertThat(meeting.getMeetLink()).isNull();
+
+		MeetingResponse response = meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, " meet.google.com/abc-defg-hij?authuser=0 ", false));
+
+		assertThat(response.meetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "", null)).meetLink()).isNull();
+	}
+
+	@Test
+	void aPeerMentorCannotLogARecordedSession() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, new LogMeetingRequest(
+				mentorId, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true)))
+				.isInstanceOf(ConflictException.class);
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void anotherMeetRoomForAnAgreedPeerSessionAsksBothPeopleAgain() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now());
+		meeting.setRecordConsentMenteeAt(Instant.now());
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		// The same room, typed differently, keeps both consents.
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "meet.google.com/abc-defg-hij", true));
+		assertThat(meeting.isTranscribeRequested()).isTrue();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+
+		// A bare code is a Meet link too, and another room needs both consents again.
+		MeetingResponse moved = meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true));
+		assertThat(moved.meetLink()).isEqualTo("https://meet.google.com/xyz-abcd-efg");
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+		assertThat(meeting.getRecordConsentMentorAt()).isNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNull();
+	}
+
+	@Test
+	void movingAnAgreedPeerSessionToAnotherTimeAsksBothPeopleAgain() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Instant at = Instant.now().plus(1, ChronoUnit.DAYS);
+		Meeting meeting = Meeting.forLoggedEntry(peer, at, 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now());
+		meeting.setRecordConsentMenteeAt(Instant.now());
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+
+		// The same time keeps both consents.
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, at, 45, null, "Notlar", null, null,
+				null, null));
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, at.plus(1, ChronoUnit.HOURS), null,
+				null, null, null, null, null, null));
+
+		assertThat(meeting.getRecordConsentMentorAt()).isNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNull();
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+	}
+
+	@Test
+	void whileTheBotIsInAPeerSessionsRoomItsLinkAndTimeStayUntilItIsStopped() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Instant at = Instant.now().plus(3, ChronoUnit.MINUTES);
+		Meeting meeting = Meeting.forLoggedEntry(peer, at, 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setBotDispatchedAt(Instant.now());
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true)))
+				.isInstanceOf(ConflictException.class);
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId,
+				at.plus(1, ChronoUnit.HOURS), null, null, null, null, null, null, null)))
+				.isInstanceOf(ConflictException.class);
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meeting.getScheduledAt()).isEqualTo(at);
+		verify(meetingRepository).findByMentorshipRequestIdForUpdate(requestId);
+
+		// The same room and notes are not a move.
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest("Notlar", null, null, null, "meet.google.com/abc-defg-hij", true));
+		assertThat(meeting.getNotes()).isEqualTo("Notlar");
+
+		// Stopped, the bot is out of the room; the consents stay, so either person can still delete what it heard.
+		meeting.setRecordingStoppedAt(Instant.now());
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true));
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/xyz-abcd-efg");
+		assertThat(meeting.getRecordConsentMentorAt()).isNotNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+	}
+
+	@Test
+	void aStatusSentWithANewLinkDoesNotGetThePeerSessionsLinkPastItsBot() {
+		Meeting meeting = stored(peerSessionWithItsBotInTheRoom());
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meeting.getId(), admin,
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, "xyz-abcd-efg", true)))
+				.isInstanceOf(ConflictException.class);
+
+		assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meeting.getRecordingStoppedAt()).isNull();
+		verify(eventPublisher, never()).publishEvent(any(PeerBotRecall.Recalled.class));
+	}
+
+	@Test
+	void completingOrCancellingAPeerSessionWithItsBotInTheRoomSendsTheBotOut() {
+		Meeting completed = stored(peerSessionWithItsBotInTheRoom());
+		when(meetingRepository.saveAndFlush(completed)).thenReturn(completed);
+
+		meetingService.update(completed.getId(), admin(),
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, null, null));
+
+		assertThat(completed.getStatus()).isEqualTo(MeetingStatus.COMPLETED);
+		assertThat(completed.getRecordingStoppedAt()).isNotNull();
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(completed.getId(), "https://meet.google.com/abc-defg-hij", true));
+
+		Meeting cancelled = peerSessionWithItsBotInTheRoom();
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(cancelled.getMentorshipRequest()));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(cancelled));
+		when(meetingRepository.saveAndFlush(cancelled)).thenReturn(cancelled);
+
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, null, null, null, null, null,
+				MeetingStatus.CANCELLED, null, null));
+
+		assertThat(cancelled.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(cancelled.getRecordingStoppedAt()).isNotNull();
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(cancelled.getId(), "https://meet.google.com/abc-defg-hij", true));
+	}
+
+	@Test
+	void closingAPeerSessionWhoseBotWasStoppedOrNeverSentRecallsNothing() {
+		Meeting stopped = stored(peerSessionWithItsBotInTheRoom());
+		stopped.setRecordingStoppedAt(Instant.now().minus(1, ChronoUnit.MINUTES));
+		Instant stoppedAt = stopped.getRecordingStoppedAt();
+		when(meetingRepository.saveAndFlush(stopped)).thenReturn(stopped);
+
+		meetingService.update(stopped.getId(), admin(),
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, null, null));
+
+		assertThat(stopped.getRecordingStoppedAt()).isEqualTo(stoppedAt);
+		verify(eventPublisher, never()).publishEvent(any(PeerBotRecall.Recalled.class));
+	}
+
+	@Test
+	void deletingAPeerSessionWithItsBotInTheRoomSendsTheBotOutAndKeepsNothing() {
+		Meeting meeting = stored(peerSessionWithItsBotInTheRoom());
+
+		meetingService.deleteRoom(meeting.getId(), admin());
+
+		verify(meetingRepository, org.mockito.Mockito.atLeastOnce()).findForUpdate(meeting.getId());
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(meeting.getId(), "https://meet.google.com/abc-defg-hij", false));
+		InOrder order = inOrder(shareService, meetingRepository);
+		order.verify(shareService).deleteStored(meeting.getId());
+		order.verify(meetingRepository).deleteAll(List.of(meeting));
+	}
+
+	private Meeting peerSessionWithItsBotInTheRoom() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(peer, Instant.now().minus(10, ChronoUnit.MINUTES), 45, null, null,
+				null, MeetingStatus.SCHEDULED, "https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setBotDispatchedAt(Instant.now().minus(15, ChronoUnit.MINUTES));
+		meeting.setId(UUID.randomUUID());
+		return meeting;
+	}
+
+	private Meeting stored(Meeting meeting) {
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+		return meeting;
+	}
+
+	@Test
+	void aPeerSessionCannotHaveAGuest() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.inviteGuest(meetingId, admin,
+				new InviteMeetingGuestRequest(UUID.randomUUID(), null)))
+				.isInstanceOf(ConflictException.class);
+		verify(meetingRepository, never()).save(any(Meeting.class));
+	}
+
+	@Test
 	void updateRejectsUnknownMeeting() {
 		UUID meetingId = UUID.randomUUID();
 		when(meetingRepository.findById(meetingId)).thenReturn(Optional.empty());
@@ -719,6 +971,8 @@ class MeetingServiceTest {
 		meetingService.deleteRoom(first.getId(), admin());
 
 		verify(meetingRepository).deleteAll(List.of(first, second));
+		verify(shareService).deleteStored(first.getId());
+		verify(shareService).deleteStored(second.getId());
 	}
 
 	@Test
@@ -914,7 +1168,7 @@ class MeetingServiceTest {
 	void markBotStoppedCompletesTheRunningSlotAndLeavesLaterOnesAlone() {
 		Meeting running = linkedMeeting(Instant.now().minus(15, ChronoUnit.MINUTES), 120);
 		Meeting nextWeek = linkedMeeting(Instant.now().plus(7, ChronoUnit.DAYS), 120);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(running, nextWeek));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(running.getId());
@@ -929,7 +1183,7 @@ class MeetingServiceTest {
 	@Test
 	void markBotStoppedIgnoresSlotsTheDispatcherHasAlreadyGivenUpOn() {
 		Meeting longGone = linkedMeeting(Instant.now().minus(5, ChronoUnit.HOURS), 60);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(longGone));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).isEmpty();
@@ -942,7 +1196,7 @@ class MeetingServiceTest {
 		recorded.setBotDispatchedAt(Instant.now().minus(5, ChronoUnit.HOURS));
 		Meeting nextWeek = linkedMeeting(Instant.now().plus(7, ChronoUnit.DAYS), 60);
 		nextWeek.setBotDispatchedAt(Instant.now());
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(recorded, nextWeek));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(recorded.getId());
@@ -953,7 +1207,7 @@ class MeetingServiceTest {
 	@Test
 	void markBotStoppedIgnoresABlankMeetingId() {
 		assertThat(meetingService.markBotStopped(" ")).isEmpty();
-		verify(meetingRepository, never()).findByStatusAndMeetLinkContainingIgnoreCase(any(), any());
+		verify(meetingRepository, never()).findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(any(), any());
 	}
 
 	private static Meeting linkedMeeting(Instant scheduledAt, int durationMinutes) {
@@ -1433,7 +1687,7 @@ class MeetingServiceTest {
 	void markBotStoppedLeavesAMeetingOnAnotherSiteWhoseLinkOnlyContainsTheCode() {
 		Meeting elsewhere = linkedMeeting(Instant.now().minus(15, ChronoUnit.MINUTES), 120);
 		elsewhere.setMeetLink("https://example.com/rooms/abc-defg-hij");
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(elsewhere));
 
 		assertThat(meetingService.markBotStopped(" abc-defg-hij ")).isEmpty();
@@ -1447,7 +1701,7 @@ class MeetingServiceTest {
 		stillInItsSlot.setDurationMinutes(null);
 		Meeting longOver = linkedMeeting(Instant.now().minus(150, ChronoUnit.MINUTES), 60);
 		longOver.setDurationMinutes(null);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(stillInItsSlot, longOver));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(stillInItsSlot.getId());

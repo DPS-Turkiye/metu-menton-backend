@@ -15,9 +15,14 @@ public class MeetingTranscriptBotScheduler {
 
 	private final MeetingTranscriptBotDispatcher dispatcher;
 	private final MeetingTranscriptBotWatchdog watchdog;
+	private final MeetingProviderStatus provider;
 
 	@Scheduled(fixedDelayString = "${meeting.transcript-bot.interval-ms:30000}")
 	public void dispatchDueTranscriptBots() {
+		// Without a provider every call would fail; nothing can be recorded, so there is nothing to do.
+		if (!provider.isConfigured()) {
+			return;
+		}
 		Instant now = Instant.now();
 		dispatcher.dispatchDueMeetings(now);
 		watchdog.closeFinishedMeetings(now);

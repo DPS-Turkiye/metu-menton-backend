@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
@@ -63,6 +64,7 @@ public class MeetingService {
 	private final ApplicationEventPublisher eventPublisher;
 	private final MentorMeetingTargets mentorMeetingTargets;
 	private final StartupAccessService startupAccessService;
+	private final MeetingAssistantShareService shareService;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -75,7 +77,8 @@ public class MeetingService {
 			TranscriptBotCapacityService transcriptBotCapacity,
 			ApplicationEventPublisher eventPublisher,
 			MentorMeetingTargets mentorMeetingTargets,
-			StartupAccessService startupAccessService) {
+			StartupAccessService startupAccessService,
+			MeetingAssistantShareService shareService) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -87,6 +90,7 @@ public class MeetingService {
 		this.eventPublisher = eventPublisher;
 		this.mentorMeetingTargets = mentorMeetingTargets;
 		this.startupAccessService = startupAccessService;
+		this.shareService = shareService;
 	}
 
 	/**
@@ -271,6 +275,10 @@ public class MeetingService {
 		}
 		Meeting source = requireMeeting(meetingId);
 		requireMentorOrAdmin(source, actorId);
+		// A peer session is the two students' alone; a guest's copy would also carry its recording flag.
+		if (isPeerSession(source.getMentorshipRequest())) {
+			throw new ConflictException(Texts.forRequest("error.peerSessionNoGuests"));
+		}
 		if (isMeetingMentor(source, actorId)) {
 			requireMayInvite(source, actorId, request);
 		}
@@ -307,9 +315,19 @@ public class MeetingService {
 
 	@Transactional
 	public void deleteRoom(UUID meetingId, UUID actorId) {
+		meetingRepository.findForUpdate(meetingId);
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
-		meetingRepository.deleteAll(roommates(meeting));
+		List<Meeting> room = roommates(meeting);
+		// Locked in id order, as a delete of a peer recording does: a transcript arriving meanwhile waits and then
+		// finds no meeting to store it for.
+		room.stream().map(Meeting::getId).sorted().forEach(meetingRepository::findForUpdate);
+		for (Meeting mate : room) {
+			// A deleted peer session keeps nothing, but its bot must not stay in the room with nothing watching it.
+			PeerBotRecall.discardingIfInRoom(mate, eventPublisher);
+			shareService.deleteStored(mate.getId());
+		}
+		meetingRepository.deleteAll(room);
 	}
 
 	/**
@@ -340,7 +358,15 @@ public class MeetingService {
 		if (!request.getMentor().getId().equals(logRequest.mentorId())) {
 			throw new InvalidRequestException("Only the assigned mentor can log a meeting for this request");
 		}
+		// Locked before it is read, as update() does: a bot sent or a recording deleted meanwhile must not be written
+		// over.
+		meetingRepository.findByMentorshipRequestIdForUpdate(request.getId());
 		Meeting meeting = meetingRepository.findByMentorshipRequestId(request.getId()).orElse(null);
+		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
+				logRequest.meetLink());
+		if (meeting != null && moves(meeting, request, logRequest)) {
+			RecordingConsentGate.refuseMoveWhileRecording(meeting);
+		}
 		BotSlot before = meeting == null ? null : BotSlot.of(meeting);
 		if (meeting == null) {
 			meeting = Meeting.forLoggedEntry(
@@ -351,15 +377,12 @@ public class MeetingService {
 					logRequest.notes(),
 					logRequest.outcomes(),
 					logRequest.status(),
-					logRequest.meetLink(),
+					linkFor(request, logRequest.meetLink()),
 					Boolean.TRUE.equals(logRequest.transcribeRequested()));
 		} else {
-			if (logRequest.scheduledAt() != null) {
-				meeting.setScheduledAt(logRequest.scheduledAt());
-			}
-			if (logRequest.durationMinutes() != null) {
-				meeting.setDurationMinutes(logRequest.durationMinutes());
-			}
+			meeting.moveTo(
+					logRequest.scheduledAt() != null ? logRequest.scheduledAt() : meeting.getScheduledAt(),
+					logRequest.durationMinutes() != null ? logRequest.durationMinutes() : meeting.getDurationMinutes());
 			if (logRequest.agenda() != null) {
 				meeting.setAgenda(TextUtils.normalizeOptional(logRequest.agenda()));
 			}
@@ -370,12 +393,15 @@ public class MeetingService {
 				meeting.setOutcomes(TextUtils.normalizeOptional(logRequest.outcomes()));
 			}
 			if (logRequest.status() != null) {
+				if (logRequest.status() != MeetingStatus.SCHEDULED) {
+					PeerBotRecall.ifInRoom(meeting, eventPublisher);
+				}
 				meeting.setStatus(logRequest.status());
 			}
 			if (logRequest.meetLink() != null) {
-				meeting.setMeetLink(TextUtils.normalizeOptional(logRequest.meetLink()));
+				setLink(meeting, request, logRequest.meetLink());
 			}
-			if (logRequest.transcribeRequested() != null) {
+			if (logRequest.transcribeRequested() != null && !isPeerSession(request)) {
 				meeting.setTranscribeRequested(Boolean.TRUE.equals(logRequest.transcribeRequested()));
 			}
 		}
@@ -387,6 +413,17 @@ public class MeetingService {
 		Meeting saved = meetingRepository.saveAndFlush(meeting);
 		documentRequestService.copyFromRequestToMeeting(request, saved);
 		return MeetingResponse.fromEntity(saved);
+	}
+
+	/** A logged entry that gives the meeting another time, length or link. */
+	private static boolean moves(Meeting meeting, MentorshipRequest request, LogMeetingRequest logRequest) {
+		Instant start = logRequest.scheduledAt();
+		Integer minutes = logRequest.durationMinutes();
+		String link = logRequest.meetLink();
+		boolean newTime = start != null && !start.equals(meeting.getScheduledAt());
+		boolean newLength = minutes != null && !minutes.equals(meeting.getDurationMinutes());
+		boolean newLink = link != null && !Objects.equals(linkFor(request, link), meeting.getMeetLink());
+		return newTime || newLength || newLink;
 	}
 
 	/** For a recorded meeting about to move outside this service: refuses when its new time has no free bot. */
@@ -407,9 +444,19 @@ public class MeetingService {
 	 */
 	@Transactional
 	public MeetingResponse update(UUID meetingId, UUID actorId, UpdateMeetingRequest request) {
+		// Locked before it is read, as PeerRecordingService does: a link change may clear a consent given meanwhile.
+		meetingRepository.findForUpdate(meetingId);
 		Meeting meeting = meetingRepository.findById(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		requireMayUpdate(meeting, actorId, request);
+		guardPeerSession(meeting.getMentorshipRequest(), meeting.isTranscribeRequested(), request.transcribeRequested(),
+				request.meetLink());
+		// Checked before anything is written, so a status sent with the new link can't get it past the check.
+		if (request.meetLink() != null
+				&& !Objects.equals(linkFor(meeting.getMentorshipRequest(), request.meetLink()),
+						meeting.getMeetLink())) {
+			RecordingConsentGate.refuseMoveWhileRecording(meeting);
+		}
 		if (request.notes() != null) {
 			meeting.setNotes(request.notes());
 		}
@@ -417,13 +464,17 @@ public class MeetingService {
 			meeting.setOutcomes(request.outcomes());
 		}
 		if (request.status() != null) {
+			if (request.status() != MeetingStatus.SCHEDULED) {
+				PeerBotRecall.ifInRoom(meeting, eventPublisher);
+			}
 			meeting.setStatus(request.status());
 		}
 		if (request.meetLink() != null) {
-			meeting.setMeetLink(TextUtils.normalizeOptional(request.meetLink()));
+			setLink(meeting, meeting.getMentorshipRequest(), request.meetLink());
 			copyBotDispatchIfSameLink(meeting);
 		}
-		if (request.transcribeRequested() != null) {
+		// A peer session's recording follows its two consents only; guardPeerSession refused any change above.
+		if (request.transcribeRequested() != null && !isPeerSession(meeting.getMentorshipRequest())) {
 			boolean wasRecorded = meeting.isTranscribeRequested();
 			meeting.setTranscribeRequested(Boolean.TRUE.equals(request.transcribeRequested()));
 			if (!wasRecorded) {
@@ -457,7 +508,7 @@ public class MeetingService {
 		String id = nativeMeetingId.trim();
 		Instant now = Instant.now();
 		List<Meeting> stopped = meetingRepository
-				.findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus.SCHEDULED, id)
+				.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(MeetingStatus.SCHEDULED, id)
 				.stream()
 				.filter(meeting -> id.equalsIgnoreCase(nativeMeetingIdOf(meeting)))
 				// An ended slot that had a bot is closed too; left SCHEDULED, the watchdog stopped its bot every 30 s.
@@ -643,6 +694,62 @@ public class MeetingService {
 				.filter(Objects::nonNull)
 				.findFirst()
 				.ifPresent(meeting::setBotDispatchedAt);
+	}
+
+	/**
+	 * A peer session is recorded only when both people agree (PeerRecordingService), so nobody switches its bot here;
+	 * its link must be a Google Meet one, the only kind the bot can join.
+	 */
+	private static void guardPeerSession(@Nullable MentorshipRequest request, boolean recorded,
+			@Nullable Boolean transcribeRequested, @Nullable String meetLink) {
+		if (!isPeerSession(request)) {
+			return;
+		}
+		if (transcribeRequested != null && transcribeRequested != recorded) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingByConsent"));
+		}
+		if (meetLink != null && !meetLink.isBlank() && meetCode(meetLink).isEmpty()) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerMeetLinkGoogleOnly"));
+		}
+	}
+
+	/** The link as stored: a peer session's as the canonical Meet address, so it opens as a link and the bot joins. */
+	private static @Nullable String linkFor(@Nullable MentorshipRequest request, @Nullable String meetLink) {
+		String link = TextUtils.normalizeOptional(meetLink);
+		if (link == null || !isPeerSession(request)) {
+			return link;
+		}
+		return meetCode(link).map(MeetingUrlParser::canonicalUrl).orElse(link);
+	}
+
+	/**
+	 * A new link for a meeting. Both people agreed to record a peer session in the room the old link opens, so another
+	 * room needs their consent again, until it starts; from then on what was recorded stays as it is, and the
+	 * retention job deletes it whatever the consents say.
+	 */
+	private static void setLink(Meeting meeting, @Nullable MentorshipRequest request, String meetLink) {
+		String before = meeting.getMeetLink();
+		String after = linkFor(request, meetLink);
+		meeting.setMeetLink(after);
+		if (isPeerSession(request) && before != null && !before.isBlank() && !before.equals(after)
+				&& meeting.getBotDispatchedAt() == null && meeting.getScheduledAt().isAfter(Instant.now())) {
+			meeting.setRecordConsentMentorAt(null);
+			meeting.setRecordConsentMenteeAt(null);
+			meeting.setTranscribeRequested(false);
+		}
+	}
+
+	/** The Meet code in a link or a bare code, also a link typed without "https://". */
+	private static Optional<MeetingUrlParser.Parsed> meetCode(String link) {
+		String trimmed = link.trim();
+		Optional<MeetingUrlParser.Parsed> parsed = MeetingUrlParser.tryParse(trimmed);
+		return parsed.isPresent() || trimmed.contains("://")
+				? parsed
+				: MeetingUrlParser.tryParse("https://" + trimmed);
+	}
+
+	private static boolean isPeerSession(@Nullable MentorshipRequest request) {
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
 	}
 
 	private void requireMayUpdate(Meeting meeting, UUID actorId, UpdateMeetingRequest request) {

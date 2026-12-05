@@ -31,6 +31,8 @@ meeting:
     api-key: test-key
   transcript-bot:
     enabled: false
+    # The tests were written for Teknokent's three bot accounts.
+    max-concurrent: 3
 app:
   edition: TEKNOKENT
   notifications:

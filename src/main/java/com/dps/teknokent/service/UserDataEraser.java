@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import com.dps.teknokent.domain.DocumentKind;
@@ -51,6 +52,7 @@ import com.dps.teknokent.repository.UserDeletionCleanupRepository;
 import com.dps.teknokent.util.Texts;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -98,6 +100,7 @@ class UserDataEraser {
 	private final UserDeletionAuditRepository auditRepository;
 	private final UserDeletionCleanupRepository cleanupRepository;
 	private final JsonMapper jsonMapper;
+	private final ApplicationEventPublisher eventPublisher;
 
 	/**
 	 * Erases {@code target} and returns the audit row's id. {@code firebaseUids} are the logins to remove once this
@@ -264,6 +267,8 @@ class UserDataEraser {
 		List<Meeting> meetings = new ArrayList<>(entityManager.createQuery(
 				"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now and m.mentor.id = :id",
 				Meeting.class)
+				// Locked: a whole-row write must not undo a consent, stop or deletion saved meanwhile.
+				.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 				.setParameter("scheduled", MeetingStatus.SCHEDULED)
 				.setParameter("now", now)
 				.setParameter("id", id)
@@ -284,6 +289,7 @@ class UserDataEraser {
 					"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now "
 							+ "and m.organization.id in :archived and (m.mentor is null or m.mentor.id <> :id)",
 					Meeting.class)
+					.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 					.setParameter("scheduled", MeetingStatus.SCHEDULED)
 					.setParameter("now", now)
 					.setParameter("archived", archived)
@@ -309,6 +315,8 @@ class UserDataEraser {
 
 		Set<UUID> teams = new LinkedHashSet<>();
 		for (Meeting meeting : meetings) {
+			// The bot leaves, and nothing about the erased person is stored after the erasure.
+			PeerBotRecall.discardingIfInRoom(meeting, eventPublisher);
 			meeting.setStatus(MeetingStatus.CANCELLED);
 			tell(toTell, meeting.getMentor());
 			teams.add(meeting.getOrganization().getId());

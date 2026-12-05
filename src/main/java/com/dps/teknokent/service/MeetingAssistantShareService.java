@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
@@ -166,7 +167,15 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(transcriptObjectKey(meetingId), jsonUtils.writeValue(segments));
 		return writing().execute(status -> {
+			// Locked like a delete, so a recording or room deleted while this was on its way is seen here.
+			if (meetingRepository.findForUpdate(meetingId).isEmpty()) {
+				deleteObject(stored.s3Key());
+				return false;
+			}
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
+			if (deletedMeanwhile(meeting, stored)) {
+				return false;
+			}
 			MeetingAssistantShare share = shareRepository.findByMeetingId(meeting.getId())
 					.orElseGet(() -> MeetingAssistantShare.emptyFor(meeting));
 			if (hasStoredTranscript(share)) {
@@ -189,7 +198,15 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(reportObjectKey(meetingId), jsonUtils.writeValue(report));
 		return writing().execute(status -> {
+			// Locked like a delete, so a recording or room deleted while this was on its way is seen here.
+			if (meetingRepository.findForUpdate(meetingId).isEmpty()) {
+				deleteObject(stored.s3Key());
+				return false;
+			}
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
+			if (deletedMeanwhile(meeting, stored)) {
+				return false;
+			}
 			MeetingAssistantShare share = shareRepository.findByMeetingId(meeting.getId())
 					.orElseGet(() -> MeetingAssistantShare.emptyFor(meeting));
 			if (hasStoredReport(share)) {
@@ -198,10 +215,40 @@ public class MeetingAssistantShareService {
 			applyReport(share, stored);
 			share.setReportPublishedAt(Instant.now());
 			shareRepository.saveAndFlush(share);
-			meetingNoteService.addReportActionItems(meeting.getId(),
-					report.actionItems() == null ? List.of() : report.actionItems());
+			// A recorded peer session's report is deleted after a while; copied into the notes it would outlive that.
+			if (meeting.getRecordConsentMenteeAt() == null) {
+				meetingNoteService.addReportActionItems(meeting.getId(),
+						report.actionItems() == null ? List.of() : report.actionItems());
+			}
 			return true;
 		});
+	}
+
+	/**
+	 * Deletes a meeting's stored transcript and report, the files first and then the row. It joins the caller's
+	 * transaction, which holds the meeting's lock, so a transcript arriving meanwhile waits and then sees the
+	 * deletion; a file that cannot be removed rolls the whole delete back.
+	 */
+	public void deleteStored(UUID meetingId) {
+		writing().executeWithoutResult(status -> shareRepository.findByMeetingId(meetingId).ifPresent(share -> {
+			Stream.of(share.getTranscriptS3Key(), share.getReportS3Key()).forEach(this::deleteObject);
+			shareRepository.delete(share);
+		}));
+	}
+
+	/** A recording one of its people deleted while the bot's transcript or report was on its way is not kept. */
+	private boolean deletedMeanwhile(Meeting meeting, Stored stored) {
+		if (meeting.getRecordingDeletedAt() == null) {
+			return false;
+		}
+		deleteObject(stored.s3Key());
+		return true;
+	}
+
+	private void deleteObject(@Nullable String key) {
+		if (key != null && !key.isBlank() && objectStorage.isConfigured()) {
+			objectStorage.delete(key);
+		}
 	}
 
 	private boolean alreadyStored(UUID meetingId, Predicate<MeetingAssistantShare> stored) {

@@ -18,10 +18,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
+import com.dps.teknokent.dto.requests.PeerRecordingConsentRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorIntakeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileDraftRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
+import com.dps.teknokent.dto.responses.MeetingAssistantShareResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
 import com.dps.teknokent.dto.responses.PeerMenteeProfileResponse;
@@ -35,6 +37,7 @@ import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.PeerAppointmentService;
 import com.dps.teknokent.service.PeerMentorDraftService;
 import com.dps.teknokent.service.PeerMentoringService;
+import com.dps.teknokent.service.PeerRecordingService;
 import com.dps.teknokent.service.StudentProfileCompletionService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -50,6 +53,7 @@ public class PeerMentoringController {
 
 	private final PeerMentoringService peerMentoringService;
 	private final PeerAppointmentService peerAppointmentService;
+	private final PeerRecordingService peerRecordingService;
 	private final PeerMentorDraftService peerMentorDraftService;
 	private final StudentProfileCompletionService studentProfileCompletionService;
 
@@ -121,6 +125,39 @@ public class PeerMentoringController {
 	@GetMapping("/appointments")
 	public List<AppointmentResponse> appointments(@RequestParam(required = false) UUID actorId) {
 		return peerAppointmentService.appointments(CurrentActor.resolve(actorId));
+	}
+
+	/** The caller's consent to record a session of theirs; the bot is sent only when both people have agreed. */
+	@PutMapping("/appointments/{meetingId}/recording-consent")
+	public AppointmentResponse.Recording setRecordingConsent(
+			@PathVariable UUID meetingId,
+			@Valid @RequestBody PeerRecordingConsentRequest request,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.setConsent(CurrentActor.resolve(actorId), meetingId, request.consent());
+	}
+
+	/** Either person sends the recording bot out of the session at once; what it heard until then is kept. */
+	@PostMapping("/appointments/{meetingId}/recording/stop")
+	public AppointmentResponse.Recording stopRecording(
+			@PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.stop(CurrentActor.resolve(actorId), meetingId);
+	}
+
+	/** Either person deletes the session's recording; the other sees that it was deleted. */
+	@DeleteMapping("/appointments/{meetingId}/recording")
+	public AppointmentResponse.Recording deleteRecording(
+			@PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.delete(CurrentActor.resolve(actorId), meetingId);
+	}
+
+	/** A recorded session's transcript and AI meeting report, for its two people only. */
+	@GetMapping("/appointments/{meetingId}/recording")
+	public MeetingAssistantShareResponse recording(
+			@PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.recording(CurrentActor.resolve(actorId), meetingId);
 	}
 
 	/** The signed-in peer mentor's own profile; 404 until the wizard publishes one. */

@@ -14,6 +14,7 @@ import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.dps.teknokent.domain.AiFeature;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -37,6 +38,7 @@ public class MeetingTranscriptBotWatchdog {
 	private final MeetingAssistantShareService shareService;
 	private final TranscriptCleanupService transcriptCleanupService;
 	private final AiFeatures aiFeatures;
+	private final RecordingConsentGate consentGate;
 	private final Executor reportExecutor;
 	private final ConcurrentHashMap<String, Instant> emptySince = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, Boolean> sawHumans = new ConcurrentHashMap<>();
@@ -44,13 +46,14 @@ public class MeetingTranscriptBotWatchdog {
 	public MeetingTranscriptBotWatchdog(MeetingRepository meetingRepository, MeetingService meetingService,
 			AssistantService assistantService, MeetingAssistantShareService shareService,
 			TranscriptCleanupService transcriptCleanupService, AiFeatures aiFeatures,
-			@Qualifier("aiTaskExecutor") Executor reportExecutor) {
+			RecordingConsentGate consentGate, @Qualifier("aiTaskExecutor") Executor reportExecutor) {
 		this.meetingRepository = meetingRepository;
 		this.meetingService = meetingService;
 		this.assistantService = assistantService;
 		this.shareService = shareService;
 		this.transcriptCleanupService = transcriptCleanupService;
 		this.aiFeatures = aiFeatures;
+		this.consentGate = consentGate;
 		this.reportExecutor = reportExecutor;
 	}
 
@@ -115,6 +118,36 @@ public class MeetingTranscriptBotWatchdog {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * A peer session closed while its bot was in the room (PeerBotRecall): once the closing transaction has committed,
+	 * the bot leaves and, unless the session was deleted or its person erased, what it heard until the stop is
+	 * stored, as when the watchdog closes a session itself. Off the request thread, so a slow provider delays nobody.
+	 */
+	@TransactionalEventListener
+	public void onPeerBotRecalled(PeerBotRecall.Recalled recalled) {
+		String link = recalled.meetLink();
+		if (link == null || link.isBlank()) {
+			return;
+		}
+		MeetingUrlParser.tryParse(link.trim()).ifPresent(parsed -> {
+			try {
+				reportExecutor.execute(() -> {
+					try {
+						assistantService.stopBot(parsed.platform(), parsed.nativeMeetingId());
+					} catch (RuntimeException error) {
+						log.warn("Could not stop the bot of a closed peer session: {}", error.getMessage());
+					}
+					if (recalled.keep()) {
+						storeTranscriptAndReport(List.of(recalled.meetingId()), parsed.platform(),
+								parsed.nativeMeetingId());
+					}
+				});
+			} catch (RuntimeException rejected) {
+				log.warn("Could not send the bot of a closed peer session out: {}", rejected.getMessage());
+			}
+		});
 	}
 
 	private int closeAsStopped(Candidate candidate) {
@@ -201,10 +234,20 @@ public class MeetingTranscriptBotWatchdog {
 		sawHumans.remove(key);
 	}
 
-	private void storeTranscriptAndReport(List<UUID> meetingIds, String platform, String nativeMeetingId) {
+	private void storeTranscriptAndReport(List<UUID> stoppedIds, String platform, String nativeMeetingId) {
+		// Every meeting on the Meet code was closed, but only one both people agreed to record keeps what the bot
+		// heard, cut to its own time.
+		RecordingConsentGate.Keep keep = consentGate.keep(stoppedIds);
+		List<UUID> meetingIds = keep.meetingIds();
+		if (meetingIds.isEmpty()) {
+			return;
+		}
+		RecordingConsentGate.Window window = keep.window();
 		List<TranscriptSegmentResponse> segments = List.of();
 		try {
-			TranscriptResponse transcript = assistantService.getTranscript(platform, nativeMeetingId);
+			TranscriptResponse transcript = window == null
+					? assistantService.getTranscript(platform, nativeMeetingId)
+					: assistantService.getTranscript(platform, nativeMeetingId, window.from(), window.until());
 			segments = transcript == null || transcript.segments() == null
 					? List.of()
 					: transcriptCleanupService.clean(transcript.segments());

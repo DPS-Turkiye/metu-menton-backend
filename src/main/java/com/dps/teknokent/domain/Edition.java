@@ -16,6 +16,7 @@ public enum Edition {
 			ProgramType.STARTUP_MENTORING,
 			EnumSet.of(ProgramType.STARTUP_MENTORING),
 			EnumSet.allOf(AiFeature.class),
+			EnumSet.allOf(AiFeature.class),
 			List.of(
 					"/api/admin/programs/*/mentors/*/remove",
 					"/api/admin/programs/*/startups/*/move",
@@ -29,12 +30,13 @@ public enum Edition {
 					"/api/organizations/*/bottlenecks/**",
 					"/api/organizations/*/progress/**")),
 
-	// No ODTÜ data goes to an AI provider: CV, syllabus and matching stay off by decision, and the meeting report
-	// and task handover too until ODTÜ agrees to an outside provider (and its prerequisites ship).
-	// New programs are semesters; programs of the older ODTÜ types are still served (V139 converts them).
+	// CV, syllabus, matching and task handover never send ODTÜ data to an AI provider. The meeting report may, for
+	// a peer session both people agreed to record, but only where AI_MEETING_REPORT_ENABLED turns it on: unset, it
+	// stays off. New programs are semesters; programs of the older ODTÜ types are still served (V139 converts them).
 	ODTU(
 			ProgramType.SEMESTER,
 			EnumSet.of(ProgramType.SEMESTER, ProgramType.PEER_MENTORING, ProgramType.OFFICE_HOURS),
+			EnumSet.of(AiFeature.MEETING_REPORT),
 			EnumSet.noneOf(AiFeature.class),
 			List.of(
 					"/api/peer-mentoring/**",
@@ -62,13 +64,15 @@ public enum Edition {
 	private final ProgramType newProgramType;
 	private final Set<ProgramType> programTypes;
 	private final Set<AiFeature> aiFeatures;
+	private final Set<AiFeature> aiOnByDefault;
 	private final List<String> ownPaths;
 
 	Edition(ProgramType newProgramType, Set<ProgramType> programTypes, Set<AiFeature> aiFeatures,
-			List<String> ownPaths) {
+			Set<AiFeature> aiOnByDefault, List<String> ownPaths) {
 		this.newProgramType = newProgramType;
 		this.programTypes = programTypes;
 		this.aiFeatures = aiFeatures;
+		this.aiOnByDefault = aiOnByDefault;
 		this.ownPaths = ownPaths;
 	}
 
@@ -84,6 +88,19 @@ public enum Edition {
 	/** False for an AI feature this edition never runs, whatever its switch says. */
 	public boolean allowsAi(AiFeature feature) {
 		return aiFeatures.contains(feature);
+	}
+
+	/** Whether an allowed AI feature runs when its switch is unset. */
+	public boolean runsAiUnlessSwitchedOff(AiFeature feature) {
+		return aiOnByDefault.contains(feature);
+	}
+
+	/**
+	 * True where the transcript bot records only a peer session both people agreed to record (ODTÜ): no other
+	 * meeting gets a bot or a stored transcript there, whatever its recording flag says.
+	 */
+	public boolean recordsOnlyByConsent() {
+		return this == ODTU;
 	}
 
 	/** Path patterns only this edition serves; every other edition answers 404 for them. */

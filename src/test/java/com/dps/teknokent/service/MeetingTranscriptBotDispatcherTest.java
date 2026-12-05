@@ -37,7 +37,91 @@ class MeetingTranscriptBotDispatcherTest {
 
 	@BeforeEach
 	void setUp() {
-		dispatcher = new MeetingTranscriptBotDispatcher(meetingRepository, assistantService);
+		dispatcher = dispatcherFor("TEKNOKENT");
+	}
+
+	private MeetingTranscriptBotDispatcher dispatcherFor(String edition) {
+		return new MeetingTranscriptBotDispatcher(meetingRepository, assistantService,
+				new RecordingConsentGate(new EditionService(edition), meetingRepository,
+						TestRecordingGates.RECORDING_ON));
+	}
+
+	@Test
+	void atOdtuTheBotGoesOnlyToASessionBothPeopleAgreedToRecord() {
+		Instant now = Instant.parse("2026-09-02T12:00:00Z");
+		Meeting agreed = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		agreed.setRecordConsentMentorAt(now.minusSeconds(3600));
+		agreed.setRecordConsentMenteeAt(now.minusSeconds(3600));
+		Meeting copy = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		Meeting onlyFlagged = meeting("https://meet.google.com/ddd-eeee-fff");
+		onlyFlagged.setRecordConsentMentorAt(now.minusSeconds(3600));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(agreed, copy, onlyFlagged));
+		when(assistantService.addBot(any())).thenReturn(
+				new AddBotResponse("bot-1", "google_meet", "aaa-bbbb-ccc", "joining", "Mentor Bot"));
+
+		int sent = dispatcherFor("ODTU").dispatchDueMeetings(now);
+
+		assertThat(sent).isEqualTo(1);
+		ArgumentCaptor<AddBotRequest> captor = ArgumentCaptor.forClass(AddBotRequest.class);
+		verify(assistantService).addBot(captor.capture());
+		assertThat(captor.getValue().meetingUrl()).isEqualTo("https://meet.google.com/aaa-bbbb-ccc");
+		verify(meetingRepository).markBotDispatched(List.of(agreed.getId()), now);
+	}
+
+	@Test
+	void atOdtuAnAgreedSessionMovedOutsideTheBotsHoursGetsNoBot() {
+		// Saturday 5 Sep 2026, 15:00 Istanbul.
+		Instant now = Instant.parse("2026-09-05T12:00:00Z");
+		Meeting moved = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		moved.setScheduledAt(now);
+		moved.setRecordConsentMentorAt(now.minusSeconds(86400));
+		moved.setRecordConsentMenteeAt(now.minusSeconds(86400));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(moved));
+
+		assertThat(dispatcherFor("ODTU").dispatchDueMeetings(now)).isZero();
+
+		verify(assistantService, never()).addBot(any());
+		verify(meetingRepository, never()).markBotDispatched(any(), any());
+	}
+
+	@Test
+	void atOdtuNoBotGoesAnywhereWhileRecordingIsSwitchedOff() {
+		Instant now = Instant.parse("2026-09-02T12:00:00Z");
+		Meeting agreed = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		agreed.setRecordConsentMentorAt(now.minusSeconds(3600));
+		agreed.setRecordConsentMenteeAt(now.minusSeconds(3600));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(agreed));
+		PeerRecordingSettings off = new PeerRecordingSettings("false", "true",
+				new MeetingProviderStatus("https://vexa.test", "key"), "", "", "");
+
+		int sent = new MeetingTranscriptBotDispatcher(meetingRepository, assistantService,
+				TestRecordingGates.odtu(meetingRepository, off)).dispatchDueMeetings(now);
+
+		assertThat(sent).isZero();
+		verify(assistantService, never()).addBot(any());
+	}
+
+	@Test
+	void atOdtuASessionSharingItsMeetRoomWithANeighbourGetsNoBot() {
+		Instant now = Instant.parse("2026-09-02T12:00:00Z");
+		Meeting agreed = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		agreed.setRecordConsentMentorAt(now.minusSeconds(3600));
+		agreed.setRecordConsentMenteeAt(now.minusSeconds(3600));
+		// The mentor's next session, right after this one, in the same personal room.
+		Meeting next = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		next.setTranscribeRequested(false);
+		next.setScheduledAt(agreed.getScheduledAt().plusSeconds(3600));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(agreed));
+		when(meetingRepository.findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(
+				any(), any(), any(), any())).thenReturn(List.of(agreed, next));
+
+		assertThat(dispatcherFor("ODTU").dispatchDueMeetings(now)).isZero();
+
+		verify(assistantService, never()).addBot(any());
 	}
 
 	@Test
