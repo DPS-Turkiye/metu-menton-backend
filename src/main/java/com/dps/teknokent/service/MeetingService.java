@@ -345,9 +345,15 @@ public class MeetingService {
 		if (!request.getMentor().getId().equals(logRequest.mentorId())) {
 			throw new InvalidRequestException("Only the assigned mentor can log a meeting for this request");
 		}
+		// Locked before it is read, as update() does: a bot sent or a recording deleted meanwhile must not be written
+		// over.
+		meetingRepository.findByMentorshipRequestIdForUpdate(request.getId());
 		Meeting meeting = meetingRepository.findByMentorshipRequestId(request.getId()).orElse(null);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
 				logRequest.meetLink());
+		if (meeting != null && moves(meeting, request, logRequest)) {
+			RecordingConsentGate.refuseMoveWhileRecording(meeting);
+		}
 		BotSlot before = meeting == null ? null : BotSlot.of(meeting);
 		if (meeting == null) {
 			meeting = Meeting.forLoggedEntry(
@@ -393,6 +399,17 @@ public class MeetingService {
 		return MeetingResponse.fromEntity(saved);
 	}
 
+	/** A logged entry that gives the meeting another time, length or link. */
+	private static boolean moves(Meeting meeting, MentorshipRequest request, LogMeetingRequest logRequest) {
+		Instant start = logRequest.scheduledAt();
+		Integer minutes = logRequest.durationMinutes();
+		String link = logRequest.meetLink();
+		boolean newTime = start != null && !start.equals(meeting.getScheduledAt());
+		boolean newLength = minutes != null && !minutes.equals(meeting.getDurationMinutes());
+		boolean newLink = link != null && !Objects.equals(linkFor(request, link), meeting.getMeetLink());
+		return newTime || newLength || newLink;
+	}
+
 	/** For a recorded meeting about to move outside this service: refuses when its new time has no free bot. */
 	public void requireTranscriptBotSlot(Meeting meeting, Instant start, Integer durationMinutes) {
 		transcriptBotCapacity.requireSlot(meeting, start, durationMinutes);
@@ -426,6 +443,11 @@ public class MeetingService {
 		}
 		if (request.status() != null) {
 			meeting.setStatus(request.status());
+		}
+		if (request.meetLink() != null
+				&& !Objects.equals(linkFor(meeting.getMentorshipRequest(), request.meetLink()),
+						meeting.getMeetLink())) {
+			RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		}
 		if (request.meetLink() != null) {
 			setLink(meeting, meeting.getMentorshipRequest(), request.meetLink());
@@ -690,7 +712,7 @@ public class MeetingService {
 		String after = linkFor(request, meetLink);
 		meeting.setMeetLink(after);
 		if (isPeerSession(request) && before != null && !before.isBlank() && !before.equals(after)
-				&& meeting.getScheduledAt().isAfter(Instant.now())) {
+				&& meeting.getBotDispatchedAt() == null && meeting.getScheduledAt().isAfter(Instant.now())) {
 			meeting.setRecordConsentMentorAt(null);
 			meeting.setRecordConsentMenteeAt(null);
 			meeting.setTranscribeRequested(false);

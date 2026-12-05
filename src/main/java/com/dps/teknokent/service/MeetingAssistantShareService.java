@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -168,6 +167,8 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(transcriptObjectKey(meetingId), jsonUtils.writeValue(segments));
 		return writing().execute(status -> {
+			// Locked like a delete, so a recording deleted while this was on its way is seen here.
+			meetingRepository.findForUpdate(meetingId);
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
 			if (deletedMeanwhile(meeting, stored)) {
 				return false;
@@ -194,6 +195,8 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(reportObjectKey(meetingId), jsonUtils.writeValue(report));
 		return writing().execute(status -> {
+			// Locked like a delete, so a recording deleted while this was on its way is seen here.
+			meetingRepository.findForUpdate(meetingId);
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
 			if (deletedMeanwhile(meeting, stored)) {
 				return false;
@@ -215,18 +218,16 @@ public class MeetingAssistantShareService {
 		});
 	}
 
-	/** Deletes a meeting's stored transcript and report: the stored files first, then the row. */
+	/**
+	 * Deletes a meeting's stored transcript and report, the files first and then the row. It joins the caller's
+	 * transaction, which holds the meeting's lock, so a transcript arriving meanwhile waits and then sees the
+	 * deletion; a file that cannot be removed rolls the whole delete back.
+	 */
 	public void deleteStored(UUID meetingId) {
-		List<String> keys = readOnly().execute(status -> shareRepository.findByMeetingId(meetingId)
-				.map(share -> Stream.of(share.getTranscriptS3Key(), share.getReportS3Key())
-						.filter(Objects::nonNull)
-						.toList())
-				.orElse(List.of()));
-		if (keys != null) {
-			keys.forEach(this::deleteObject);
-		}
-		writing().executeWithoutResult(
-				status -> shareRepository.findByMeetingId(meetingId).ifPresent(shareRepository::delete));
+		writing().executeWithoutResult(status -> shareRepository.findByMeetingId(meetingId).ifPresent(share -> {
+			Stream.of(share.getTranscriptS3Key(), share.getReportS3Key()).forEach(this::deleteObject);
+			shareRepository.delete(share);
+		}));
 	}
 
 	/** A recording one of its people deleted while the bot's transcript or report was on its way is not kept. */

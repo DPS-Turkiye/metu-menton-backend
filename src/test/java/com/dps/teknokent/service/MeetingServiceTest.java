@@ -548,6 +548,48 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void whileTheBotIsInAPeerSessionsRoomItsLinkAndTimeStayUntilItIsStopped() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Instant at = Instant.now().plus(3, ChronoUnit.MINUTES);
+		Meeting meeting = Meeting.forLoggedEntry(peer, at, 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setBotDispatchedAt(Instant.now());
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true)))
+				.isInstanceOf(ConflictException.class);
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId,
+				at.plus(1, ChronoUnit.HOURS), null, null, null, null, null, null, null)))
+				.isInstanceOf(ConflictException.class);
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meeting.getScheduledAt()).isEqualTo(at);
+		verify(meetingRepository).findByMentorshipRequestIdForUpdate(requestId);
+
+		// The same room and notes are not a move.
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest("Notlar", null, null, null, "meet.google.com/abc-defg-hij", true));
+		assertThat(meeting.getNotes()).isEqualTo("Notlar");
+
+		// Stopped, the bot is out of the room; the consents stay, so either person can still delete what it heard.
+		meeting.setRecordingStoppedAt(Instant.now());
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true));
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/xyz-abcd-efg");
+		assertThat(meeting.getRecordConsentMentorAt()).isNotNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+	}
+
+	@Test
 	void aPeerSessionCannotHaveAGuest() {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");

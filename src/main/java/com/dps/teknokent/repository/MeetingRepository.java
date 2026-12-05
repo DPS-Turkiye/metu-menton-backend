@@ -154,4 +154,9 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.id = :id")
 	Optional<Meeting> findForUpdate(@Param("id") UUID id);
+
+	/** A request's meeting, row-locked like {@link #findForUpdate}. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId")
+	Optional<Meeting> findByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
 }

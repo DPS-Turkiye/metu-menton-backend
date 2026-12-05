@@ -39,6 +39,16 @@ class MeetingMoveTest {
 		assertThat(other.isTranscribeRequested()).isTrue();
 	}
 
+	@Test
+	void onceTheBotWasSentAMoveKeepsTheConsentsThatLetEitherPersonDeleteTheRecording() {
+		Meeting recorded = agreed();
+		recorded.setBotDispatchedAt(AT.minusSeconds(300));
+		recorded.moveTo(AT.plusSeconds(86400), 45);
+		assertThat(recorded.getScheduledAt()).isEqualTo(AT.plusSeconds(86400));
+		assertThat(recorded.getRecordConsentMentorAt()).isNotNull();
+		assertThat(recorded.getRecordConsentMenteeAt()).isNotNull();
+	}
+
 	private static Meeting agreed() {
 		Meeting meeting = new Meeting();
 		meeting.setScheduledAt(AT);

@@ -80,7 +80,7 @@ public class PeerRecordingService {
 		Session session = requireSession(actorId, meetingId);
 		Meeting meeting = session.meeting();
 		// Taking consent back while the bot is in the room stops it.
-		if (!consent && recording(meeting)) {
+		if (!consent && RecordingConsentGate.botInRoom(meeting)) {
 			return stop(session);
 		}
 		if (!changeable(meeting, session.request())) {
@@ -120,7 +120,7 @@ public class PeerRecordingService {
 	public AppointmentResponse.Recording stop(UUID actorId, UUID meetingId) {
 		meetingRepository.findForUpdate(meetingId);
 		Session session = requireSession(actorId, meetingId);
-		if (!recording(session.meeting())) {
+		if (!RecordingConsentGate.botInRoom(session.meeting())) {
 			throw new ConflictException(Texts.forRequest("error.peerRecordingNotRunning"));
 		}
 		return stop(session);
@@ -139,24 +139,17 @@ public class PeerRecordingService {
 				|| !RecordingConsentGate.bothAgreed(meeting)) {
 			throw new ConflictException(Texts.forRequest("error.peerRecordingNothingToDelete"));
 		}
-		boolean inRoom = recording(meeting);
+		boolean inRoom = RecordingConsentGate.botInRoom(meeting);
 		Instant now = clock.instant();
 		if (inRoom) {
 			meeting.setRecordingStoppedAt(now);
 		}
 		meeting.setRecordingDeletedAt(now);
 		meetingRepository.save(meeting);
-		afterCommit(() -> {
-			if (inRoom) {
-				leaveRoom(meeting);
-			}
-			try {
-				shareService.deleteStored(meeting.getId());
-			} catch (RuntimeException failure) {
-				// Hidden from both already; the retention job deletes what is left.
-				log.warn("A deleted peer recording's stored files could not be removed now: {}", failure.getMessage());
-			}
-		});
+		shareService.deleteStored(meeting.getId());
+		if (inRoom) {
+			afterCommit(() -> leaveRoom(meeting));
+		}
 		return recording(meeting, session.request(), session.asMentor(), false, false);
 	}
 
@@ -176,14 +169,6 @@ public class PeerRecordingService {
 		meetingRepository.save(meeting);
 		afterCommit(() -> leaveRoom(meeting));
 		return recording(meeting, session.request(), session.asMentor(), false, false);
-	}
-
-	/** The bot is in the room: sent, the session not closed yet, and nobody stopped it or deleted the recording. */
-	private static boolean recording(Meeting meeting) {
-		return meeting.getBotDispatchedAt() != null
-				&& meeting.getStatus() == MeetingStatus.SCHEDULED
-				&& meeting.getRecordingStoppedAt() == null
-				&& meeting.getRecordingDeletedAt() == null;
 	}
 
 	// The provider is called once the stop is saved, outside the transaction: a slow answer holds no connection, and
@@ -260,7 +245,7 @@ public class PeerRecordingService {
 				reportReady,
 				missed,
 				expired,
-				recording(meeting),
+				RecordingConsentGate.botInRoom(meeting),
 				stopped,
 				!deleted && !expired && meeting.getBotDispatchedAt() != null
 						&& RecordingConsentGate.bothAgreed(meeting),

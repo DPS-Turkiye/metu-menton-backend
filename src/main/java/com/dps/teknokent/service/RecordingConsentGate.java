@@ -14,7 +14,9 @@ import org.springframework.stereotype.Component;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
 
@@ -102,6 +104,22 @@ public class RecordingConsentGate {
 				.filter(other -> !other.getId().equals(meeting.getId()))
 				.filter(other -> code.equals(meetCode(other)))
 				.anyMatch(other -> other.getScheduledAt().isBefore(until) && endsAt(other).isAfter(from));
+	}
+
+	/** The bot was sent into the session's room and is still there: not stopped, not deleted, the session not over. */
+	public static boolean botInRoom(Meeting meeting) {
+		return meeting.getBotDispatchedAt() != null && meeting.getStatus() == MeetingStatus.SCHEDULED
+				&& meeting.getRecordingStoppedAt() == null && meeting.getRecordingDeletedAt() == null;
+	}
+
+	/**
+	 * Refuses a new link or time for a peer session whose bot is in the room: it would stay behind in the old room with
+	 * nothing watching it. Both may change them again once it is stopped or the session is over.
+	 */
+	public static void refuseMoveWhileRecording(Meeting meeting) {
+		if (bothAgreed(meeting) && botInRoom(meeting)) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingBotInRoom"));
+		}
 	}
 
 	public static boolean bothAgreed(Meeting meeting) {

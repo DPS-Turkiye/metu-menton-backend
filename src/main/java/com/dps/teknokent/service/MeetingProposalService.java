@@ -94,6 +94,7 @@ public class MeetingProposalService {
 			if (!samePair(replaced, mentorship) || replaced.getStatus() != MeetingStatus.SCHEDULED) {
 				throw new InvalidRequestException(Texts.forRequest("error.rescheduleOnlyPlanned"));
 			}
+			RecordingConsentGate.refuseMoveWhileRecording(replaced);
 			meetingService.requireTranscriptBotSlot(replaced, request.scheduledAt(), request.durationMinutes());
 		}
 
@@ -141,6 +142,7 @@ public class MeetingProposalService {
 		if (proposalRepository.existsByReplacesMeetingIdAndStatus(meetingId, MeetingProposalStatus.PENDING)) {
 			throw new ConflictException(Texts.forRequest("error.meetingHasPendingProposal"));
 		}
+		RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		meetingService.requireTranscriptBotSlot(meeting, request.scheduledAt(),
 				request.durationMinutes() == null ? meeting.getDurationMinutes() : request.durationMinutes());
 
@@ -275,13 +277,18 @@ public class MeetingProposalService {
 
 	/** Both sides said yes: move the replaced meeting if it is still planned, otherwise book a new one. */
 	private void confirm(MeetingProposal proposal) {
+		if (proposal.getReplacesMeetingId() != null) {
+			// Locked before it is read: a bot sent or a recording deleted meanwhile must not be written over.
+			meetingRepository.findForUpdate(proposal.getReplacesMeetingId());
+		}
 		Meeting replaced = proposal.getReplacesMeetingId() == null
 				? null
 				: meetingRepository.findById(proposal.getReplacesMeetingId())
 						.filter(meeting -> meeting.getStatus() == MeetingStatus.SCHEDULED)
 						.orElse(null);
 		if (replaced != null) {
-			// Checked again here: the slot may have filled up while the proposal waited for answers.
+			// Checked again here: the bot may have gone in or the slot filled up while the proposal waited for answers.
+			RecordingConsentGate.refuseMoveWhileRecording(replaced);
 			meetingService.requireTranscriptBotSlot(replaced, proposal.getScheduledAt(), proposal.getDurationMinutes());
 			// ponytail: moves only this meeting, not guest copies in a shared room; add roommates if group reschedules
 			// matter.

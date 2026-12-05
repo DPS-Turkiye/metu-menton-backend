@@ -52,13 +52,14 @@ public class Meeting {
 
 	/**
 	 * Moves the meeting. Both people agreed to record a peer session at its old time, so a new time needs their
-	 * consent again, and no bot goes until they give it.
+	 * consent again, and no bot goes until they give it. Once the bot has been sent the consents stay: they are what
+	 * lets either person delete what it recorded.
 	 */
 	public void moveTo(Instant start, Integer minutes) {
 		boolean moved = !Objects.equals(scheduledAt, start) || !Objects.equals(durationMinutes, minutes);
 		scheduledAt = start;
 		durationMinutes = minutes;
-		if (moved && (recordConsentMentorAt != null || recordConsentMenteeAt != null)) {
+		if (moved && botDispatchedAt == null && (recordConsentMentorAt != null || recordConsentMenteeAt != null)) {
 			recordConsentMentorAt = null;
 			recordConsentMenteeAt = null;
 			transcribeRequested = false;

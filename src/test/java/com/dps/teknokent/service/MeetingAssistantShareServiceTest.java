@@ -525,6 +525,43 @@ class MeetingAssistantShareServiceTest {
 	}
 
 	@Test
+	void dropsATranscriptWhoseRecordingWasDeletedWhileItUploadedReadingTheMeetingUnderItsLock() {
+		Meeting meeting = meeting();
+		meeting.setRecordingDeletedAt(Instant.parse("2026-09-01T10:00:00Z"));
+		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting());
+		when(shareRepository.findByMeetingId(meetingId)).thenReturn(Optional.empty());
+		when(meetingRepository.findForUpdate(meetingId)).thenAnswer(invocation -> {
+			// The delete committed while the transcript was on its way; the locked read sees it.
+			when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting);
+			return Optional.of(meeting);
+		});
+		when(objectStorage.isConfigured()).thenReturn(true);
+
+		assertThat(service().storeGeneratedTranscript(meetingId, List.of(
+				new TranscriptSegmentResponse("s1", "Ayşe", "Merhaba", "00:10")))).isFalse();
+
+		verify(objectStorage).delete("meetings/" + meetingId + "/transcript.json");
+		verify(shareRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void dropsAReportWhoseRecordingWasDeletedWhileItUploaded() {
+		Meeting meeting = meeting();
+		meeting.setRecordingDeletedAt(Instant.parse("2026-09-01T10:00:00Z"));
+		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting);
+		when(shareRepository.findByMeetingId(meetingId)).thenReturn(Optional.empty());
+		when(objectStorage.isConfigured()).thenReturn(true);
+
+		assertThat(service().storeGeneratedReport(meetingId, generatedReport())).isFalse();
+
+		InOrder order = inOrder(meetingRepository, objectStorage);
+		order.verify(meetingRepository).findForUpdate(meetingId);
+		order.verify(objectStorage).delete("meetings/" + meetingId + "/report.json");
+		verify(shareRepository, never()).saveAndFlush(any());
+		verify(meetingNoteService, never()).addReportActionItems(any(), any());
+	}
+
+	@Test
 	void keepsATranscriptTheMentorAlreadyStored() {
 		Meeting meeting = meeting();
 		MeetingAssistantShare existing = MeetingAssistantShare.emptyFor(meeting);
