@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -65,6 +67,11 @@ class MeetingAssistantShareServiceTest {
 	private final UUID meetingId = UUID.fromString("00000000-0000-0000-0000-000000000301");
 	private final UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000101");
 	private final UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000401");
+
+	@BeforeEach
+	void theMeetingIsThereWhenItIsLocked() {
+		lenient().when(meetingRepository.findForUpdate(any())).thenReturn(Optional.of(new Meeting()));
+	}
 
 	private MeetingAssistantShareService service() {
 		return new MeetingAssistantShareService(
@@ -535,6 +542,20 @@ class MeetingAssistantShareServiceTest {
 			when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting);
 			return Optional.of(meeting);
 		});
+		when(objectStorage.isConfigured()).thenReturn(true);
+
+		assertThat(service().storeGeneratedTranscript(meetingId, List.of(
+				new TranscriptSegmentResponse("s1", "Ayşe", "Merhaba", "00:10")))).isFalse();
+
+		verify(objectStorage).delete("meetings/" + meetingId + "/transcript.json");
+		verify(shareRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void dropsATranscriptWhoseMeetingWasDeletedWhileItUploaded() {
+		when(domainLookupService.requireMeeting(meetingId)).thenReturn(meeting());
+		when(shareRepository.findByMeetingId(meetingId)).thenReturn(Optional.empty());
+		when(meetingRepository.findForUpdate(meetingId)).thenReturn(Optional.empty());
 		when(objectStorage.isConfigured()).thenReturn(true);
 
 		assertThat(service().storeGeneratedTranscript(meetingId, List.of(

@@ -105,7 +105,7 @@ class MeetingAssistantSharePeerRecordingTest {
 		planned.setMeetLink("https://meet.google.com/abc-defg-hij");
 		meetingRepository.saveAndFlush(planned);
 
-		assertThat(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus.SCHEDULED,
+		assertThat(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(MeetingStatus.SCHEDULED,
 				"ABC-DEFG-HIJ")).extracting(Meeting::getId).containsExactly(planned.getId());
 	}
 

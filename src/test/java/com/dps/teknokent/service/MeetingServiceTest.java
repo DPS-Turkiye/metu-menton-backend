@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -76,6 +78,8 @@ class MeetingServiceTest {
 	private MentorMeetingTargets mentorMeetingTargets;
 	@Mock
 	private StartupAccessService startupAccessService;
+	@Mock
+	private MeetingAssistantShareService shareService;
 
 	private MeetingService meetingService;
 
@@ -97,7 +101,8 @@ class MeetingServiceTest {
 				new TranscriptBotCapacityService(meetingRepository, 2, TestRecordingGates.teknokent(meetingRepository)),
 				eventPublisher,
 				mentorMeetingTargets,
-				startupAccessService);
+				startupAccessService,
+				shareService);
 		lenient().when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(any()))
 				.thenReturn(List.of());
 	}
@@ -651,9 +656,12 @@ class MeetingServiceTest {
 
 		meetingService.deleteRoom(meeting.getId(), admin());
 
-		verify(meetingRepository).findForUpdate(meeting.getId());
+		verify(meetingRepository, org.mockito.Mockito.atLeastOnce()).findForUpdate(meeting.getId());
 		verify(eventPublisher).publishEvent(
 				new PeerBotRecall.Recalled(meeting.getId(), "https://meet.google.com/abc-defg-hij", false));
+		InOrder order = inOrder(shareService, meetingRepository);
+		order.verify(shareService).deleteStored(meeting.getId());
+		order.verify(meetingRepository).deleteAll(List.of(meeting));
 	}
 
 	private Meeting peerSessionWithItsBotInTheRoom() {
@@ -963,6 +971,8 @@ class MeetingServiceTest {
 		meetingService.deleteRoom(first.getId(), admin());
 
 		verify(meetingRepository).deleteAll(List.of(first, second));
+		verify(shareService).deleteStored(first.getId());
+		verify(shareService).deleteStored(second.getId());
 	}
 
 	@Test
@@ -1158,7 +1168,7 @@ class MeetingServiceTest {
 	void markBotStoppedCompletesTheRunningSlotAndLeavesLaterOnesAlone() {
 		Meeting running = linkedMeeting(Instant.now().minus(15, ChronoUnit.MINUTES), 120);
 		Meeting nextWeek = linkedMeeting(Instant.now().plus(7, ChronoUnit.DAYS), 120);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(running, nextWeek));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(running.getId());
@@ -1173,7 +1183,7 @@ class MeetingServiceTest {
 	@Test
 	void markBotStoppedIgnoresSlotsTheDispatcherHasAlreadyGivenUpOn() {
 		Meeting longGone = linkedMeeting(Instant.now().minus(5, ChronoUnit.HOURS), 60);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(longGone));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).isEmpty();
@@ -1186,7 +1196,7 @@ class MeetingServiceTest {
 		recorded.setBotDispatchedAt(Instant.now().minus(5, ChronoUnit.HOURS));
 		Meeting nextWeek = linkedMeeting(Instant.now().plus(7, ChronoUnit.DAYS), 60);
 		nextWeek.setBotDispatchedAt(Instant.now());
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(recorded, nextWeek));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(recorded.getId());
@@ -1197,7 +1207,7 @@ class MeetingServiceTest {
 	@Test
 	void markBotStoppedIgnoresABlankMeetingId() {
 		assertThat(meetingService.markBotStopped(" ")).isEmpty();
-		verify(meetingRepository, never()).findByStatusAndMeetLinkContainingIgnoreCase(any(), any());
+		verify(meetingRepository, never()).findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(any(), any());
 	}
 
 	private static Meeting linkedMeeting(Instant scheduledAt, int durationMinutes) {
@@ -1677,7 +1687,7 @@ class MeetingServiceTest {
 	void markBotStoppedLeavesAMeetingOnAnotherSiteWhoseLinkOnlyContainsTheCode() {
 		Meeting elsewhere = linkedMeeting(Instant.now().minus(15, ChronoUnit.MINUTES), 120);
 		elsewhere.setMeetLink("https://example.com/rooms/abc-defg-hij");
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(elsewhere));
 
 		assertThat(meetingService.markBotStopped(" abc-defg-hij ")).isEmpty();
@@ -1691,7 +1701,7 @@ class MeetingServiceTest {
 		stillInItsSlot.setDurationMinutes(null);
 		Meeting longOver = linkedMeeting(Instant.now().minus(150, ChronoUnit.MINUTES), 60);
 		longOver.setDurationMinutes(null);
-		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(
+		when(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(
 				MeetingStatus.SCHEDULED, "abc-defg-hij")).thenReturn(List.of(stillInItsSlot, longOver));
 
 		assertThat(meetingService.markBotStopped("abc-defg-hij")).containsExactly(stillInItsSlot.getId());

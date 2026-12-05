@@ -64,6 +64,7 @@ public class MeetingService {
 	private final ApplicationEventPublisher eventPublisher;
 	private final MentorMeetingTargets mentorMeetingTargets;
 	private final StartupAccessService startupAccessService;
+	private final MeetingAssistantShareService shareService;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -76,7 +77,8 @@ public class MeetingService {
 			TranscriptBotCapacityService transcriptBotCapacity,
 			ApplicationEventPublisher eventPublisher,
 			MentorMeetingTargets mentorMeetingTargets,
-			StartupAccessService startupAccessService) {
+			StartupAccessService startupAccessService,
+			MeetingAssistantShareService shareService) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -88,6 +90,7 @@ public class MeetingService {
 		this.eventPublisher = eventPublisher;
 		this.mentorMeetingTargets = mentorMeetingTargets;
 		this.startupAccessService = startupAccessService;
+		this.shareService = shareService;
 	}
 
 	/**
@@ -316,8 +319,14 @@ public class MeetingService {
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
 		List<Meeting> room = roommates(meeting);
-		// A deleted peer session keeps nothing, but its bot must not stay in the room with nothing watching it.
-		room.forEach(mate -> PeerBotRecall.discardingIfInRoom(mate, eventPublisher));
+		// Locked in id order, as a delete of a peer recording does: a transcript arriving meanwhile waits and then
+		// finds no meeting to store it for.
+		room.stream().map(Meeting::getId).sorted().forEach(meetingRepository::findForUpdate);
+		for (Meeting mate : room) {
+			// A deleted peer session keeps nothing, but its bot must not stay in the room with nothing watching it.
+			PeerBotRecall.discardingIfInRoom(mate, eventPublisher);
+			shareService.deleteStored(mate.getId());
+		}
 		meetingRepository.deleteAll(room);
 	}
 
@@ -499,7 +508,7 @@ public class MeetingService {
 		String id = nativeMeetingId.trim();
 		Instant now = Instant.now();
 		List<Meeting> stopped = meetingRepository
-				.findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus.SCHEDULED, id)
+				.findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(MeetingStatus.SCHEDULED, id)
 				.stream()
 				.filter(meeting -> id.equalsIgnoreCase(nativeMeetingIdOf(meeting)))
 				// An ended slot that had a bot is closed too; left SCHEDULED, the watchdog stopped its bot every 30 s.

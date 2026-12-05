@@ -125,7 +125,7 @@ public class MeetingTranscriptBotWatchdog {
 	 * the bot leaves and, unless the session was deleted or its person erased, what it heard until the stop is
 	 * stored, as when the watchdog closes a session itself. Off the request thread, so a slow provider delays nobody.
 	 */
-	@TransactionalEventListener(fallbackExecution = true)
+	@TransactionalEventListener
 	public void onPeerBotRecalled(PeerBotRecall.Recalled recalled) {
 		String link = recalled.meetLink();
 		if (link == null || link.isBlank()) {

@@ -167,8 +167,11 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(transcriptObjectKey(meetingId), jsonUtils.writeValue(segments));
 		return writing().execute(status -> {
-			// Locked like a delete, so a recording deleted while this was on its way is seen here.
-			meetingRepository.findForUpdate(meetingId);
+			// Locked like a delete, so a recording or room deleted while this was on its way is seen here.
+			if (meetingRepository.findForUpdate(meetingId).isEmpty()) {
+				deleteObject(stored.s3Key());
+				return false;
+			}
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
 			if (deletedMeanwhile(meeting, stored)) {
 				return false;
@@ -195,8 +198,11 @@ public class MeetingAssistantShareService {
 		}
 		Stored stored = storeJson(reportObjectKey(meetingId), jsonUtils.writeValue(report));
 		return writing().execute(status -> {
-			// Locked like a delete, so a recording deleted while this was on its way is seen here.
-			meetingRepository.findForUpdate(meetingId);
+			// Locked like a delete, so a recording or room deleted while this was on its way is seen here.
+			if (meetingRepository.findForUpdate(meetingId).isEmpty()) {
+				deleteObject(stored.s3Key());
+				return false;
+			}
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
 			if (deletedMeanwhile(meeting, stored)) {
 				return false;
