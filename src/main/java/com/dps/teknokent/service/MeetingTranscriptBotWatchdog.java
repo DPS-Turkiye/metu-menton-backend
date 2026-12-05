@@ -14,6 +14,7 @@ import java.util.concurrent.Executor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import com.dps.teknokent.domain.AiFeature;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -117,6 +118,36 @@ public class MeetingTranscriptBotWatchdog {
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * A peer session closed while its bot was in the room (PeerBotRecall): once the closing transaction has committed,
+	 * the bot leaves and, unless the session was deleted or its person erased, what it heard until the stop is
+	 * stored, as when the watchdog closes a session itself. Off the request thread, so a slow provider delays nobody.
+	 */
+	@TransactionalEventListener(fallbackExecution = true)
+	public void onPeerBotRecalled(PeerBotRecall.Recalled recalled) {
+		String link = recalled.meetLink();
+		if (link == null || link.isBlank()) {
+			return;
+		}
+		MeetingUrlParser.tryParse(link.trim()).ifPresent(parsed -> {
+			try {
+				reportExecutor.execute(() -> {
+					try {
+						assistantService.stopBot(parsed.platform(), parsed.nativeMeetingId());
+					} catch (RuntimeException error) {
+						log.warn("Could not stop the bot of a closed peer session: {}", error.getMessage());
+					}
+					if (recalled.keep()) {
+						storeTranscriptAndReport(List.of(recalled.meetingId()), parsed.platform(),
+								parsed.nativeMeetingId());
+					}
+				});
+			} catch (RuntimeException rejected) {
+				log.warn("Could not send the bot of a closed peer session out: {}", rejected.getMessage());
+			}
+		});
 	}
 
 	private int closeAsStopped(Candidate candidate) {

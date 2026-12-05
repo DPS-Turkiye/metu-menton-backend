@@ -312,9 +312,13 @@ public class MeetingService {
 
 	@Transactional
 	public void deleteRoom(UUID meetingId, UUID actorId) {
+		meetingRepository.findForUpdate(meetingId);
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
-		meetingRepository.deleteAll(roommates(meeting));
+		List<Meeting> room = roommates(meeting);
+		// A deleted peer session keeps nothing, but its bot must not stay in the room with nothing watching it.
+		room.forEach(mate -> PeerBotRecall.discardingIfInRoom(mate, eventPublisher));
+		meetingRepository.deleteAll(room);
 	}
 
 	/**
@@ -380,6 +384,9 @@ public class MeetingService {
 				meeting.setOutcomes(TextUtils.normalizeOptional(logRequest.outcomes()));
 			}
 			if (logRequest.status() != null) {
+				if (logRequest.status() != MeetingStatus.SCHEDULED) {
+					PeerBotRecall.ifInRoom(meeting, eventPublisher);
+				}
 				meeting.setStatus(logRequest.status());
 			}
 			if (logRequest.meetLink() != null) {
@@ -435,6 +442,12 @@ public class MeetingService {
 		requireMayUpdate(meeting, actorId, request);
 		guardPeerSession(meeting.getMentorshipRequest(), meeting.isTranscribeRequested(), request.transcribeRequested(),
 				request.meetLink());
+		// Checked before anything is written, so a status sent with the new link can't get it past the check.
+		if (request.meetLink() != null
+				&& !Objects.equals(linkFor(meeting.getMentorshipRequest(), request.meetLink()),
+						meeting.getMeetLink())) {
+			RecordingConsentGate.refuseMoveWhileRecording(meeting);
+		}
 		if (request.notes() != null) {
 			meeting.setNotes(request.notes());
 		}
@@ -442,12 +455,10 @@ public class MeetingService {
 			meeting.setOutcomes(request.outcomes());
 		}
 		if (request.status() != null) {
+			if (request.status() != MeetingStatus.SCHEDULED) {
+				PeerBotRecall.ifInRoom(meeting, eventPublisher);
+			}
 			meeting.setStatus(request.status());
-		}
-		if (request.meetLink() != null
-				&& !Objects.equals(linkFor(meeting.getMentorshipRequest(), request.meetLink()),
-						meeting.getMeetLink())) {
-			RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		}
 		if (request.meetLink() != null) {
 			setLink(meeting, meeting.getMentorshipRequest(), request.meetLink());

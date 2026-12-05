@@ -984,6 +984,31 @@ class UserDeletionIntegrationTest {
 	}
 
 	@Test
+	void aPlannedSessionWhoseRecordingBotIsAlreadyInTheRoomSendsItOutKeepingNothingWhenItsMentorIsDeleted()
+			throws Exception {
+		AppUser mentor = user(UserRole.MENTOR, "Mert Demir", UID);
+		String email = mentor.getEmail();
+		AppUser mentee = user(UserRole.MENTEE, "Ayla Yurt", null);
+		Organization startup = organization("Shared Startup", mentee);
+		join(mentee, startup);
+		// The bot joins a few minutes before the start, so the session is still ahead when the deletion runs.
+		Meeting recorded = meeting(startup, mentor, Instant.now().plus(3, ChronoUnit.MINUTES), MeetingStatus.SCHEDULED);
+		recorded.setMeetLink("https://meet.google.com/abc-defg-hij");
+		recorded.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		recorded.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		recorded.setBotDispatchedAt(Instant.now().minus(1, ChronoUnit.MINUTES));
+		flushAndClear();
+
+		delete(admin, mentor.getId(), email).andExpect(status().isOk());
+
+		Meeting closed = entityManager.find(Meeting.class, recorded.getId());
+		assertThat(closed.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(closed.getRecordingStoppedAt()).isNotNull();
+		// Nothing the bot heard is stored about a deleted person.
+		assertThat(closed.getRecordingDeletedAt()).isNotNull();
+	}
+
+	@Test
 	void aMentorsWaitingMeetingProposalIsWithdrawnAndOnlyApprovedTeamMembersAreTold() throws Exception {
 		AppUser mentor = user(UserRole.MENTOR, "Mert Demir", UID);
 		String email = mentor.getEmail();

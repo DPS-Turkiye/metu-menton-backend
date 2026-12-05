@@ -590,6 +590,90 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void aStatusSentWithANewLinkDoesNotGetThePeerSessionsLinkPastItsBot() {
+		Meeting meeting = stored(peerSessionWithItsBotInTheRoom());
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meeting.getId(), admin,
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, "xyz-abcd-efg", true)))
+				.isInstanceOf(ConflictException.class);
+
+		assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meeting.getRecordingStoppedAt()).isNull();
+		verify(eventPublisher, never()).publishEvent(any(PeerBotRecall.Recalled.class));
+	}
+
+	@Test
+	void completingOrCancellingAPeerSessionWithItsBotInTheRoomSendsTheBotOut() {
+		Meeting completed = stored(peerSessionWithItsBotInTheRoom());
+		when(meetingRepository.saveAndFlush(completed)).thenReturn(completed);
+
+		meetingService.update(completed.getId(), admin(),
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, null, null));
+
+		assertThat(completed.getStatus()).isEqualTo(MeetingStatus.COMPLETED);
+		assertThat(completed.getRecordingStoppedAt()).isNotNull();
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(completed.getId(), "https://meet.google.com/abc-defg-hij", true));
+
+		Meeting cancelled = peerSessionWithItsBotInTheRoom();
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(cancelled.getMentorshipRequest()));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(cancelled));
+		when(meetingRepository.saveAndFlush(cancelled)).thenReturn(cancelled);
+
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, null, null, null, null, null,
+				MeetingStatus.CANCELLED, null, null));
+
+		assertThat(cancelled.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(cancelled.getRecordingStoppedAt()).isNotNull();
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(cancelled.getId(), "https://meet.google.com/abc-defg-hij", true));
+	}
+
+	@Test
+	void closingAPeerSessionWhoseBotWasStoppedOrNeverSentRecallsNothing() {
+		Meeting stopped = stored(peerSessionWithItsBotInTheRoom());
+		stopped.setRecordingStoppedAt(Instant.now().minus(1, ChronoUnit.MINUTES));
+		Instant stoppedAt = stopped.getRecordingStoppedAt();
+		when(meetingRepository.saveAndFlush(stopped)).thenReturn(stopped);
+
+		meetingService.update(stopped.getId(), admin(),
+				new UpdateMeetingRequest(null, null, MeetingStatus.COMPLETED, null, null, null));
+
+		assertThat(stopped.getRecordingStoppedAt()).isEqualTo(stoppedAt);
+		verify(eventPublisher, never()).publishEvent(any(PeerBotRecall.Recalled.class));
+	}
+
+	@Test
+	void deletingAPeerSessionWithItsBotInTheRoomSendsTheBotOutAndKeepsNothing() {
+		Meeting meeting = stored(peerSessionWithItsBotInTheRoom());
+
+		meetingService.deleteRoom(meeting.getId(), admin());
+
+		verify(meetingRepository).findForUpdate(meeting.getId());
+		verify(eventPublisher).publishEvent(
+				new PeerBotRecall.Recalled(meeting.getId(), "https://meet.google.com/abc-defg-hij", false));
+	}
+
+	private Meeting peerSessionWithItsBotInTheRoom() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(peer, Instant.now().minus(10, ChronoUnit.MINUTES), 45, null, null,
+				null, MeetingStatus.SCHEDULED, "https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setBotDispatchedAt(Instant.now().minus(15, ChronoUnit.MINUTES));
+		meeting.setId(UUID.randomUUID());
+		return meeting;
+	}
+
+	private Meeting stored(Meeting meeting) {
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+		return meeting;
+	}
+
+	@Test
 	void aPeerSessionCannotHaveAGuest() {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");

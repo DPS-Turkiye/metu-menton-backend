@@ -186,6 +186,40 @@ class MeetingTranscriptBotWatchdogTest {
 	}
 
 	@Test
+	void aPeerSessionClosedWithItsBotInTheRoomSendsTheBotOutAndKeepsWhatItHeardUntilThen() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting closed = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		closed.setRecordConsentMentorAt(now.minus(1, ChronoUnit.DAYS));
+		closed.setRecordConsentMenteeAt(now.minus(1, ChronoUnit.DAYS));
+		closed.setRecordingStoppedAt(now.minus(10, ChronoUnit.MINUTES));
+		closed.setStatus(MeetingStatus.CANCELLED);
+		double started = closed.getScheduledAt().getEpochSecond();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenReturn(new ProviderTranscriptResponse(List.of(
+						new ProviderTranscriptSegment("s1", "Ayşe", "Merhaba", started + 60),
+						new ProviderTranscriptSegment("s2", "Ayşe", "Kapattıktan sonra", started + 15 * 60))));
+		when(meetingRepository.findAllById(List.of(closed.getId()))).thenReturn(List.of(closed));
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		watchdog.onPeerBotRecalled(new PeerBotRecall.Recalled(closed.getId(), closed.getMeetLink(), true));
+
+		verify(providerClient).stopBot("google_meet", "aaa-bbbb-ccc");
+		ArgumentCaptor<List<TranscriptSegmentResponse>> stored = ArgumentCaptor.captor();
+		verify(shareService).storeGeneratedTranscript(eq(closed.getId()), stored.capture());
+		assertThat(stored.getValue()).extracting(TranscriptSegmentResponse::text).containsExactly("Merhaba");
+	}
+
+	@Test
+	void aDeletedOrErasedPeerSessionsBotLeavesWithNothingStored() {
+		watchdog.onPeerBotRecalled(
+				new PeerBotRecall.Recalled(meetingId, "https://meet.google.com/aaa-bbbb-ccc", false));
+
+		verify(providerClient).stopBot("google_meet", "aaa-bbbb-ccc");
+		verify(providerClient, never()).getTranscript(any(), any());
+		verify(shareService, never()).storeGeneratedTranscript(any(), any());
+	}
+
+	@Test
 	void atOdtuAMeetingWithoutBothConsentsNeverAsksTheProviderForItsTranscript() {
 		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
 		Meeting flagged = meeting(now.minus(20, ChronoUnit.MINUTES), 60);

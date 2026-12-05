@@ -57,6 +57,11 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	List<Meeting> findByMeetLinkContainingIgnoreCase(String meetLinkFragment);
 
+	/**
+	 * Row-locked: the bot's close writes whole rows, so it must not write back a consent, stop or deletion that a
+	 * person saved after these were read.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	List<Meeting> findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus status, String meetLinkFragment);
 
 	/** Meetings on a Meet code around a time, for telling whether a session has its room to itself. */

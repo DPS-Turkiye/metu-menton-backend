@@ -98,6 +98,17 @@ class MeetingAssistantSharePeerRecordingTest {
 		assertThat(meetingRepository.findForUpdate(UUID.randomUUID())).isEmpty();
 	}
 
+	@Test
+	void locksThePlannedMeetingsOnAMeetCodeForTheBotsClose() {
+		Meeting planned = meeting(NOW, true, true);
+		planned.setStatus(MeetingStatus.SCHEDULED);
+		planned.setMeetLink("https://meet.google.com/abc-defg-hij");
+		meetingRepository.saveAndFlush(planned);
+
+		assertThat(meetingRepository.findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus.SCHEDULED,
+				"ABC-DEFG-HIJ")).extracting(Meeting::getId).containsExactly(planned.getId());
+	}
+
 	private Meeting meeting(Instant at, boolean mentorAgreed, boolean menteeAgreed) {
 		Meeting meeting = new Meeting();
 		meeting.setOrganization(team);
