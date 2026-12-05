@@ -80,7 +80,7 @@ springdoc:
 ai:
   provider: ${AI_PROVIDER:openai}
   # One switch per feature that sends data to the AI provider. Unset follows the edition (AiFeatures): on in
-  # TEKNOKENT, off in ODTU, where switching one on stops the startup.
+  # TEKNOKENT, off in ODTU. ODTU may switch on only the meeting report; any other one stops the startup.
   features:
     profile-parsing: ${AI_PROFILE_PARSING_ENABLED:}
     syllabus: ${AI_SYLLABUS_ENABLED:}
@@ -198,6 +198,12 @@ app:
     # OPEN: whoever has the link joins without being let in. The account itself is in no meeting to admit people.
     access-type: ${GOOGLE_MEET_ACCESS_TYPE:OPEN}
     interval-ms: ${GOOGLE_MEET_INTERVAL_MS:30000}
+  # Recording a peer session with the transcript bot, once both people agree. Off unless turned on, and only while
+  # the transcript bot runs and its provider (meeting.provider) has a base URL and key.
+  peer-recording:
+    enabled: ${PEER_RECORDING_ENABLED:false}
+    # A recorded session's transcript and AI meeting report are deleted this many days after it.
+    retention-days: ${PEER_RECORDING_RETENTION_DAYS:90}
   office-hours:
     # Off ("coming soon") unless a deployment sets it: Office Hours endpoints then answer only the admin. The web's
     # OFFICE_HOURS_ENABLED must match.
@@ -239,7 +245,8 @@ matching:
 meeting:
   provider:
     # The meeting assistant is optional for local MVP work. Supplying no
-    # provider configuration must not prevent the rest of the API from starting.
+    # provider configuration must not prevent the rest of the API from starting; without a base URL and key the
+    # transcript bot job does nothing (MeetingProviderStatus).
     base-url: ${MEETING_PROVIDER_BASE_URL:http://localhost}
     api-key: ${MEETING_PROVIDER_API_KEY:}
   transcript-bot:

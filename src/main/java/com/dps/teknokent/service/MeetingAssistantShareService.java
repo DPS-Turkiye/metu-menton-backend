@@ -198,8 +198,11 @@ public class MeetingAssistantShareService {
 			applyReport(share, stored);
 			share.setReportPublishedAt(Instant.now());
 			shareRepository.saveAndFlush(share);
-			meetingNoteService.addReportActionItems(meeting.getId(),
-					report.actionItems() == null ? List.of() : report.actionItems());
+			// A recorded peer session's report is deleted after a while; copied into the notes it would outlive that.
+			if (meeting.getRecordConsentMenteeAt() == null) {
+				meetingNoteService.addReportActionItems(meeting.getId(),
+						report.actionItems() == null ? List.of() : report.actionItems());
+			}
 			return true;
 		});
 	}

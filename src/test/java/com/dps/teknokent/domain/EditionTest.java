@@ -49,10 +49,12 @@ class EditionTest {
 	}
 
 	@Test
-	void onlyTeknokentRunsAiFeatures() {
+	void odtuMayRunOnlyTheMeetingReportAndNeverUnlessSwitchedOn() {
 		for (AiFeature feature : AiFeature.values()) {
 			assertThat(Edition.TEKNOKENT.allowsAi(feature)).isTrue();
-			assertThat(Edition.ODTU.allowsAi(feature)).isFalse();
+			assertThat(Edition.TEKNOKENT.runsAiUnlessSwitchedOff(feature)).isTrue();
+			assertThat(Edition.ODTU.allowsAi(feature)).isEqualTo(feature == AiFeature.MEETING_REPORT);
+			assertThat(Edition.ODTU.runsAiUnlessSwitchedOff(feature)).isFalse();
 		}
 	}
 

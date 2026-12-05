@@ -1,0 +1,199 @@
+package com.dps.teknokent.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.dto.responses.AppointmentResponse;
+import com.dps.teknokent.dto.responses.MeetingAssistantShareResponse;
+import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingAssistantShare;
+import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.exception.ConflictException;
+import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.MeetingRepository;
+
+class PeerRecordingServiceTest {
+
+	private static final Instant NOW = Instant.parse("2026-12-05T09:00:00Z");
+	private static final MeetingProviderStatus PROVIDER = new MeetingProviderStatus("https://vexa.test", "key");
+
+	private final PeerMentoringService peerMentoring = mock(PeerMentoringService.class);
+	private final DomainLookupService lookup = mock(DomainLookupService.class);
+	private final MeetingRepository meetings = mock(MeetingRepository.class);
+	private final TranscriptBotCapacityService capacity = mock(TranscriptBotCapacityService.class);
+	private final MeetingAssistantShareService shares = mock(MeetingAssistantShareService.class);
+
+	private AppUser student;
+	private AppUser mentor;
+	private AppUser outsider;
+	private MentorshipRequest request;
+	private Meeting session;
+
+	@BeforeEach
+	void setUp() {
+		student = user();
+		mentor = user();
+		outsider = user();
+		for (AppUser user : new AppUser[] { student, mentor, outsider }) {
+			when(peerMentoring.requireStudent(user.getId())).thenReturn(user);
+		}
+		request = new MentorshipRequest();
+		request.setId(UUID.randomUUID());
+		request.setRequester(student);
+		request.setMentor(mentor);
+		request.setSupportArea("CAREER_INTERNSHIP");
+		request.setMeetingMode(MeetingMode.ONLINE);
+		session = new Meeting();
+		session.setId(UUID.randomUUID());
+		session.setMentorshipRequest(request);
+		session.setScheduledAt(NOW.plus(Duration.ofDays(1)));
+		session.setDurationMinutes(45);
+		session.setStatus(MeetingStatus.SCHEDULED);
+		session.setMeetLink("https://meet.google.com/abc-defg-hij");
+		when(lookup.requireMeeting(session.getId())).thenReturn(session);
+	}
+
+	@Test
+	void theBotIsSentOnlyOnceBothPeopleAgree() {
+		PeerRecordingService service = service(true);
+
+		AppointmentResponse.Recording mine = service.setConsent(student.getId(), session.getId(), true);
+		assertThat(mine).isEqualTo(new AppointmentResponse.Recording(true, true, false, false, false));
+		assertThat(session.isTranscribeRequested()).isFalse();
+		verify(capacity, never()).requireSlot(session);
+
+		AppointmentResponse.Recording both = service.setConsent(mentor.getId(), session.getId(), true);
+		assertThat(both).isEqualTo(new AppointmentResponse.Recording(true, true, true, false, false));
+		assertThat(session.isTranscribeRequested()).isTrue();
+		assertThat(session.getRecordConsentMentorAt()).isEqualTo(NOW);
+		verify(capacity).requireSlot(session);
+	}
+
+	@Test
+	void eitherOneTakingItBackTurnsTheBotOff() {
+		PeerRecordingService service = service(true);
+		service.setConsent(student.getId(), session.getId(), true);
+		service.setConsent(mentor.getId(), session.getId(), true);
+
+		AppointmentResponse.Recording after = service.setConsent(student.getId(), session.getId(), false);
+
+		assertThat(after.mine()).isFalse();
+		assertThat(after.theirs()).isTrue();
+		assertThat(session.getRecordConsentMenteeAt()).isNull();
+		assertThat(session.isTranscribeRequested()).isFalse();
+	}
+
+	@Test
+	void aFullHourOfBotsRefusesTheSecondConsent() {
+		PeerRecordingService service = service(true);
+		service.setConsent(student.getId(), session.getId(), true);
+		doThrow(new ConflictException("full")).when(capacity).requireSlot(session);
+
+		assertThatThrownBy(() -> service.setConsent(mentor.getId(), session.getId(), true))
+				.isInstanceOf(ConflictException.class);
+		// Only the first consent was saved; the refused one rolls back with its transaction.
+		verify(meetings, times(1)).save(session);
+	}
+
+	@Test
+	void nothingCanBeGivenWhileRecordingIsOff() {
+		assertThatThrownBy(() -> service(false).setConsent(student.getId(), session.getId(), true))
+				.isInstanceOf(ConflictException.class);
+		assertThat(session.getRecordConsentMenteeAt()).isNull();
+	}
+
+	@Test
+	void consentIsFixedOnceTheSessionStartsTheBotJoinsOrItIsFaceToFaceOrCancelled() {
+		PeerRecordingService service = service(true);
+		session.setScheduledAt(NOW.minus(Duration.ofMinutes(1)));
+		assertClosed(service);
+		session.setScheduledAt(NOW.plus(Duration.ofDays(1)));
+		session.setBotDispatchedAt(NOW);
+		assertClosed(service);
+		session.setBotDispatchedAt(null);
+		session.setPlace("Kütüphane");
+		assertClosed(service);
+		session.setPlace(null);
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		assertClosed(service);
+		request.setMeetingMode(MeetingMode.ONLINE);
+		session.setStatus(MeetingStatus.CANCELLED);
+		assertClosed(service);
+	}
+
+	@Test
+	void onlyTheSessionsTwoPeopleMayTouchIt() {
+		PeerRecordingService service = service(true);
+		assertThatThrownBy(() -> service.setConsent(outsider.getId(), session.getId(), true))
+				.isInstanceOf(ResourceNotFoundException.class);
+		assertThatThrownBy(() -> service.recording(outsider.getId(), session.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		request.setSupportArea("Fintech");
+		assertThatThrownBy(() -> service.recording(student.getId(), session.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		verifyNoInteractions(shares);
+	}
+
+	@Test
+	void eitherPersonReadsTheStoredTranscriptAndReport() {
+		MeetingAssistantShareResponse stored = MeetingAssistantShareResponse.empty(session.getId());
+		when(shares.find(session.getId(), null, mentor.getId())).thenReturn(stored);
+
+		assertThat(service(false).recording(mentor.getId(), session.getId())).isSameAs(stored);
+	}
+
+	@Test
+	void theStateIsHiddenWhereNothingCanBeRecordedOrRead() {
+		assertThat(service(false).state(session, request, false, null)).isNull();
+		session.setPlace("Kütüphane");
+		assertThat(service(true).state(session, request, false, null)).isNull();
+	}
+
+	@Test
+	void aStoredRecordingStaysReadableAfterRecordingIsSwitchedOff() {
+		session.setRecordConsentMentorAt(NOW);
+		session.setRecordConsentMenteeAt(NOW);
+		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
+		share.setTranscript("[]");
+
+		AppointmentResponse.Recording state = service(false).state(session, request, true, share);
+
+		assertThat(state).isEqualTo(new AppointmentResponse.Recording(false, true, true, true, false));
+	}
+
+	private void assertClosed(PeerRecordingService service) {
+		assertThatThrownBy(() -> service.setConsent(student.getId(), session.getId(), true))
+				.isInstanceOf(ConflictException.class);
+	}
+
+	private PeerRecordingService service(boolean on) {
+		PeerRecordingSettings settings = new PeerRecordingSettings(on ? "true" : "", "true", PROVIDER, "");
+		return new PeerRecordingService(peerMentoring, lookup, meetings, capacity, shares, settings,
+				Clock.fixed(NOW, ZoneOffset.UTC));
+	}
+
+	private static AppUser user() {
+		AppUser user = new AppUser();
+		user.setId(UUID.randomUUID());
+		return user;
+	}
+}

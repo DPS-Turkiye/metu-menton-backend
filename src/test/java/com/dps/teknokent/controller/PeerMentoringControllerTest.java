@@ -37,6 +37,8 @@ import com.dps.teknokent.domain.PeerTopicLevel;
 import com.dps.teknokent.dto.requests.PeerMentorProfileDraft;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
 import com.dps.teknokent.dto.responses.AdviseeProfileResponse;
+import com.dps.teknokent.dto.responses.AppointmentResponse;
+import com.dps.teknokent.dto.responses.MeetingAssistantShareResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilityRuleResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.PeerCategoryCountResponse;
@@ -51,6 +53,7 @@ import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.service.PeerAppointmentService;
 import com.dps.teknokent.service.PeerMentorDraftService;
 import com.dps.teknokent.service.PeerMentoringService;
+import com.dps.teknokent.service.PeerRecordingService;
 import com.dps.teknokent.service.StudentProfileCompletionService;
 
 @WebMvcTest(PeerMentoringController.class)
@@ -71,6 +74,9 @@ class PeerMentoringControllerTest {
 	private PeerAppointmentService peerAppointmentService;
 
 	@MockitoBean
+	private PeerRecordingService peerRecordingService;
+
+	@MockitoBean
 	private PeerMentorDraftService peerMentorDraftService;
 
 	@MockitoBean
@@ -81,6 +87,31 @@ class PeerMentoringControllerTest {
 		mockMvc.perform(get("/api/peer-mentoring/mentors/" + MENTOR)).andExpect(status().isUnauthorized());
 		mockMvc.perform(get("/api/peer-mentoring/mentor-counts")).andExpect(status().isUnauthorized());
 		verifyNoInteractions(peerMentoringService);
+	}
+
+	@Test
+	void aParticipantGivesConsentToRecordTheirSessionAndReadsTheRecording() throws Exception {
+		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
+		when(peerRecordingService.setConsent(ACTOR, meeting, true))
+				.thenReturn(new AppointmentResponse.Recording(true, true, false, false, false));
+		when(peerRecordingService.recording(ACTOR, meeting))
+				.thenReturn(MeetingAssistantShareResponse.empty(meeting));
+		String consent = "/api/peer-mentoring/appointments/" + meeting + "/recording-consent";
+
+		mockMvc.perform(put(consent).contentType(MediaType.APPLICATION_JSON).content("{\"consent\":true}"))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(put(consent).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{}")).andExpect(status().isBadRequest());
+		mockMvc.perform(put(consent).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"consent\":true}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.changeable").value(true))
+				.andExpect(jsonPath("$.mine").value(true))
+				.andExpect(jsonPath("$.theirs").value(false));
+		mockMvc.perform(get("/api/peer-mentoring/appointments/" + meeting + "/recording").with(signedInAs(ACTOR)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.meetingId").value(meeting.toString()));
+		verify(peerRecordingService).setConsent(ACTOR, meeting, true);
 	}
 
 	@Test

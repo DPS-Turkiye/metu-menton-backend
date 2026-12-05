@@ -158,6 +158,14 @@ public class Meeting {
 	@Column(name = "bot_dispatched_at")
 	private Instant botDispatchedAt;
 
+	/** When a peer session's mentor agreed to record it; null until then or after taking it back. */
+	@Column(name = "record_consent_mentor_at")
+	private Instant recordConsentMentorAt;
+
+	/** The same for the student who asked for the session. */
+	@Column(name = "record_consent_mentee_at")
+	private Instant recordConsentMenteeAt;
+
 	@Column(name = "reminder_sent_at")
 	private Instant reminderSentAt;
 
