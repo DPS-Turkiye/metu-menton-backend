@@ -448,6 +448,50 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void nobodySwitchesAPeerSessionsRecordingWithoutBothConsentsAndItsLinkMustBeAMeetOne() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED, null,
+				false);
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, null, true)))
+				.isInstanceOf(ConflictException.class);
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "https://zoom.us/j/123", null)))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+		assertThat(meeting.getMeetLink()).isNull();
+
+		MeetingResponse response = meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, " meet.google.com/abc-defg-hij?authuser=0 ", false));
+
+		assertThat(response.meetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "", null)).meetLink()).isNull();
+	}
+
+	@Test
+	void aPeerMentorCannotLogARecordedSession() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, new LogMeetingRequest(
+				mentorId, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true)))
+				.isInstanceOf(ConflictException.class);
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
 	void updateRejectsUnknownMeeting() {
 		UUID meetingId = UUID.randomUUID();
 		when(meetingRepository.findById(meetingId)).thenReturn(Optional.empty());

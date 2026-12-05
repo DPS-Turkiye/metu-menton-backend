@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
@@ -341,6 +342,8 @@ public class MeetingService {
 			throw new InvalidRequestException("Only the assigned mentor can log a meeting for this request");
 		}
 		Meeting meeting = meetingRepository.findByMentorshipRequestId(request.getId()).orElse(null);
+		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
+				logRequest.meetLink());
 		BotSlot before = meeting == null ? null : BotSlot.of(meeting);
 		if (meeting == null) {
 			meeting = Meeting.forLoggedEntry(
@@ -351,7 +354,7 @@ public class MeetingService {
 					logRequest.notes(),
 					logRequest.outcomes(),
 					logRequest.status(),
-					logRequest.meetLink(),
+					linkFor(request, logRequest.meetLink()),
 					Boolean.TRUE.equals(logRequest.transcribeRequested()));
 		} else {
 			if (logRequest.scheduledAt() != null) {
@@ -373,7 +376,7 @@ public class MeetingService {
 				meeting.setStatus(logRequest.status());
 			}
 			if (logRequest.meetLink() != null) {
-				meeting.setMeetLink(TextUtils.normalizeOptional(logRequest.meetLink()));
+				meeting.setMeetLink(linkFor(request, logRequest.meetLink()));
 			}
 			if (logRequest.transcribeRequested() != null) {
 				meeting.setTranscribeRequested(Boolean.TRUE.equals(logRequest.transcribeRequested()));
@@ -410,6 +413,8 @@ public class MeetingService {
 		Meeting meeting = meetingRepository.findById(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		requireMayUpdate(meeting, actorId, request);
+		guardPeerSession(meeting.getMentorshipRequest(), meeting.isTranscribeRequested(), request.transcribeRequested(),
+				request.meetLink());
 		if (request.notes() != null) {
 			meeting.setNotes(request.notes());
 		}
@@ -420,7 +425,7 @@ public class MeetingService {
 			meeting.setStatus(request.status());
 		}
 		if (request.meetLink() != null) {
-			meeting.setMeetLink(TextUtils.normalizeOptional(request.meetLink()));
+			meeting.setMeetLink(linkFor(meeting.getMentorshipRequest(), request.meetLink()));
 			copyBotDispatchIfSameLink(meeting);
 		}
 		if (request.transcribeRequested() != null) {
@@ -643,6 +648,42 @@ public class MeetingService {
 				.filter(Objects::nonNull)
 				.findFirst()
 				.ifPresent(meeting::setBotDispatchedAt);
+	}
+
+	/**
+	 * A peer session is recorded only when both people agree (PeerRecordingService), so nobody switches its bot here;
+	 * its link must be a Google Meet one, the only kind the bot can join.
+	 */
+	private static void guardPeerSession(@Nullable MentorshipRequest request, boolean recorded,
+			@Nullable Boolean transcribeRequested, @Nullable String meetLink) {
+		if (!isPeerSession(request)) {
+			return;
+		}
+		if (transcribeRequested != null && transcribeRequested != recorded) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingByConsent"));
+		}
+		if (meetLink != null && !meetLink.isBlank() && meetCode(meetLink).isEmpty()) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerMeetLinkGoogleOnly"));
+		}
+	}
+
+	/** The link as stored: a peer session's as the canonical Meet address, so it opens as a link and the bot joins. */
+	private static @Nullable String linkFor(@Nullable MentorshipRequest request, @Nullable String meetLink) {
+		String link = TextUtils.normalizeOptional(meetLink);
+		if (link == null || !isPeerSession(request)) {
+			return link;
+		}
+		return meetCode(link).map(MeetingUrlParser::canonicalUrl).orElse(link);
+	}
+
+	/** The Meet code in a link, also one typed without "https://". */
+	private static Optional<MeetingUrlParser.Parsed> meetCode(String link) {
+		String trimmed = link.trim();
+		return MeetingUrlParser.tryParse(trimmed.contains("://") ? trimmed : "https://" + trimmed);
+	}
+
+	private static boolean isPeerSession(@Nullable MentorshipRequest request) {
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
 	}
 
 	private void requireMayUpdate(Meeting meeting, UUID actorId, UpdateMeetingRequest request) {
