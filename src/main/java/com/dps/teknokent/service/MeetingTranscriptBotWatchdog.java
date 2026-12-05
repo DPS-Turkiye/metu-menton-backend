@@ -205,14 +205,18 @@ public class MeetingTranscriptBotWatchdog {
 
 	private void storeTranscriptAndReport(List<UUID> stoppedIds, String platform, String nativeMeetingId) {
 		// Every meeting on the Meet code was closed, but only one both people agreed to record keeps what the bot
-		// heard.
-		List<UUID> meetingIds = consentGate.mayRecord(stoppedIds);
+		// heard, cut to its own time.
+		RecordingConsentGate.Keep keep = consentGate.keep(stoppedIds);
+		List<UUID> meetingIds = keep.meetingIds();
 		if (meetingIds.isEmpty()) {
 			return;
 		}
+		RecordingConsentGate.Window window = keep.window();
 		List<TranscriptSegmentResponse> segments = List.of();
 		try {
-			TranscriptResponse transcript = assistantService.getTranscript(platform, nativeMeetingId);
+			TranscriptResponse transcript = window == null
+					? assistantService.getTranscript(platform, nativeMeetingId)
+					: assistantService.getTranscript(platform, nativeMeetingId, window.from(), window.until());
 			segments = transcript == null || transcript.segments() == null
 					? List.of()
 					: transcriptCleanupService.clean(transcript.segments());

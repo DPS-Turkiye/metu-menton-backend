@@ -39,25 +39,29 @@ public class PeerRecordingService {
 	private final TranscriptBotCapacityService capacity;
 	private final MeetingAssistantShareService shareService;
 	private final PeerRecordingSettings settings;
+	private final RecordingConsentGate consentGate;
 	private final Clock clock;
 
 	@Autowired
 	public PeerRecordingService(PeerMentoringService peerMentoringService, DomainLookupService domainLookupService,
 			MeetingRepository meetingRepository, TranscriptBotCapacityService capacity,
-			MeetingAssistantShareService shareService, PeerRecordingSettings settings) {
+			MeetingAssistantShareService shareService, PeerRecordingSettings settings,
+			RecordingConsentGate consentGate) {
 		this(peerMentoringService, domainLookupService, meetingRepository, capacity, shareService, settings,
-				Clock.systemUTC());
+				consentGate, Clock.systemUTC());
 	}
 
 	PeerRecordingService(PeerMentoringService peerMentoringService, DomainLookupService domainLookupService,
 			MeetingRepository meetingRepository, TranscriptBotCapacityService capacity,
-			MeetingAssistantShareService shareService, PeerRecordingSettings settings, Clock clock) {
+			MeetingAssistantShareService shareService, PeerRecordingSettings settings,
+			RecordingConsentGate consentGate, Clock clock) {
 		this.peerMentoringService = peerMentoringService;
 		this.domainLookupService = domainLookupService;
 		this.meetingRepository = meetingRepository;
 		this.capacity = capacity;
 		this.shareService = shareService;
 		this.settings = settings;
+		this.consentGate = consentGate;
 		this.clock = clock;
 	}
 
@@ -68,14 +72,18 @@ public class PeerRecordingService {
 		meetingRepository.findForUpdate(meetingId);
 		Session session = requireSession(actorId, meetingId);
 		Meeting meeting = session.meeting();
-		if (!settings.available()) {
-			throw new ConflictException(Texts.forRequest("error.peerRecordingOff"));
-		}
 		if (!changeable(meeting, session.request())) {
 			throw new ConflictException(Texts.forRequest("error.peerRecordingClosed"));
 		}
+		// Taking consent back always works, also while recording is switched off; giving it needs all of these.
+		if (consent && !settings.available()) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingOff"));
+		}
 		if (consent && !withinHours(meeting)) {
 			throw new ConflictException(Texts.forRequest("error.peerRecordingOutsideHours"));
+		}
+		if (consent && consentGate.sharesRoom(meeting)) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingSharedRoom"));
 		}
 		@Nullable
 		Instant agreedAt = consent ? clock.instant() : null;
@@ -113,8 +121,10 @@ public class PeerRecordingService {
 		boolean reportReady = share != null && stored(share.getReportS3Key(), share.getReport());
 		boolean recordable = settings.available() && online(meeting, request)
 				&& meeting.getStatus() == MeetingStatus.SCHEDULED;
-		// Once both agreed it stays shown, so a session the bot missed can say so after it ends.
-		if (!recordable && !transcriptReady && !reportReady && !RecordingConsentGate.bothAgreed(meeting)) {
+		// Once someone agreed it stays shown: they can take it back while recording is off, and a session the bot
+		// missed can say so after it ends.
+		boolean anyConsent = meeting.getRecordConsentMentorAt() != null || meeting.getRecordConsentMenteeAt() != null;
+		if (!recordable && !transcriptReady && !reportReady && !anyConsent) {
 			return null;
 		}
 		return recording(meeting, request, asMentor, transcriptReady, reportReady);
@@ -124,17 +134,24 @@ public class PeerRecordingService {
 			boolean transcriptReady, boolean reportReady) {
 		Instant mentor = meeting.getRecordConsentMentorAt();
 		Instant mentee = meeting.getRecordConsentMenteeAt();
-		boolean missed = RecordingConsentGate.bothAgreed(meeting) && !transcriptReady
+		boolean mine = (asMentor ? mentor : mentee) != null;
+		boolean changeable = changeable(meeting, request);
+		Instant now = clock.instant();
+		// The retention job has deleted whatever was stored; before that, a missing transcript means the bot missed it.
+		boolean expired = now.isAfter(meeting.getScheduledAt().plus(settings.retention()));
+		boolean missed = RecordingConsentGate.bothAgreed(meeting) && !transcriptReady && !expired
 				&& meeting.getStatus() != MeetingStatus.CANCELLED
-				&& clock.instant().isAfter(endsAt(meeting).plus(MISSED_AFTER));
+				&& now.isAfter(endsAt(meeting).plus(MISSED_AFTER));
 		return new AppointmentResponse.Recording(
-				settings.available() && changeable(meeting, request),
+				changeable && (settings.available() || mine),
 				withinHours(meeting),
-				(asMentor ? mentor : mentee) != null,
+				changeable && consentGate.sharesRoom(meeting),
+				mine,
 				(asMentor ? mentee : mentor) != null,
 				transcriptReady,
 				reportReady,
-				missed);
+				missed,
+				expired);
 	}
 
 	private boolean withinHours(Meeting meeting) {

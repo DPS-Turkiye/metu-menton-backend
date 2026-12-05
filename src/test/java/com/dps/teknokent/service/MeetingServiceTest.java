@@ -94,7 +94,7 @@ class MeetingServiceTest {
 				appUserRepository,
 				notificationService,
 				documentRequestService,
-				new TranscriptBotCapacityService(meetingRepository, 2),
+				new TranscriptBotCapacityService(meetingRepository, 2, TestRecordingGates.teknokent(meetingRepository)),
 				eventPublisher,
 				mentorMeetingTargets,
 				startupAccessService);

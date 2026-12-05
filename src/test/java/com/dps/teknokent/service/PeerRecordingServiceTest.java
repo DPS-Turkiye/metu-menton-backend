@@ -2,6 +2,8 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -15,6 +17,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -79,12 +82,14 @@ class PeerRecordingServiceTest {
 		PeerRecordingService service = service(true);
 
 		AppointmentResponse.Recording mine = service.setConsent(student.getId(), session.getId(), true);
-		assertThat(mine).isEqualTo(new AppointmentResponse.Recording(true, true, true, false, false, false, false));
+		assertThat(mine).isEqualTo(
+				new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false));
 		assertThat(session.isTranscribeRequested()).isFalse();
 		verify(capacity, never()).requireSlot(session);
 
 		AppointmentResponse.Recording both = service.setConsent(mentor.getId(), session.getId(), true);
-		assertThat(both).isEqualTo(new AppointmentResponse.Recording(true, true, true, true, false, false, false));
+		assertThat(both).isEqualTo(
+				new AppointmentResponse.Recording(true, true, false, true, true, false, false, false, false));
 		assertThat(session.isTranscribeRequested()).isTrue();
 		assertThat(session.getRecordConsentMentorAt()).isEqualTo(NOW);
 		verify(capacity).requireSlot(session);
@@ -172,14 +177,18 @@ class PeerRecordingServiceTest {
 
 	@Test
 	void aStoredRecordingStaysReadableAfterRecordingIsSwitchedOff() {
-		session.setRecordConsentMentorAt(NOW);
-		session.setRecordConsentMenteeAt(NOW);
+		// A week ago, on a Monday inside the bot's hours.
+		session.setScheduledAt(NOW.minus(Duration.ofDays(7)));
+		session.setStatus(MeetingStatus.COMPLETED);
+		session.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(8)));
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(8)));
 		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
 		share.setTranscript("[]");
 
 		AppointmentResponse.Recording state = service(false).state(session, request, true, share);
 
-		assertThat(state).isEqualTo(new AppointmentResponse.Recording(false, true, true, true, true, false, false));
+		assertThat(state).isEqualTo(
+				new AppointmentResponse.Recording(false, true, false, true, true, true, false, false, false));
 	}
 
 	@Test
@@ -237,6 +246,54 @@ class PeerRecordingServiceTest {
 		assertThat(recorded.missed()).isFalse();
 	}
 
+	@Test
+	void whileRecordingIsOffAConsentGivenEarlierCanStillBeTakenBack() {
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(1)));
+		PeerRecordingService off = service(false);
+
+		AppointmentResponse.Recording before = off.state(session, request, false, null);
+		assertThat(before).isNotNull();
+		assertThat(before.changeable()).isTrue();
+		AppointmentResponse.Recording after = off.setConsent(student.getId(), session.getId(), false);
+
+		assertThat(after.mine()).isFalse();
+		assertThat(after.changeable()).isFalse();
+		assertThat(session.getRecordConsentMenteeAt()).isNull();
+	}
+
+	@Test
+	void aSessionWhoseMeetRoomAnotherMeetingNearItUsesCannotBeAgreedTo() {
+		Meeting neighbour = new Meeting();
+		neighbour.setId(UUID.randomUUID());
+		neighbour.setMeetLink(session.getMeetLink());
+		neighbour.setScheduledAt(session.getScheduledAt().plus(Duration.ofMinutes(45)));
+		neighbour.setDurationMinutes(30);
+		neighbour.setStatus(MeetingStatus.SCHEDULED);
+		when(meetings.findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(
+				eq("abc-defg-hij"), any(), any(), any())).thenReturn(List.of(session, neighbour));
+		PeerRecordingService service = service(true);
+
+		assertThatThrownBy(() -> service.setConsent(student.getId(), session.getId(), true))
+				.isInstanceOf(ConflictException.class);
+		AppointmentResponse.Recording state = service.state(session, request, false, null);
+		assertThat(state).isNotNull();
+		assertThat(state.sharedRoom()).isTrue();
+	}
+
+	@Test
+	void afterTheRetentionPeriodASessionSaysItsRecordingWasDeletedNotMissed() {
+		session.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(100)));
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(100)));
+		session.setStatus(MeetingStatus.COMPLETED);
+		session.setScheduledAt(NOW.minus(Duration.ofDays(91)));
+
+		AppointmentResponse.Recording state = service(true).state(session, request, true, null);
+
+		assertThat(state).isNotNull();
+		assertThat(state.expired()).isTrue();
+		assertThat(state.missed()).isFalse();
+	}
+
 	private void assertClosed(PeerRecordingService service) {
 		assertThatThrownBy(() -> service.setConsent(student.getId(), session.getId(), true))
 				.isInstanceOf(ConflictException.class);
@@ -245,7 +302,7 @@ class PeerRecordingServiceTest {
 	private PeerRecordingService service(boolean on) {
 		PeerRecordingSettings settings = new PeerRecordingSettings(on ? "true" : "", "true", PROVIDER, "", "", "");
 		return new PeerRecordingService(peerMentoring, lookup, meetings, capacity, shares, settings,
-				Clock.fixed(NOW, ZoneOffset.UTC));
+				TestRecordingGates.odtu(meetings, settings), Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private static AppUser user() {

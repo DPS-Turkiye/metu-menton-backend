@@ -51,15 +51,30 @@ class MeetingAssistantSharePeerRecordingTest {
 	}
 
 	@Test
-	void findsOnlyRecordingsBothPeopleAgreedToThatAreOlderThanTheCutOff() {
+	void findsEveryRecordingOlderThanTheCutOffWhateverItsConsentsSayNow() {
 		Instant cutOff = NOW.minus(Duration.ofDays(90));
-		MeetingAssistantShare old = shareOf(meeting(cutOff.minus(Duration.ofDays(1)), true, true));
+		MeetingAssistantShare agreed = shareOf(meeting(cutOff.minus(Duration.ofDays(1)), true, true));
 		shareOf(meeting(cutOff.plus(Duration.ofDays(1)), true, true));
-		shareOf(meeting(cutOff.minus(Duration.ofDays(1)), false, false));
-		shareOf(meeting(cutOff.minus(Duration.ofDays(1)), true, false));
+		// A consent cleared after the session (its link was changed) must not keep the recording.
+		MeetingAssistantShare cleared = shareOf(meeting(cutOff.minus(Duration.ofDays(1)), false, false));
 
-		assertThat(shareRepository.findPeerRecordingsBefore(cutOff)).extracting(MeetingAssistantShare::getId)
-				.containsExactly(old.getId());
+		assertThat(shareRepository.findRecordingsHeldBefore(cutOff)).extracting(MeetingAssistantShare::getId)
+				.containsExactlyInAnyOrder(agreed.getId(), cleared.getId());
+	}
+
+	@Test
+	void findsTheMeetingsOnAMeetCodeAroundATime() {
+		Meeting near = meeting(NOW, false, false);
+		near.setMeetLink("https://meet.google.com/abc-defg-hij");
+		meetingRepository.saveAndFlush(near);
+		Meeting cancelled = meeting(NOW, false, false);
+		cancelled.setMeetLink("https://meet.google.com/abc-defg-hij");
+		cancelled.setStatus(MeetingStatus.CANCELLED);
+		meetingRepository.saveAndFlush(cancelled);
+
+		assertThat(meetingRepository.findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(
+				"ABC-DEFG-HIJ", MeetingStatus.CANCELLED, NOW.minus(Duration.ofHours(1)), NOW.plus(Duration.ofHours(1))))
+				.extracting(Meeting::getId).containsExactly(near.getId());
 	}
 
 	@Test

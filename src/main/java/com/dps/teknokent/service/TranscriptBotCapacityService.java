@@ -40,22 +40,29 @@ public class TranscriptBotCapacityService {
 	private final MeetingRepository meetingRepository;
 	// Vexa refuses a 4th bot for one user, so 3 is the ceiling; the ODTÜ bot host runs one, the default.
 	private final int capacity;
+	private final RecordingConsentGate consentGate;
 
 	public TranscriptBotCapacityService(
 			MeetingRepository meetingRepository,
-			@Value("${meeting.transcript-bot.max-concurrent:1}") int capacity) {
+			@Value("${meeting.transcript-bot.max-concurrent:1}") int capacity,
+			RecordingConsentGate consentGate) {
 		this.meetingRepository = meetingRepository;
 		this.capacity = capacity;
+		this.consentGate = consentGate;
 	}
 
 	public int capacity() {
 		return capacity;
 	}
 
-	/** Scheduled meetings that asked for the bot and whose bot can be in a room during [from, to). */
+	/** Scheduled meetings the bot will be sent to and whose bot can be in a room during [from, to). */
 	public List<Meeting> recordedAround(Instant from, Instant to) {
+		// Only a meeting the bot will really be sent to takes a bot: at ODTÜ, one with both consents, in the bot's
+		// hours, in a room of its own, while recording is on.
 		return meetingRepository.findByTranscribeRequestedTrueAndStatusAndScheduledAtBetween(
-				MeetingStatus.SCHEDULED, from.minus(LOOKBACK), to.plus(BOT_PADDING));
+				MeetingStatus.SCHEDULED, from.minus(LOOKBACK), to.plus(BOT_PADDING)).stream()
+				.filter(consentGate::mayDispatch)
+				.toList();
 	}
 
 	/**

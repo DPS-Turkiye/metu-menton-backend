@@ -59,6 +59,10 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	List<Meeting> findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus status, String meetLinkFragment);
 
+	/** Meetings on a Meet code around a time, for telling whether a session has its room to itself. */
+	List<Meeting> findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(String meetLinkFragment,
+			MeetingStatus status, Instant from, Instant to);
+
 	Optional<Meeting> findByMentorIdAndOrganizationIdAndScheduledAt(
 			UUID mentorId, UUID organizationId, Instant scheduledAt);
 

@@ -18,10 +18,10 @@ public interface MeetingAssistantShareRepository extends JpaRepository<MeetingAs
 
 	List<MeetingAssistantShare> findByMeetingIdIn(Collection<UUID> meetingIds);
 
-	/** Recordings of peer sessions both people agreed to record, held before {@code before}. */
-	@Query("""
-			select s from MeetingAssistantShare s join s.meeting m
-			where m.recordConsentMentorAt is not null and m.recordConsentMenteeAt is not null
-			and m.scheduledAt < :before""")
-	List<MeetingAssistantShare> findPeerRecordingsBefore(@Param("before") Instant before);
+	/**
+	 * Every stored transcript and report of a meeting held before {@code before}, whatever its consents say now: a
+	 * consent cleared after the session must not keep its recording from being deleted.
+	 */
+	@Query("select s from MeetingAssistantShare s join s.meeting m where m.scheduledAt < :before")
+	List<MeetingAssistantShare> findRecordingsHeldBefore(@Param("before") Instant before);
 }

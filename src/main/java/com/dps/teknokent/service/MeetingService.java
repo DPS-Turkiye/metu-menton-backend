@@ -685,13 +685,15 @@ public class MeetingService {
 
 	/**
 	 * A new link for a meeting. Both people agreed to record a peer session in the room the old link opens, so another
-	 * room needs their consent again.
+	 * room needs their consent again, until it starts; from then on what was recorded stays as it is, and the
+	 * retention job deletes it whatever the consents say.
 	 */
 	private static void setLink(Meeting meeting, @Nullable MentorshipRequest request, String meetLink) {
 		String before = meeting.getMeetLink();
 		String after = linkFor(request, meetLink);
 		meeting.setMeetLink(after);
-		if (isPeerSession(request) && before != null && !before.isBlank() && !before.equals(after)) {
+		if (isPeerSession(request) && before != null && !before.isBlank() && !before.equals(after)
+				&& meeting.getScheduledAt().isAfter(Instant.now())) {
 			meeting.setRecordConsentMentorAt(null);
 			meeting.setRecordConsentMenteeAt(null);
 			meeting.setTranscribeRequested(false);

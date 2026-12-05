@@ -173,8 +173,28 @@ public class AssistantService {
 
 	TranscriptResponse getTranscript(String platform, String nativeMeetingId) {
 		ProviderTranscriptResponse body = providerClient.getTranscript(platform, nativeMeetingId);
+		return toTranscript(body != null && body.segments() != null ? body.segments() : List.of());
+	}
 
+	/**
+	 * Only what was said between {@code from} and {@code until}: the room may have been used before or after the
+	 * meeting. A segment without an absolute start (Vexa before 0.12) can't be placed, so it is left out.
+	 */
+	TranscriptResponse getTranscript(String platform, String nativeMeetingId, Instant from, Instant until) {
+		ProviderTranscriptResponse body = providerClient.getTranscript(platform, nativeMeetingId);
 		List<ProviderTranscriptSegment> raw = body != null && body.segments() != null ? body.segments() : List.of();
+		double fromSeconds = from.getEpochSecond();
+		double untilSeconds = until.getEpochSecond();
+		return toTranscript(raw.stream()
+				.filter(seg -> {
+					Double start = seg.start();
+					return start != null && start >= EPOCH_SECONDS_FLOOR && start >= fromSeconds
+							&& start <= untilSeconds;
+				})
+				.toList());
+	}
+
+	private static TranscriptResponse toTranscript(List<ProviderTranscriptSegment> raw) {
 
 		double origin = transcriptOrigin(raw);
 		List<TranscriptSegmentResponse> segments = raw.stream()

@@ -111,8 +111,8 @@ class PeerAppointmentServiceTest {
 		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of(session));
 		MeetingAssistantShare stored = MeetingAssistantShare.emptyFor(session);
 		when(shares.findByMeetingIdIn(List.of(session.getId()))).thenReturn(List.of(stored));
-		AppointmentResponse.Recording recording = new AppointmentResponse.Recording(false, true, true, true, true,
-				false, false);
+		AppointmentResponse.Recording recording = new AppointmentResponse.Recording(false, true, false, true, true,
+				true, false, false, false);
 		when(recordings.state(session, asMentor, true, stored)).thenReturn(recording);
 
 		assertThat(service.appointments(zeynep.getId())).singleElement()

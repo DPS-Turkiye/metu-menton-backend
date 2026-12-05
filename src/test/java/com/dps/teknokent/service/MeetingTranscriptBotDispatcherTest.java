@@ -28,10 +28,6 @@ import com.dps.teknokent.repository.MeetingRepository;
 @ExtendWith(MockitoExtension.class)
 class MeetingTranscriptBotDispatcherTest {
 
-	// The default bot hours: weekdays 08:00-21:00, Istanbul.
-	private static final PeerRecordingSettings BOT_HOURS = new PeerRecordingSettings("", "",
-			new MeetingProviderStatus("", ""), "", "", "");
-
 	@Mock
 	private MeetingRepository meetingRepository;
 	@Mock
@@ -46,7 +42,8 @@ class MeetingTranscriptBotDispatcherTest {
 
 	private MeetingTranscriptBotDispatcher dispatcherFor(String edition) {
 		return new MeetingTranscriptBotDispatcher(meetingRepository, assistantService,
-				new RecordingConsentGate(new EditionService(edition), meetingRepository, BOT_HOURS));
+				new RecordingConsentGate(new EditionService(edition), meetingRepository,
+						TestRecordingGates.RECORDING_ON));
 	}
 
 	@Test
@@ -87,6 +84,44 @@ class MeetingTranscriptBotDispatcherTest {
 
 		verify(assistantService, never()).addBot(any());
 		verify(meetingRepository, never()).markBotDispatched(any(), any());
+	}
+
+	@Test
+	void atOdtuNoBotGoesAnywhereWhileRecordingIsSwitchedOff() {
+		Instant now = Instant.parse("2026-09-02T12:00:00Z");
+		Meeting agreed = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		agreed.setRecordConsentMentorAt(now.minusSeconds(3600));
+		agreed.setRecordConsentMenteeAt(now.minusSeconds(3600));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(agreed));
+		PeerRecordingSettings off = new PeerRecordingSettings("false", "true",
+				new MeetingProviderStatus("https://vexa.test", "key"), "", "", "");
+
+		int sent = new MeetingTranscriptBotDispatcher(meetingRepository, assistantService,
+				TestRecordingGates.odtu(meetingRepository, off)).dispatchDueMeetings(now);
+
+		assertThat(sent).isZero();
+		verify(assistantService, never()).addBot(any());
+	}
+
+	@Test
+	void atOdtuASessionSharingItsMeetRoomWithANeighbourGetsNoBot() {
+		Instant now = Instant.parse("2026-09-02T12:00:00Z");
+		Meeting agreed = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		agreed.setRecordConsentMentorAt(now.minusSeconds(3600));
+		agreed.setRecordConsentMenteeAt(now.minusSeconds(3600));
+		// The mentor's next session, right after this one, in the same personal room.
+		Meeting next = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		next.setTranscribeRequested(false);
+		next.setScheduledAt(agreed.getScheduledAt().plusSeconds(3600));
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(agreed));
+		when(meetingRepository.findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(
+				any(), any(), any(), any())).thenReturn(List.of(agreed, next));
+
+		assertThat(dispatcherFor("ODTU").dispatchDueMeetings(now)).isZero();
+
+		verify(assistantService, never()).addBot(any());
 	}
 
 	@Test

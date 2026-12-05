@@ -4,6 +4,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -28,7 +29,7 @@ class PeerRecordingRetentionTest {
 	@Test
 	void deletesTheFilesThenTheRowOfRecordingsOlderThanTheRetention() {
 		MeetingAssistantShare share = share("meetings/a/transcript.json", "meetings/a/report.json");
-		when(shares.findPeerRecordingsBefore(NOW.minus(Duration.ofDays(30)))).thenReturn(List.of(share));
+		when(shares.findRecordingsHeldBefore(NOW.minus(Duration.ofDays(30)))).thenReturn(List.of(share));
 		when(storage.isConfigured()).thenReturn(true);
 
 		retention("30").deleteExpired();
@@ -41,7 +42,7 @@ class PeerRecordingRetentionTest {
 	@Test
 	void keepsTheRowWhenAFileCannotBeDeletedSoTheNextRunTriesAgain() {
 		MeetingAssistantShare share = share("meetings/a/transcript.json", null);
-		when(shares.findPeerRecordingsBefore(NOW.minus(Duration.ofDays(90)))).thenReturn(List.of(share));
+		when(shares.findRecordingsHeldBefore(NOW.minus(Duration.ofDays(90)))).thenReturn(List.of(share));
 		when(storage.isConfigured()).thenReturn(true);
 		doThrow(new IllegalStateException("bucket away")).when(storage).delete("meetings/a/transcript.json");
 
@@ -54,7 +55,7 @@ class PeerRecordingRetentionTest {
 	void withoutStorageTheRecordingIsOnlyInTheRow() {
 		MeetingAssistantShare share = share(null, null);
 		share.setTranscript("[]");
-		when(shares.findPeerRecordingsBefore(NOW.minus(Duration.ofDays(90)))).thenReturn(List.of(share));
+		when(shares.findRecordingsHeldBefore(NOW.minus(Duration.ofDays(90)))).thenReturn(List.of(share));
 		when(storage.isConfigured()).thenReturn(false);
 
 		retention("").deleteExpired();
@@ -63,10 +64,22 @@ class PeerRecordingRetentionTest {
 		verify(shares).delete(share);
 	}
 
+	@Test
+	void atTeknokentTheMeetingAssistantsSharesAreTheTeamsAndStay() {
+		retention("", "TEKNOKENT").deleteExpired();
+
+		verifyNoInteractions(shares, storage);
+	}
+
 	private PeerRecordingRetention retention(String days) {
+		return retention(days, "ODTU");
+	}
+
+	private PeerRecordingRetention retention(String days, String edition) {
 		PeerRecordingSettings settings = new PeerRecordingSettings("", "", new MeetingProviderStatus("", ""), days, "",
 				"");
-		return new PeerRecordingRetention(shares, storage, settings, Clock.fixed(NOW, ZoneOffset.UTC));
+		return new PeerRecordingRetention(shares, storage, settings, new EditionService(edition),
+				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private static MeetingAssistantShare share(String transcriptKey, String reportKey) {

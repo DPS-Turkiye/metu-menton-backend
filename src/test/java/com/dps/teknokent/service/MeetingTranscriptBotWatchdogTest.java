@@ -18,6 +18,7 @@ import java.util.concurrent.Executor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -76,7 +77,7 @@ class MeetingTranscriptBotWatchdogTest {
 		AssistantService assistantService = new AssistantService(providerClient, meetingReportService, null, null,
 				aiFeatures, meetingService);
 		RecordingConsentGate consentGate = new RecordingConsentGate(new EditionService(edition), meetingRepository,
-				new PeerRecordingSettings("", "", new MeetingProviderStatus("", ""), "", "", ""));
+				TestRecordingGates.RECORDING_ON);
 		return new MeetingTranscriptBotWatchdog(
 				meetingRepository, meetingService, assistantService, shareService, transcriptCleanupService,
 				aiFeatures, consentGate, reportExecutor);
@@ -111,7 +112,10 @@ class MeetingTranscriptBotWatchdogTest {
 		sameCode.setId(UUID.randomUUID());
 		liveMeetings(agreed);
 		runningBots();
-		providerTranscript();
+		double started = now.minus(20, ChronoUnit.MINUTES).getEpochSecond();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenReturn(new ProviderTranscriptResponse(List.of(
+						new ProviderTranscriptSegment("s1", "Ayşe", "Merhaba", started + 60))));
 		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(agreed.getId(), sameCode.getId()));
 		when(meetingRepository.findAllById(List.of(agreed.getId(), sameCode.getId())))
 				.thenReturn(List.of(agreed, sameCode));
@@ -123,6 +127,31 @@ class MeetingTranscriptBotWatchdogTest {
 		verify(shareService).storeGeneratedReport(agreed.getId(), report());
 		verify(shareService, never()).storeGeneratedTranscript(eq(sameCode.getId()), any());
 		verify(shareService, never()).storeGeneratedReport(eq(sameCode.getId()), any());
+	}
+
+	@Test
+	void atOdtuWhatWasSaidInTheRoomOutsideTheSessionIsLeftOut() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting agreed = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		agreed.setRecordConsentMentorAt(now.minus(1, ChronoUnit.DAYS));
+		agreed.setRecordConsentMenteeAt(now.minus(1, ChronoUnit.DAYS));
+		liveMeetings(agreed);
+		runningBots();
+		double started = agreed.getScheduledAt().getEpochSecond();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenReturn(new ProviderTranscriptResponse(List.of(
+						new ProviderTranscriptSegment("s0", "Başkası", "Önceki görüşme", started - 20 * 60),
+						new ProviderTranscriptSegment("s1", "Ayşe", "Merhaba", started + 60),
+						new ProviderTranscriptSegment("s2", "Başkası", "Sonraki görüşme", started + 70 * 60))));
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(agreed.getId()));
+		when(meetingRepository.findAllById(List.of(agreed.getId()))).thenReturn(List.of(agreed));
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		watchdog.closeFinishedMeetings(now);
+
+		ArgumentCaptor<List<TranscriptSegmentResponse>> stored = ArgumentCaptor.captor();
+		verify(shareService).storeGeneratedTranscript(eq(agreed.getId()), stored.capture());
+		assertThat(stored.getValue()).extracting(TranscriptSegmentResponse::text).containsExactly("Merhaba");
 	}
 
 	@Test

@@ -41,7 +41,7 @@ public class MeetingTranscriptBotDispatcher {
 		Map<String, List<Meeting>> byLink = new LinkedHashMap<>();
 		for (Meeting meeting : due) {
 			String link = meeting.getMeetLink();
-			if (link == null || link.isBlank() || !consentGate.mayRecord(meeting)) {
+			if (link == null || link.isBlank() || !consentGate.mayDispatch(meeting)) {
 				continue;
 			}
 			Integer durationMinutes = meeting.getDurationMinutes();
