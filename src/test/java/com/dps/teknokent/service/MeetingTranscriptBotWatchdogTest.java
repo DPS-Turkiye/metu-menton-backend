@@ -155,6 +155,37 @@ class MeetingTranscriptBotWatchdogTest {
 	}
 
 	@Test
+	void atOdtuNothingAfterAStopIsKeptAndADeletedRecordingKeepsNothing() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting agreed = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		agreed.setRecordConsentMentorAt(now.minus(1, ChronoUnit.DAYS));
+		agreed.setRecordConsentMenteeAt(now.minus(1, ChronoUnit.DAYS));
+		agreed.setRecordingStoppedAt(now.minus(10, ChronoUnit.MINUTES));
+		liveMeetings(agreed);
+		runningBots();
+		double started = agreed.getScheduledAt().getEpochSecond();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenReturn(new ProviderTranscriptResponse(List.of(
+						new ProviderTranscriptSegment("s1", "Ayşe", "Merhaba", started + 60),
+						new ProviderTranscriptSegment("s2", "Ayşe", "Durdurduktan sonra", started + 15 * 60))));
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(agreed.getId()));
+		when(meetingRepository.findAllById(List.of(agreed.getId()))).thenReturn(List.of(agreed));
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		watchdog.closeFinishedMeetings(now);
+
+		ArgumentCaptor<List<TranscriptSegmentResponse>> stored = ArgumentCaptor.captor();
+		verify(shareService).storeGeneratedTranscript(eq(agreed.getId()), stored.capture());
+		assertThat(stored.getValue()).extracting(TranscriptSegmentResponse::text).containsExactly("Merhaba");
+
+		agreed.setRecordingDeletedAt(now);
+		agreed.setStatus(MeetingStatus.SCHEDULED);
+		org.mockito.Mockito.clearInvocations(shareService, providerClient);
+		watchdog.closeFinishedMeetings(now);
+		verify(shareService, never()).storeGeneratedTranscript(any(), any());
+	}
+
+	@Test
 	void atOdtuAMeetingWithoutBothConsentsNeverAsksTheProviderForItsTranscript() {
 		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
 		Meeting flagged = meeting(now.minus(20, ChronoUnit.MINUTES), 60);

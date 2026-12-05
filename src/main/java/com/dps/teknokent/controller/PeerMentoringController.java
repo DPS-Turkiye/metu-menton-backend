@@ -136,6 +136,22 @@ public class PeerMentoringController {
 		return peerRecordingService.setConsent(CurrentActor.resolve(actorId), meetingId, request.consent());
 	}
 
+	/** Either person sends the recording bot out of the session at once; what it heard until then is kept. */
+	@PostMapping("/appointments/{meetingId}/recording/stop")
+	public AppointmentResponse.Recording stopRecording(
+			@PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.stop(CurrentActor.resolve(actorId), meetingId);
+	}
+
+	/** Either person deletes the session's recording; the other sees that it was deleted. */
+	@DeleteMapping("/appointments/{meetingId}/recording")
+	public AppointmentResponse.Recording deleteRecording(
+			@PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerRecordingService.delete(CurrentActor.resolve(actorId), meetingId);
+	}
+
 	/** A recorded session's transcript and AI meeting report, for its two people only. */
 	@GetMapping("/appointments/{meetingId}/recording")
 	public MeetingAssistantShareResponse recording(

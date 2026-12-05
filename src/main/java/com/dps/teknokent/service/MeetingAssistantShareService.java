@@ -4,8 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
@@ -167,6 +169,9 @@ public class MeetingAssistantShareService {
 		Stored stored = storeJson(transcriptObjectKey(meetingId), jsonUtils.writeValue(segments));
 		return writing().execute(status -> {
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
+			if (deletedMeanwhile(meeting, stored)) {
+				return false;
+			}
 			MeetingAssistantShare share = shareRepository.findByMeetingId(meeting.getId())
 					.orElseGet(() -> MeetingAssistantShare.emptyFor(meeting));
 			if (hasStoredTranscript(share)) {
@@ -190,6 +195,9 @@ public class MeetingAssistantShareService {
 		Stored stored = storeJson(reportObjectKey(meetingId), jsonUtils.writeValue(report));
 		return writing().execute(status -> {
 			Meeting meeting = domainLookupService.requireMeeting(meetingId);
+			if (deletedMeanwhile(meeting, stored)) {
+				return false;
+			}
 			MeetingAssistantShare share = shareRepository.findByMeetingId(meeting.getId())
 					.orElseGet(() -> MeetingAssistantShare.emptyFor(meeting));
 			if (hasStoredReport(share)) {
@@ -205,6 +213,35 @@ public class MeetingAssistantShareService {
 			}
 			return true;
 		});
+	}
+
+	/** Deletes a meeting's stored transcript and report: the stored files first, then the row. */
+	public void deleteStored(UUID meetingId) {
+		List<String> keys = readOnly().execute(status -> shareRepository.findByMeetingId(meetingId)
+				.map(share -> Stream.of(share.getTranscriptS3Key(), share.getReportS3Key())
+						.filter(Objects::nonNull)
+						.toList())
+				.orElse(List.of()));
+		if (keys != null) {
+			keys.forEach(this::deleteObject);
+		}
+		writing().executeWithoutResult(
+				status -> shareRepository.findByMeetingId(meetingId).ifPresent(shareRepository::delete));
+	}
+
+	/** A recording one of its people deleted while the bot's transcript or report was on its way is not kept. */
+	private boolean deletedMeanwhile(Meeting meeting, Stored stored) {
+		if (meeting.getRecordingDeletedAt() == null) {
+			return false;
+		}
+		deleteObject(stored.s3Key());
+		return true;
+	}
+
+	private void deleteObject(@Nullable String key) {
+		if (key != null && !key.isBlank() && objectStorage.isConfigured()) {
+			objectStorage.delete(key);
+		}
 	}
 
 	private boolean alreadyStored(UUID meetingId, Predicate<MeetingAssistantShare> stored) {

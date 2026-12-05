@@ -361,12 +361,9 @@ public class MeetingService {
 					linkFor(request, logRequest.meetLink()),
 					Boolean.TRUE.equals(logRequest.transcribeRequested()));
 		} else {
-			if (logRequest.scheduledAt() != null) {
-				meeting.setScheduledAt(logRequest.scheduledAt());
-			}
-			if (logRequest.durationMinutes() != null) {
-				meeting.setDurationMinutes(logRequest.durationMinutes());
-			}
+			meeting.moveTo(
+					logRequest.scheduledAt() != null ? logRequest.scheduledAt() : meeting.getScheduledAt(),
+					logRequest.durationMinutes() != null ? logRequest.durationMinutes() : meeting.getDurationMinutes());
 			if (logRequest.agenda() != null) {
 				meeting.setAgenda(TextUtils.normalizeOptional(logRequest.agenda()));
 			}

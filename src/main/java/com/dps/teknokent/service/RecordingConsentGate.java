@@ -58,6 +58,8 @@ public class RecordingConsentGate {
 		}
 		return settings.available()
 				&& bothAgreed(meeting)
+				&& meeting.getRecordingStoppedAt() == null
+				&& meeting.getRecordingDeletedAt() == null
 				&& settings.withinHours(meeting.getScheduledAt(), durationMinutes(meeting))
 				&& !sharesRoom(meeting);
 	}
@@ -68,16 +70,18 @@ public class RecordingConsentGate {
 			return new Keep(meetingIds, null);
 		}
 		List<Meeting> kept = meetingRepository.findAllById(meetingIds).stream()
-				.filter(meeting -> bothAgreed(meeting) && !sharesRoom(meeting))
+				.filter(meeting -> bothAgreed(meeting) && meeting.getRecordingDeletedAt() == null
+						&& !sharesRoom(meeting))
 				.sorted(Comparator.comparingInt(meeting -> meetingIds.indexOf(meeting.getId())))
 				.toList();
 		if (kept.isEmpty()) {
 			return new Keep(List.of(), null);
 		}
 		Instant from = kept.stream().map(Meeting::getScheduledAt).min(Comparator.naturalOrder()).orElseThrow();
-		Instant until = kept.stream().map(RecordingConsentGate::endsAt).max(Comparator.naturalOrder()).orElseThrow();
-		return new Keep(kept.stream().map(Meeting::getId).toList(),
-				new Window(from.minus(HEARD_BEFORE), until.plus(HEARD_AFTER)));
+		// A bot someone stopped may have stayed on when the provider didn't answer; nothing after the stop is kept.
+		Instant until = kept.stream().map(RecordingConsentGate::heardUntil).max(Comparator.naturalOrder())
+				.orElseThrow();
+		return new Keep(kept.stream().map(Meeting::getId).toList(), new Window(from.minus(HEARD_BEFORE), until));
 	}
 
 	/**
@@ -114,6 +118,12 @@ public class RecordingConsentGate {
 				? Optional.empty()
 				: MeetingUrlParser.tryParse(link.trim())
 						.map(parsed -> parsed.nativeMeetingId().toLowerCase(Locale.ROOT));
+	}
+
+	private static Instant heardUntil(Meeting meeting) {
+		Instant end = endsAt(meeting).plus(HEARD_AFTER);
+		Instant stopped = meeting.getRecordingStoppedAt();
+		return stopped != null && stopped.isBefore(end) ? stopped : end;
 	}
 
 	private static Instant endsAt(Meeting meeting) {

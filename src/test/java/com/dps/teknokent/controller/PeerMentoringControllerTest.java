@@ -94,7 +94,8 @@ class PeerMentoringControllerTest {
 		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
 		when(peerRecordingService.setConsent(ACTOR, meeting, true))
 				.thenReturn(
-						new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false));
+						new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false,
+								false, false, false, false));
 		when(peerRecordingService.recording(ACTOR, meeting))
 				.thenReturn(MeetingAssistantShareResponse.empty(meeting));
 		String consent = "/api/peer-mentoring/appointments/" + meeting + "/recording-consent";
@@ -113,6 +114,25 @@ class PeerMentoringControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.meetingId").value(meeting.toString()));
 		verify(peerRecordingService).setConsent(ACTOR, meeting, true);
+	}
+
+	@Test
+	void aParticipantStopsAndDeletesTheirSessionsRecording() throws Exception {
+		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000e2");
+		when(peerRecordingService.stop(ACTOR, meeting)).thenReturn(new AppointmentResponse.Recording(
+				false, true, false, true, true, false, false, false, false, false, true, true, false));
+		when(peerRecordingService.delete(ACTOR, meeting)).thenReturn(new AppointmentResponse.Recording(
+				false, true, false, true, true, false, false, false, false, false, true, false, true));
+		String recording = "/api/peer-mentoring/appointments/" + meeting + "/recording";
+
+		mockMvc.perform(post(recording + "/stop")).andExpect(status().isUnauthorized());
+		mockMvc.perform(delete(recording)).andExpect(status().isUnauthorized());
+		mockMvc.perform(post(recording + "/stop").with(signedInAs(ACTOR)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.stopped").value(true));
+		mockMvc.perform(delete(recording).with(signedInAs(ACTOR)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.deleted").value(true));
 	}
 
 	@Test

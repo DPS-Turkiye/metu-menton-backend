@@ -46,6 +46,7 @@ class PeerRecordingServiceTest {
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
 	private final TranscriptBotCapacityService capacity = mock(TranscriptBotCapacityService.class);
 	private final MeetingAssistantShareService shares = mock(MeetingAssistantShareService.class);
+	private final AssistantService assistant = mock(AssistantService.class);
 
 	private AppUser student;
 	private AppUser mentor;
@@ -83,13 +84,15 @@ class PeerRecordingServiceTest {
 
 		AppointmentResponse.Recording mine = service.setConsent(student.getId(), session.getId(), true);
 		assertThat(mine).isEqualTo(
-				new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false));
+				new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false, false,
+						false, false, false));
 		assertThat(session.isTranscribeRequested()).isFalse();
 		verify(capacity, never()).requireSlot(session);
 
 		AppointmentResponse.Recording both = service.setConsent(mentor.getId(), session.getId(), true);
 		assertThat(both).isEqualTo(
-				new AppointmentResponse.Recording(true, true, false, true, true, false, false, false, false));
+				new AppointmentResponse.Recording(true, true, false, true, true, false, false, false, false, false,
+						false, false, false));
 		assertThat(session.isTranscribeRequested()).isTrue();
 		assertThat(session.getRecordConsentMentorAt()).isEqualTo(NOW);
 		verify(capacity).requireSlot(session);
@@ -188,7 +191,8 @@ class PeerRecordingServiceTest {
 		AppointmentResponse.Recording state = service(false).state(session, request, true, share);
 
 		assertThat(state).isEqualTo(
-				new AppointmentResponse.Recording(false, true, false, true, true, true, false, false, false));
+				new AppointmentResponse.Recording(false, true, false, true, true, true, false, false, false, false,
+						false, false, false));
 	}
 
 	@Test
@@ -294,6 +298,88 @@ class PeerRecordingServiceTest {
 		assertThat(state.missed()).isFalse();
 	}
 
+	@Test
+	void eitherPersonStopsTheBotDuringTheSessionAndTakingConsentBackDoesTooAndTheOtherSeesIt() {
+		botInTheRoom();
+		PeerRecordingService service = service(true);
+
+		AppointmentResponse.Recording stopped = service.stop(student.getId(), session.getId());
+
+		assertThat(stopped.stopped()).isTrue();
+		assertThat(stopped.stoppable()).isFalse();
+		assertThat(session.getRecordingStoppedAt()).isEqualTo(NOW);
+		verify(assistant).stopBot("google_meet", "abc-defg-hij");
+		AppointmentResponse.Recording theirs = service.state(session, request, true, null);
+		assertThat(theirs).isNotNull();
+		assertThat(theirs.stopped()).isTrue();
+		// Both consents stay, so what the bot heard until the stop is kept.
+		assertThat(RecordingConsentGate.bothAgreed(session)).isTrue();
+
+		session.setRecordingStoppedAt(null);
+		AppointmentResponse.Recording withdrawn = service.setConsent(mentor.getId(), session.getId(), false);
+		assertThat(withdrawn.stopped()).isTrue();
+	}
+
+	@Test
+	void stoppingABotThatIsNotInTheRoomIsRefused() {
+		assertThatThrownBy(() -> service(true).stop(student.getId(), session.getId()))
+				.isInstanceOf(ConflictException.class);
+		verifyNoInteractions(assistant);
+	}
+
+	@Test
+	void eitherPersonDeletesTheRecordingAndNeitherCanReadItAfterwards() {
+		botInTheRoom();
+		session.setStatus(MeetingStatus.COMPLETED);
+		PeerRecordingService service = service(true);
+
+		AppointmentResponse.Recording deleted = service.delete(mentor.getId(), session.getId());
+
+		assertThat(deleted.deleted()).isTrue();
+		assertThat(deleted.deletable()).isFalse();
+		assertThat(session.getRecordingDeletedAt()).isEqualTo(NOW);
+		verify(shares).deleteStored(session.getId());
+		verify(assistant, never()).stopBot(any(), any());
+		assertThat(service.recording(student.getId(), session.getId()).transcript()).isNull();
+		verify(shares, never()).find(any(), any(), any());
+		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
+		share.setTranscript("[]");
+		AppointmentResponse.Recording theirs = service.state(session, request, false, share);
+		assertThat(theirs).isNotNull();
+		assertThat(theirs.deleted()).isTrue();
+		assertThat(theirs.transcriptReady()).isFalse();
+		assertThat(theirs.missed()).isFalse();
+	}
+
+	@Test
+	void deletingDuringTheSessionAlsoSendsTheBotOut() {
+		botInTheRoom();
+
+		service(true).delete(student.getId(), session.getId());
+
+		assertThat(session.getRecordingStoppedAt()).isEqualTo(NOW);
+		verify(assistant).stopBot("google_meet", "abc-defg-hij");
+		verify(shares).deleteStored(session.getId());
+	}
+
+	@Test
+	void onlyARecordedSessionCanBeDeletedAndOnlyByItsTwoPeople() {
+		assertThatThrownBy(() -> service(true).delete(student.getId(), session.getId()))
+				.isInstanceOf(ConflictException.class);
+		botInTheRoom();
+		assertThatThrownBy(() -> service(true).delete(outsider.getId(), session.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		verifyNoInteractions(shares);
+	}
+
+	private void botInTheRoom() {
+		session.setScheduledAt(NOW.minus(Duration.ofMinutes(10)));
+		session.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(1)));
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(1)));
+		session.setTranscribeRequested(true);
+		session.setBotDispatchedAt(NOW.minus(Duration.ofMinutes(12)));
+	}
+
 	private void assertClosed(PeerRecordingService service) {
 		assertThatThrownBy(() -> service.setConsent(student.getId(), session.getId(), true))
 				.isInstanceOf(ConflictException.class);
@@ -302,7 +388,7 @@ class PeerRecordingServiceTest {
 	private PeerRecordingService service(boolean on) {
 		PeerRecordingSettings settings = new PeerRecordingSettings(on ? "true" : "", "true", PROVIDER, "", "", "");
 		return new PeerRecordingService(peerMentoring, lookup, meetings, capacity, shares, settings,
-				TestRecordingGates.odtu(meetings, settings), Clock.fixed(NOW, ZoneOffset.UTC));
+				TestRecordingGates.odtu(meetings, settings), assistant, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	private static AppUser user() {

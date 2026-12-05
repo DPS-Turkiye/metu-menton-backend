@@ -49,6 +49,9 @@ public record AppointmentResponse(
 	 * one of its own. {@code mine} and {@code theirs}: who has agreed; the bot is sent only when both have.
 	 * {@code missed}: both agreed, the session is over and no transcript came, so the bot couldn't join or record it.
 	 * {@code expired}: the retention period after the session is over, so anything recorded has been deleted.
+	 * {@code stoppable}: the bot is in the room, and either person may send it out. {@code stopped}: one of them did;
+	 * what it heard until then is kept. {@code deletable}: either may delete the recording. {@code deleted}: one of
+	 * them did, so nothing of it is shown.
 	 */
 	public record Recording(
 			boolean changeable,
@@ -59,6 +62,10 @@ public record AppointmentResponse(
 			boolean transcriptReady,
 			boolean reportReady,
 			boolean missed,
-			boolean expired) {
+			boolean expired,
+			boolean stoppable,
+			boolean stopped,
+			boolean deletable,
+			boolean deleted) {
 	}
 }

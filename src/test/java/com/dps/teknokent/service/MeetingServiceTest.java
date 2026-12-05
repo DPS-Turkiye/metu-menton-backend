@@ -522,6 +522,32 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void movingAnAgreedPeerSessionToAnotherTimeAsksBothPeopleAgain() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Instant at = Instant.now().plus(1, ChronoUnit.DAYS);
+		Meeting meeting = Meeting.forLoggedEntry(peer, at, 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now());
+		meeting.setRecordConsentMenteeAt(Instant.now());
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+
+		// The same time keeps both consents.
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, at, 45, null, "Notlar", null, null,
+				null, null));
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+
+		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, at.plus(1, ChronoUnit.HOURS), null,
+				null, null, null, null, null, null));
+
+		assertThat(meeting.getRecordConsentMentorAt()).isNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNull();
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+	}
+
+	@Test
 	void aPeerSessionCannotHaveAGuest() {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");

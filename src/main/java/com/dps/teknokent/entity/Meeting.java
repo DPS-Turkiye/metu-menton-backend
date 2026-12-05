@@ -1,6 +1,7 @@
 package com.dps.teknokent.entity;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
@@ -47,6 +48,21 @@ public class Meeting {
 		meeting.transcribeRequested = Boolean.TRUE.equals(request.transcribeRequested());
 		meeting.status = request.status();
 		return meeting;
+	}
+
+	/**
+	 * Moves the meeting. Both people agreed to record a peer session at its old time, so a new time needs their
+	 * consent again, and no bot goes until they give it.
+	 */
+	public void moveTo(Instant start, Integer minutes) {
+		boolean moved = !Objects.equals(scheduledAt, start) || !Objects.equals(durationMinutes, minutes);
+		scheduledAt = start;
+		durationMinutes = minutes;
+		if (moved && (recordConsentMentorAt != null || recordConsentMenteeAt != null)) {
+			recordConsentMentorAt = null;
+			recordConsentMenteeAt = null;
+			transcribeRequested = false;
+		}
 	}
 
 	public Meeting copyFor(Organization guestOrganization, AppUser guestMentor) {
@@ -165,6 +181,14 @@ public class Meeting {
 	/** The same for the student who asked for the session. */
 	@Column(name = "record_consent_mentee_at")
 	private Instant recordConsentMenteeAt;
+
+	/** When one of a recorded peer session's people stopped the bot; what it heard until then is kept. */
+	@Column(name = "recording_stopped_at")
+	private Instant recordingStoppedAt;
+
+	/** When one of them deleted the recording; nothing of it is shown or stored again. */
+	@Column(name = "recording_deleted_at")
+	private Instant recordingDeletedAt;
 
 	@Column(name = "reminder_sent_at")
 	private Instant reminderSentAt;
