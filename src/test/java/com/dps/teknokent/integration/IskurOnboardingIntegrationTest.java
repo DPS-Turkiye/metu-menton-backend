@@ -46,15 +46,19 @@ import com.dps.teknokent.domain.IskurTeamRolePreference;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserRole;
+import com.dps.teknokent.dto.requests.IskurDayCountRequest;
 import com.dps.teknokent.dto.requests.IskurOnboardingRequest;
+import com.dps.teknokent.dto.requests.IskurScheduleChangeRequest;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurInternEmail;
 import com.dps.teknokent.entity.IskurOnboarding;
 import com.dps.teknokent.entity.IskurPlacement;
+import com.dps.teknokent.entity.IskurScheduleRange;
 import com.dps.teknokent.entity.IskurSkill;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
+import com.dps.teknokent.entity.Notification;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
@@ -64,6 +68,7 @@ import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurSkillRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
+import com.dps.teknokent.repository.NotificationRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.StoredDocumentRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
@@ -114,6 +119,8 @@ class IskurOnboardingIntegrationTest {
 	@Autowired
 	private IskurOnboardingService onboardingService;
 
+	@Autowired
+	private NotificationRepository notificationRepository;
 	@MockitoBean
 	private ObjectStorage objectStorage;
 
@@ -548,6 +555,111 @@ class IskurOnboardingIntegrationTest {
 				.andExpect(jsonPath("$.applications[0].skills[*].skillId").value(Matchers.hasItem(
 						kreatifSkills.get(3).toString())));
 		assertThat(skillIdsOf(kreatif)).hasSize(3);
+	}
+
+	@Test
+	void aPlacedInternMovesTheirHoursWithinTheSameWeekAndTheCoordinatorsAreTold() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
+		read(mert).andExpect(jsonPath("$.context.editable").value(false))
+				.andExpect(jsonPath("$.context.placedWeeklyDays").value(3));
+
+		changeSchedule(mert, List.of(range(DayOfWeek.FRIDAY, "09:00", "16:30"),
+				range(DayOfWeek.TUESDAY, "09:00", "16:30"), range(DayOfWeek.THURSDAY, "09:00", "16:30")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.form.schedule[0].day").value("TUESDAY"))
+				.andExpect(jsonPath("$.form.schedule.length()").value(3))
+				.andExpect(jsonPath("$.form.weeklyDays").value(3));
+		assertThat(onboardingService.workDays(program.getId(), mert.getId()))
+				.containsExactly(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY);
+		List<Notification> told = notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId());
+		assertThat(told).extracting(Notification::getTitle).containsExactly("Görev saatleri değişti");
+		assertThat(told.getFirst().getBody()).contains("Mert Demir", "Önceki: Pzt 10:00–14:00",
+				"Yeni: Sal 09:00–16:30, Per 09:00–16:30, Cum 09:00–16:30");
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(otherCoordinator.getId())).isEmpty();
+
+		// The weekly total stays the placement's, and ranges on one day may not overlap.
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30")))
+				.andExpect(status().isBadRequest());
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.TUESDAY, "12:00", "19:30"), range(DayOfWeek.THURSDAY, "09:00", "16:30")))
+				.andExpect(status().isBadRequest());
+		// The same hours again change nothing and tell nobody.
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isOk());
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId())).hasSize(1);
+	}
+
+	@Test
+	void beforePlacementTheHoursChangeThroughTheFormOnly() throws Exception {
+		save(mert, complete()).andExpect(status().isOk());
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isConflict());
+		submit(mert, complete()).andExpect(status().isOk());
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isConflict());
+		askDayCount(mert, 2).andExpect(status().isConflict());
+		read(mert).andExpect(jsonPath("$.context.placedWeeklyDays").doesNotExist());
+	}
+
+	@Test
+	void theDayCountIsAskedForAndOnlyTheCoordinatorsChangeIt() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		IskurPlacement placement = place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(),
+				IskurTeamRole.MEMBER, null);
+
+		askDayCount(mert, 3).andExpect(status().isBadRequest());
+		askDayCount(mert, 0).andExpect(status().isBadRequest());
+		askDayCount(mert, 4).andExpect(status().isBadRequest());
+		changeSchedule(mert, List.of()).andExpect(status().isBadRequest());
+		askDayCount(mert, 2).andExpect(status().isNoContent());
+		List<Notification> told = notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId());
+		assertThat(told).extracting(Notification::getTitle).containsExactly("Gün sayısı değişikliği talebi");
+		assertThat(told.getFirst().getBody()).contains("Mert Demir", "3 gün eşdeğerinden 2 gün eşdeğerine");
+		read(mert).andExpect(jsonPath("$.form.weeklyDays").value(3));
+
+		// Once the coordinator sets two days, the hours spread over two days' worth.
+		placement.setWeeklyDays((short) 2);
+		placementRepository.saveAndFlush(placement);
+		read(mert).andExpect(jsonPath("$.context.placedWeeklyDays").value(2));
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isBadRequest());
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.form.weeklyDays").value(2));
+	}
+
+	@Test
+	void hoursStayAsTheyWereOnceTheProgramIsOver() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
+		program.setStatus(ProgramStatus.COMPLETED);
+		programRepository.saveAndFlush(program);
+
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isNotFound());
+		assertThat(onboardingRepository.findByProgramIdAndUserId(program.getId(), mert.getId()).orElseThrow()
+				.getRanges()).extracting(IskurScheduleRange::getDayOfWeek)
+				.contains((short) DayOfWeek.MONDAY.getValue());
+	}
+
+	private ResultActions changeSchedule(AppUser actor, List<IskurOnboardingRequest.Range> schedule)
+			throws Exception {
+		return mockMvc.perform(put(ONBOARDING + "/schedule").with(signedInAs(actor))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(jsonMapper.writeValueAsString(new IskurScheduleChangeRequest(actor.getId(), schedule))));
+	}
+
+	private ResultActions askDayCount(AppUser actor, int weeklyDays) throws Exception {
+		return mockMvc.perform(post(ONBOARDING + "/day-count-request").with(signedInAs(actor))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(jsonMapper.writeValueAsString(new IskurDayCountRequest(actor.getId(), weeklyDays))));
 	}
 
 	private IskurOnboardingRequest complete() {
