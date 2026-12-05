@@ -111,15 +111,24 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	/**
 	 * Planned meetings with a mentor, neither asked for face to face nor given a place, made before
-	 * {@code madeBefore}; soonest first.
+	 * {@code madeBefore}; soonest first. A guest copy still planned at its original's start is the same session: it
+	 * comes with the original's mentor, so it lands in the original's room, and is left out when the original is
+	 * face to face.
 	 */
 	@Query("""
-			select m.id as id, mentor.id as mentorId, m.scheduledAt as scheduledAt
+			select m.id as id, m.scheduledAt as scheduledAt,
+			case when sameSession.id is not null and originalMentor.id is not null then originalMentor.id
+			else mentor.id end as mentorId
 			from Meeting m join m.mentor mentor left join m.mentorshipRequest r
+			left join m.copyOf sameSession on sameSession.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED
+			and sameSession.scheduledAt = m.scheduledAt
+			left join sameSession.mentor originalMentor left join sameSession.mentorshipRequest originalRequest
 			where m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED
 			and m.scheduledAt > :now and m.createdAt <= :madeBefore
 			and (m.meetLink is null or m.meetLink = '') and m.place is null
 			and (r is null or r.meetingMode <> com.dps.teknokent.domain.MeetingMode.IN_PERSON)
+			and (sameSession is null or (sameSession.place is null and (originalRequest is null
+			or originalRequest.meetingMode <> com.dps.teknokent.domain.MeetingMode.IN_PERSON)))
 			order by m.scheduledAt, m.id
 			""")
 	List<MissingLink> findUpcomingWithoutLink(
