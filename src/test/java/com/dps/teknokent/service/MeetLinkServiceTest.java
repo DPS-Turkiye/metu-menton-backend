@@ -244,6 +244,25 @@ class MeetLinkServiceTest {
 	}
 
 	@Test
+	void anOriginalLinkedAfterItsCopyTakesTheCopysLink() {
+		// The original is still in its grace minute, so the copy is linked first, as when the two fall into
+		// different batches.
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+		made(original, NOW);
+
+		service(NOW).createMissingLinks();
+		assertThat(linkOf(copy)).isEqualTo(LINK);
+		assertThat(linkOf(original)).isNull();
+
+		service(NOW.plus(Duration.ofMinutes(2))).createMissingLinks();
+
+		assertThat(linkOf(original)).isEqualTo(LINK);
+		verify(google, times(1)).createMeeting();
+	}
+
+	@Test
 	void aGuestCopyTakesALinkTheMentorEnteredOnTheOriginalAfterTheInvite() {
 		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
 		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
