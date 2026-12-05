@@ -1,8 +1,11 @@
 package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
@@ -210,6 +213,24 @@ class MeetLinkServiceTest {
 	}
 
 	@Test
+	void aFailedRunDoesNotStopTheNextTick() throws Exception {
+		MeetLinkService failing = mock(MeetLinkService.class);
+		doThrow(new IllegalStateException("database away")).doNothing().when(failing).createMissingLinks();
+		MeetLinkScheduler scheduler = new MeetLinkScheduler(failing);
+
+		scheduler.createMissingLinks();
+		// Ticks until one starts after the failed run let go.
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (mockingDetails(failing).getInvocations().size() < 2 && System.nanoTime() < deadline) {
+			scheduler.createMissingLinks();
+			Thread.sleep(10);
+		}
+
+		verify(failing, atLeast(2)).createMissingLinks();
+		scheduler.stop();
+	}
+
+	@Test
 	void aGuestCopyTakesItsOriginalsLinkInsteadOfASecondRoom() {
 		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
 		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
@@ -220,6 +241,47 @@ class MeetLinkServiceTest {
 		assertThat(linkOf(original)).isEqualTo(LINK);
 		assertThat(linkOf(copy)).isEqualTo(LINK);
 		verify(google, times(1)).createMeeting();
+	}
+
+	@Test
+	void aGuestCopyTakesALinkTheMentorEnteredOnTheOriginalAfterTheInvite() {
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+		original.setMeetLink("https://meet.google.com/own-link");
+		meetingRepository.saveAndFlush(original);
+
+		service(NOW).createMissingLinks();
+
+		assertThat(linkOf(copy)).isEqualTo("https://meet.google.com/own-link");
+		verify(google, never()).createMeeting();
+	}
+
+	@Test
+	void aGuestCopyOfAMeetingMovedToAnotherTimeGetsALinkOfItsOwn() {
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, null);
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+		original.setScheduledAt(TOMORROW.plus(Duration.ofHours(2)));
+		original.setMeetLink("https://meet.google.com/moved");
+		meetingRepository.saveAndFlush(original);
+
+		service(NOW).createMissingLinks();
+
+		assertThat(linkOf(copy)).isEqualTo(LINK);
+		verify(google, times(1)).createMeeting();
+	}
+
+	@Test
+	void aGuestCopyOfAFaceToFaceMeetingGetsNoLink() {
+		Meeting original = meeting(team, TOMORROW, MeetingStatus.SCHEDULED, null, request(MeetingMode.IN_PERSON));
+		Meeting copy = meetingRepository.saveAndFlush(original.copyFor(otherTeam, user("Kerem Su", UserRole.MENTOR)));
+		made(copy, NOW.minus(Duration.ofHours(1)));
+
+		service(NOW).createMissingLinks();
+
+		assertThat(linkOf(copy)).isNull();
+		verify(google, never()).createMeeting();
 	}
 
 	@Test

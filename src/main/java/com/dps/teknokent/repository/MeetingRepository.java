@@ -111,28 +111,35 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	/**
 	 * Planned meetings with a mentor, neither asked for face to face nor given a place, made before
-	 * {@code madeBefore}; soonest first. A guest copy is left out while its original is planned: it takes the
-	 * original's link.
+	 * {@code madeBefore}; soonest first. A guest copy still planned at its original's start is the same session: it
+	 * comes with the original's mentor, so it lands in the original's room, and is left out when the original is
+	 * face to face.
 	 */
 	@Query("""
-			select m.id as id, mentor.id as mentorId, m.scheduledAt as scheduledAt
-			from Meeting m join m.mentor mentor left join m.mentorshipRequest r left join m.copyOf original
+			select m.id as id, m.scheduledAt as scheduledAt,
+			case when sameSession.id is not null and originalMentor.id is not null then originalMentor.id
+			else mentor.id end as mentorId
+			from Meeting m join m.mentor mentor left join m.mentorshipRequest r
+			left join m.copyOf sameSession on sameSession.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED
+			and sameSession.scheduledAt = m.scheduledAt
+			left join sameSession.mentor originalMentor left join sameSession.mentorshipRequest originalRequest
 			where m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED
-			and (original is null or original.status <> com.dps.teknokent.domain.MeetingStatus.SCHEDULED)
 			and m.scheduledAt > :now and m.createdAt <= :madeBefore
 			and (m.meetLink is null or m.meetLink = '') and m.place is null
 			and (r is null or r.meetingMode <> com.dps.teknokent.domain.MeetingMode.IN_PERSON)
+			and (sameSession is null or (sameSession.place is null and (originalRequest is null
+			or originalRequest.meetingMode <> com.dps.teknokent.domain.MeetingMode.IN_PERSON)))
 			order by m.scheduledAt, m.id
 			""")
 	List<MissingLink> findUpcomingWithoutLink(
 			@Param("now") Instant now, @Param("madeBefore") Instant madeBefore, Limit limit);
 
-	/** The meetings and their guest copies; never replaces a link someone entered meanwhile. */
+	/** Never replaces a link someone entered meanwhile. */
 	@Transactional
 	@Modifying
 	@Query("""
 			update Meeting m set m.meetLink = :link, m.updatedAt = :at
-			where (m.id in :ids or m.copyOf.id in :ids) and (m.meetLink is null or m.meetLink = '')
+			where m.id in :ids and (m.meetLink is null or m.meetLink = '')
 			and m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED""")
 	int setMissingLink(@Param("ids") Collection<UUID> ids, @Param("link") String link, @Param("at") Instant at);
 }
