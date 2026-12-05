@@ -1,6 +1,7 @@
 package com.dps.teknokent.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
 import com.dps.teknokent.dto.responses.MeetingAssistantShareResponse;
 import com.dps.teknokent.entity.AppUser;
@@ -62,6 +64,8 @@ public class PeerRecordingService {
 	/** Gives or takes back the caller's consent to record the session, and turns the bot on or off with it. */
 	@Transactional
 	public AppointmentResponse.Recording setConsent(UUID actorId, UUID meetingId, boolean consent) {
+		// Locked before it is read: the two people agreeing at once must each see the other's consent.
+		meetingRepository.findForUpdate(meetingId);
 		Session session = requireSession(actorId, meetingId);
 		Meeting meeting = session.meeting();
 		if (!settings.available()) {
@@ -70,6 +74,9 @@ public class PeerRecordingService {
 		if (!changeable(meeting, session.request())) {
 			throw new ConflictException(Texts.forRequest("error.peerRecordingClosed"));
 		}
+		if (consent && !withinHours(meeting)) {
+			throw new ConflictException(Texts.forRequest("error.peerRecordingOutsideHours"));
+		}
 		@Nullable
 		Instant agreedAt = consent ? clock.instant() : null;
 		if (session.asMentor()) {
@@ -77,7 +84,7 @@ public class PeerRecordingService {
 		} else {
 			meeting.setRecordConsentMenteeAt(agreedAt);
 		}
-		boolean bothAgreed = meeting.getRecordConsentMentorAt() != null && meeting.getRecordConsentMenteeAt() != null;
+		boolean bothAgreed = RecordingConsentGate.bothAgreed(meeting);
 		if (bothAgreed && !meeting.isTranscribeRequested()) {
 			meeting.setTranscribeRequested(true);
 			capacity.requireSlot(meeting);
@@ -106,7 +113,8 @@ public class PeerRecordingService {
 		boolean reportReady = share != null && stored(share.getReportS3Key(), share.getReport());
 		boolean recordable = settings.available() && online(meeting, request)
 				&& meeting.getStatus() == MeetingStatus.SCHEDULED;
-		if (!recordable && !transcriptReady && !reportReady) {
+		// Once both agreed it stays shown, so a session the bot missed can say so after it ends.
+		if (!recordable && !transcriptReady && !reportReady && !RecordingConsentGate.bothAgreed(meeting)) {
 			return null;
 		}
 		return recording(meeting, request, asMentor, transcriptReady, reportReady);
@@ -116,13 +124,33 @@ public class PeerRecordingService {
 			boolean transcriptReady, boolean reportReady) {
 		Instant mentor = meeting.getRecordConsentMentorAt();
 		Instant mentee = meeting.getRecordConsentMenteeAt();
+		boolean missed = RecordingConsentGate.bothAgreed(meeting) && !transcriptReady
+				&& clock.instant().isAfter(endsAt(meeting).plus(MISSED_AFTER));
 		return new AppointmentResponse.Recording(
 				settings.available() && changeable(meeting, request),
+				withinHours(meeting),
 				(asMentor ? mentor : mentee) != null,
 				(asMentor ? mentee : mentor) != null,
 				transcriptReady,
-				reportReady);
+				reportReady,
+				missed);
 	}
+
+	private boolean withinHours(Meeting meeting) {
+		return settings.withinHours(meeting.getScheduledAt(), durationMinutes(meeting));
+	}
+
+	private static Instant endsAt(Meeting meeting) {
+		return meeting.getScheduledAt().plus(Duration.ofMinutes(durationMinutes(meeting)));
+	}
+
+	private static int durationMinutes(Meeting meeting) {
+		Integer minutes = meeting.getDurationMinutes();
+		return minutes == null ? TranscriptBotConstants.DEFAULT_DURATION_MINUTES : minutes;
+	}
+
+	/** How long after a recorded session's end a missing transcript counts as the bot having missed it. */
+	static final Duration MISSED_AFTER = Duration.ofMinutes(30);
 
 	private record Session(Meeting meeting, MentorshipRequest request, boolean asMentor) {
 	}

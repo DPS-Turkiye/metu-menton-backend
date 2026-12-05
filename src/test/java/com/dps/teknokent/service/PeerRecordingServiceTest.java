@@ -3,6 +3,7 @@ package com.dps.teknokent.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -18,6 +19,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -33,7 +35,7 @@ import com.dps.teknokent.repository.MeetingRepository;
 
 class PeerRecordingServiceTest {
 
-	private static final Instant NOW = Instant.parse("2026-12-05T09:00:00Z");
+	private static final Instant NOW = Instant.parse("2026-12-07T09:00:00Z");
 	private static final MeetingProviderStatus PROVIDER = new MeetingProviderStatus("https://vexa.test", "key");
 
 	private final PeerMentoringService peerMentoring = mock(PeerMentoringService.class);
@@ -77,12 +79,12 @@ class PeerRecordingServiceTest {
 		PeerRecordingService service = service(true);
 
 		AppointmentResponse.Recording mine = service.setConsent(student.getId(), session.getId(), true);
-		assertThat(mine).isEqualTo(new AppointmentResponse.Recording(true, true, false, false, false));
+		assertThat(mine).isEqualTo(new AppointmentResponse.Recording(true, true, true, false, false, false, false));
 		assertThat(session.isTranscribeRequested()).isFalse();
 		verify(capacity, never()).requireSlot(session);
 
 		AppointmentResponse.Recording both = service.setConsent(mentor.getId(), session.getId(), true);
-		assertThat(both).isEqualTo(new AppointmentResponse.Recording(true, true, true, false, false));
+		assertThat(both).isEqualTo(new AppointmentResponse.Recording(true, true, true, true, false, false, false));
 		assertThat(session.isTranscribeRequested()).isTrue();
 		assertThat(session.getRecordConsentMentorAt()).isEqualTo(NOW);
 		verify(capacity).requireSlot(session);
@@ -177,7 +179,56 @@ class PeerRecordingServiceTest {
 
 		AppointmentResponse.Recording state = service(false).state(session, request, true, share);
 
-		assertThat(state).isEqualTo(new AppointmentResponse.Recording(false, true, true, true, false));
+		assertThat(state).isEqualTo(new AppointmentResponse.Recording(false, true, true, true, true, false, false));
+	}
+
+	@Test
+	void theTwoPeopleConsentInTurnUnderARowLock() {
+		service(true).setConsent(student.getId(), session.getId(), true);
+
+		InOrder order = inOrder(meetings, lookup);
+		order.verify(meetings).findForUpdate(session.getId());
+		order.verify(lookup).requireMeeting(session.getId());
+	}
+
+	@Test
+	void aSessionOutsideTheBotsHoursCannotBeAgreedToButConsentCanStillBeTakenBack() {
+		PeerRecordingService service = service(true);
+		service.setConsent(student.getId(), session.getId(), true);
+		// Tuesday 20:30 Istanbul for 45 minutes ends after 21:00.
+		session.setScheduledAt(Instant.parse("2026-12-08T17:30:00Z"));
+
+		assertThatThrownBy(() -> service.setConsent(mentor.getId(), session.getId(), true))
+				.isInstanceOf(ConflictException.class);
+		AppointmentResponse.Recording after = service.setConsent(student.getId(), session.getId(), false);
+
+		assertThat(after.withinHours()).isFalse();
+		assertThat(after.mine()).isFalse();
+		assertThat(session.isTranscribeRequested()).isFalse();
+	}
+
+	@Test
+	void anAgreedSessionThatEndedWithoutATranscriptSaysTheBotMissedIt() {
+		session.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(2)));
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(2)));
+		session.setTranscribeRequested(true);
+		session.setStatus(MeetingStatus.COMPLETED);
+		// Ended at 08:45, 15 minutes ago: not yet missed.
+		session.setScheduledAt(NOW.minus(Duration.ofMinutes(60)));
+		AppointmentResponse.Recording waiting = service(true).state(session, request, true, null);
+		assertThat(waiting).isNotNull();
+		assertThat(waiting.missed()).isFalse();
+
+		session.setScheduledAt(NOW.minus(Duration.ofMinutes(90)));
+		AppointmentResponse.Recording missed = service(true).state(session, request, true, null);
+		assertThat(missed).isNotNull();
+		assertThat(missed.missed()).isTrue();
+
+		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
+		share.setTranscript("[]");
+		AppointmentResponse.Recording recorded = service(true).state(session, request, true, share);
+		assertThat(recorded).isNotNull();
+		assertThat(recorded.missed()).isFalse();
 	}
 
 	private void assertClosed(PeerRecordingService service) {
@@ -186,7 +237,7 @@ class PeerRecordingServiceTest {
 	}
 
 	private PeerRecordingService service(boolean on) {
-		PeerRecordingSettings settings = new PeerRecordingSettings(on ? "true" : "", "true", PROVIDER, "");
+		PeerRecordingSettings settings = new PeerRecordingSettings(on ? "true" : "", "true", PROVIDER, "", "", "");
 		return new PeerRecordingService(peerMentoring, lookup, meetings, capacity, shares, settings,
 				Clock.fixed(NOW, ZoneOffset.UTC));
 	}

@@ -106,8 +106,8 @@ transport, chosen at start-up. A failed send is logged and never fails the reque
 |---|---|
 | `GOOGLE_MEET_ENABLED`, `GOOGLE_MEET_CREDENTIALS_JSON`, `GOOGLE_MEET_USER`, `GOOGLE_MEET_ACCESS_TYPE`, `GOOGLE_MEET_INTERVAL_MS` | `true` gives upcoming online meetings without a link a Google Meet link, made by the Workspace account `GOOGLE_MEET_USER`; face-to-face sessions are skipped. Off by default. |
 | `MEETING_PROVIDER_BASE_URL`, `MEETING_PROVIDER_API_KEY` | The meeting bot provider. Either blank: the transcript bot job does nothing. |
-| `PEER_RECORDING_ENABLED`, `PEER_RECORDING_RETENTION_DAYS` | ODTU: `true` lets the two people of an online peer session agree to record it (off by default; also needs the transcript bot and its provider). A recording's transcript and AI meeting report are deleted this many days after the session (90). |
-| `MEETING_TRANSCRIPT_BOT_ENABLED`, `MEETING_TRANSCRIPT_BOT_INTERVAL_MS`, `MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT` | The transcript bot job and how many bots may run at once. |
+| `PEER_RECORDING_ENABLED`, `PEER_RECORDING_RETENTION_DAYS`, `PEER_RECORDING_DAYS`, `PEER_RECORDING_HOURS` | ODTU: `true` lets the two people of an online peer session agree to record it (off by default; also needs the transcript bot and its provider). A recording's transcript and AI meeting report are deleted this many days after the session (90). Only a session that falls wholly inside the bot host's days and hours, Istanbul time, can be recorded (`MON-FRI`, `08:00-21:00`). At ODTU the bot joins, and a transcript is kept for, only a peer session both people agreed to record. |
+| `MEETING_TRANSCRIPT_BOT_ENABLED`, `MEETING_TRANSCRIPT_BOT_INTERVAL_MS`, `MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT` | The transcript bot job (off unless `true`) and how many bots may run at once (1). |
 | `REALTIME_TOKEN_SECRET`, `REALTIME_TOKEN_TTL_SECONDS`, `REALTIME_ALLOWED_ORIGINS` | WebSocket tokens and allowed origins. |
 | `REALTIME_DOCUMENT_TTL_HOURS`, `REALTIME_SEED_LOCK_SECONDS` | The live meeting note kept in Redis. |
 | `NOTIFICATION_REMINDERS_ENABLED`, `NOTIFICATION_REMINDERS_INTERVAL_MS` | The reminder job. |

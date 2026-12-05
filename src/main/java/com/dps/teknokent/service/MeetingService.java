@@ -272,6 +272,10 @@ public class MeetingService {
 		}
 		Meeting source = requireMeeting(meetingId);
 		requireMentorOrAdmin(source, actorId);
+		// A peer session is the two students' alone; a guest's copy would also carry its recording flag.
+		if (isPeerSession(source.getMentorshipRequest())) {
+			throw new ConflictException(Texts.forRequest("error.peerSessionNoGuests"));
+		}
 		if (isMeetingMentor(source, actorId)) {
 			requireMayInvite(source, actorId, request);
 		}
@@ -376,9 +380,9 @@ public class MeetingService {
 				meeting.setStatus(logRequest.status());
 			}
 			if (logRequest.meetLink() != null) {
-				meeting.setMeetLink(linkFor(request, logRequest.meetLink()));
+				setLink(meeting, request, logRequest.meetLink());
 			}
-			if (logRequest.transcribeRequested() != null) {
+			if (logRequest.transcribeRequested() != null && !isPeerSession(request)) {
 				meeting.setTranscribeRequested(Boolean.TRUE.equals(logRequest.transcribeRequested()));
 			}
 		}
@@ -425,10 +429,11 @@ public class MeetingService {
 			meeting.setStatus(request.status());
 		}
 		if (request.meetLink() != null) {
-			meeting.setMeetLink(linkFor(meeting.getMentorshipRequest(), request.meetLink()));
+			setLink(meeting, meeting.getMentorshipRequest(), request.meetLink());
 			copyBotDispatchIfSameLink(meeting);
 		}
-		if (request.transcribeRequested() != null) {
+		// A peer session's recording follows its two consents only; guardPeerSession refused any change above.
+		if (request.transcribeRequested() != null && !isPeerSession(meeting.getMentorshipRequest())) {
 			boolean wasRecorded = meeting.isTranscribeRequested();
 			meeting.setTranscribeRequested(Boolean.TRUE.equals(request.transcribeRequested()));
 			if (!wasRecorded) {
@@ -676,10 +681,28 @@ public class MeetingService {
 		return meetCode(link).map(MeetingUrlParser::canonicalUrl).orElse(link);
 	}
 
-	/** The Meet code in a link, also one typed without "https://". */
+	/**
+	 * A new link for a meeting. Both people agreed to record a peer session in the room the old link opens, so another
+	 * room needs their consent again.
+	 */
+	private static void setLink(Meeting meeting, @Nullable MentorshipRequest request, String meetLink) {
+		String before = meeting.getMeetLink();
+		String after = linkFor(request, meetLink);
+		meeting.setMeetLink(after);
+		if (isPeerSession(request) && before != null && !before.isBlank() && !before.equals(after)) {
+			meeting.setRecordConsentMentorAt(null);
+			meeting.setRecordConsentMenteeAt(null);
+			meeting.setTranscribeRequested(false);
+		}
+	}
+
+	/** The Meet code in a link or a bare code, also a link typed without "https://". */
 	private static Optional<MeetingUrlParser.Parsed> meetCode(String link) {
 		String trimmed = link.trim();
-		return MeetingUrlParser.tryParse(trimmed.contains("://") ? trimmed : "https://" + trimmed);
+		Optional<MeetingUrlParser.Parsed> parsed = MeetingUrlParser.tryParse(trimmed);
+		return parsed.isPresent() || trimmed.contains("://")
+				? parsed
+				: MeetingUrlParser.tryParse("https://" + trimmed);
 	}
 
 	private static boolean isPeerSession(@Nullable MentorshipRequest request) {

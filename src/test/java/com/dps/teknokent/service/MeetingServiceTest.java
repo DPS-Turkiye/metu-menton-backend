@@ -492,6 +492,54 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void anotherMeetRoomForAnAgreedPeerSessionAsksBothPeopleAgain() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		meeting.setRecordConsentMentorAt(Instant.now());
+		meeting.setRecordConsentMenteeAt(Instant.now());
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
+		UUID admin = admin();
+
+		// The same room, typed differently, keeps both consents.
+		meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "meet.google.com/abc-defg-hij", true));
+		assertThat(meeting.isTranscribeRequested()).isTrue();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNotNull();
+
+		// A bare code is a Meet link too, and another room needs both consents again.
+		MeetingResponse moved = meetingService.update(meetingId, admin,
+				new UpdateMeetingRequest(null, null, null, null, "xyz-abcd-efg", true));
+		assertThat(moved.meetLink()).isEqualTo("https://meet.google.com/xyz-abcd-efg");
+		assertThat(meeting.isTranscribeRequested()).isFalse();
+		assertThat(meeting.getRecordConsentMentorAt()).isNull();
+		assertThat(meeting.getRecordConsentMenteeAt()).isNull();
+	}
+
+	@Test
+	void aPeerSessionCannotHaveAGuest() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
+				"https://meet.google.com/abc-defg-hij", true);
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+		UUID admin = admin();
+
+		assertThatThrownBy(() -> meetingService.inviteGuest(meetingId, admin,
+				new InviteMeetingGuestRequest(UUID.randomUUID(), null)))
+				.isInstanceOf(ConflictException.class);
+		verify(meetingRepository, never()).save(any(Meeting.class));
+	}
+
+	@Test
 	void updateRejectsUnknownMeeting() {
 		UUID meetingId = UUID.randomUUID();
 		when(meetingRepository.findById(meetingId)).thenReturn(Optional.empty());

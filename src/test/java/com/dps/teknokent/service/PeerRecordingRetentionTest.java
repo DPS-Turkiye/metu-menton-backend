@@ -64,7 +64,8 @@ class PeerRecordingRetentionTest {
 	}
 
 	private PeerRecordingRetention retention(String days) {
-		PeerRecordingSettings settings = new PeerRecordingSettings("", "", new MeetingProviderStatus("", ""), days);
+		PeerRecordingSettings settings = new PeerRecordingSettings("", "", new MeetingProviderStatus("", ""), days, "",
+				"");
 		return new PeerRecordingRetention(shares, storage, settings, Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 

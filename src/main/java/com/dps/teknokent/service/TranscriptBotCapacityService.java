@@ -38,12 +38,12 @@ public class TranscriptBotCapacityService {
 	private static final Duration AD_HOC_WINDOW = Duration.ofHours(1);
 
 	private final MeetingRepository meetingRepository;
-	// Vexa refuses a 4th bot for one user, so 3 is the ceiling until more bot accounts are signed in.
+	// Vexa refuses a 4th bot for one user, so 3 is the ceiling; the ODTÜ bot host runs one, the default.
 	private final int capacity;
 
 	public TranscriptBotCapacityService(
 			MeetingRepository meetingRepository,
-			@Value("${meeting.transcript-bot.max-concurrent:3}") int capacity) {
+			@Value("${meeting.transcript-bot.max-concurrent:1}") int capacity) {
 		this.meetingRepository = meetingRepository;
 		this.capacity = capacity;
 	}

@@ -93,7 +93,7 @@ class PeerMentoringControllerTest {
 	void aParticipantGivesConsentToRecordTheirSessionAndReadsTheRecording() throws Exception {
 		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
 		when(peerRecordingService.setConsent(ACTOR, meeting, true))
-				.thenReturn(new AppointmentResponse.Recording(true, true, false, false, false));
+				.thenReturn(new AppointmentResponse.Recording(true, true, true, false, false, false, false));
 		when(peerRecordingService.recording(ACTOR, meeting))
 				.thenReturn(MeetingAssistantShareResponse.empty(meeting));
 		String consent = "/api/peer-mentoring/appointments/" + meeting + "/recording-consent";

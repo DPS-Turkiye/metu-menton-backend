@@ -68,11 +68,17 @@ class MeetingTranscriptBotWatchdogTest {
 	}
 
 	private MeetingTranscriptBotWatchdog watchdogWith(AiFeatures aiFeatures, Executor reportExecutor) {
+		return watchdogWith(aiFeatures, reportExecutor, "TEKNOKENT");
+	}
+
+	private MeetingTranscriptBotWatchdog watchdogWith(AiFeatures aiFeatures, Executor reportExecutor,
+			String edition) {
 		AssistantService assistantService = new AssistantService(providerClient, meetingReportService, null, null,
 				aiFeatures, meetingService);
+		RecordingConsentGate consentGate = new RecordingConsentGate(new EditionService(edition), meetingRepository);
 		return new MeetingTranscriptBotWatchdog(
 				meetingRepository, meetingService, assistantService, shareService, transcriptCleanupService,
-				aiFeatures, reportExecutor);
+				aiFeatures, consentGate, reportExecutor);
 	}
 
 	@Test
@@ -92,6 +98,45 @@ class MeetingTranscriptBotWatchdogTest {
 
 		verify(meetingService).markBotStopped("ddd-eeee-fff");
 		verify(shareService).storeGeneratedTranscript(other.getId(), List.of());
+	}
+
+	@Test
+	void atOdtuOnlyTheMeetingBothPeopleAgreedToRecordKeepsWhatTheBotHeard() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting agreed = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		agreed.setRecordConsentMentorAt(now.minus(1, ChronoUnit.DAYS));
+		agreed.setRecordConsentMenteeAt(now.minus(1, ChronoUnit.DAYS));
+		Meeting sameCode = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		sameCode.setId(UUID.randomUUID());
+		liveMeetings(agreed);
+		runningBots();
+		providerTranscript();
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(agreed.getId(), sameCode.getId()));
+		when(meetingRepository.findAllById(List.of(agreed.getId(), sameCode.getId())))
+				.thenReturn(List.of(agreed, sameCode));
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		watchdog.closeFinishedMeetings(now);
+
+		verify(shareService).storeGeneratedTranscript(eq(agreed.getId()), any());
+		verify(shareService).storeGeneratedReport(agreed.getId(), report());
+		verify(shareService, never()).storeGeneratedTranscript(eq(sameCode.getId()), any());
+		verify(shareService, never()).storeGeneratedReport(eq(sameCode.getId()), any());
+	}
+
+	@Test
+	void atOdtuAMeetingWithoutBothConsentsNeverAsksTheProviderForItsTranscript() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting flagged = meeting(now.minus(20, ChronoUnit.MINUTES), 60);
+		liveMeetings(flagged);
+		runningBots();
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(flagged.getId()));
+		when(meetingRepository.findAllById(List.of(flagged.getId()))).thenReturn(List.of(flagged));
+
+		watchdog.closeFinishedMeetings(now);
+
+		verify(providerClient, never()).getTranscript(any(), any());
+		verify(shareService, never()).storeGeneratedTranscript(any(), any());
 	}
 
 	@Test

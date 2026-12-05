@@ -37,6 +37,7 @@ public class MeetingTranscriptBotWatchdog {
 	private final MeetingAssistantShareService shareService;
 	private final TranscriptCleanupService transcriptCleanupService;
 	private final AiFeatures aiFeatures;
+	private final RecordingConsentGate consentGate;
 	private final Executor reportExecutor;
 	private final ConcurrentHashMap<String, Instant> emptySince = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, Boolean> sawHumans = new ConcurrentHashMap<>();
@@ -44,13 +45,14 @@ public class MeetingTranscriptBotWatchdog {
 	public MeetingTranscriptBotWatchdog(MeetingRepository meetingRepository, MeetingService meetingService,
 			AssistantService assistantService, MeetingAssistantShareService shareService,
 			TranscriptCleanupService transcriptCleanupService, AiFeatures aiFeatures,
-			@Qualifier("aiTaskExecutor") Executor reportExecutor) {
+			RecordingConsentGate consentGate, @Qualifier("aiTaskExecutor") Executor reportExecutor) {
 		this.meetingRepository = meetingRepository;
 		this.meetingService = meetingService;
 		this.assistantService = assistantService;
 		this.shareService = shareService;
 		this.transcriptCleanupService = transcriptCleanupService;
 		this.aiFeatures = aiFeatures;
+		this.consentGate = consentGate;
 		this.reportExecutor = reportExecutor;
 	}
 
@@ -201,7 +203,13 @@ public class MeetingTranscriptBotWatchdog {
 		sawHumans.remove(key);
 	}
 
-	private void storeTranscriptAndReport(List<UUID> meetingIds, String platform, String nativeMeetingId) {
+	private void storeTranscriptAndReport(List<UUID> stoppedIds, String platform, String nativeMeetingId) {
+		// Every meeting on the Meet code was closed, but only one both people agreed to record keeps what the bot
+		// heard.
+		List<UUID> meetingIds = consentGate.mayRecord(stoppedIds);
+		if (meetingIds.isEmpty()) {
+			return;
+		}
 		List<TranscriptSegmentResponse> segments = List.of();
 		try {
 			TranscriptResponse transcript = assistantService.getTranscript(platform, nativeMeetingId);

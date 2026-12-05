@@ -43,13 +43,18 @@ public record AppointmentResponse(
 
 	/**
 	 * A peer session's recording. {@code changeable}: the viewer may give or take back consent now (before the start,
-	 * until the bot joins). {@code mine} and {@code theirs}: who has agreed; the bot is sent only when both have.
+	 * until the bot joins). {@code withinHours}: the session falls inside the bot's hours, so it can be recorded at
+	 * all.
+	 * {@code mine} and {@code theirs}: who has agreed; the bot is sent only when both have. {@code missed}: both
+	 * agreed, the session is over and no transcript came, so the bot couldn't join or record it.
 	 */
 	public record Recording(
 			boolean changeable,
+			boolean withinHours,
 			boolean mine,
 			boolean theirs,
 			boolean transcriptReady,
-			boolean reportReady) {
+			boolean reportReady,
+			boolean missed) {
 	}
 }

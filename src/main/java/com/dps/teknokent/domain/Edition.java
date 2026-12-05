@@ -95,6 +95,14 @@ public enum Edition {
 		return aiOnByDefault.contains(feature);
 	}
 
+	/**
+	 * True where the transcript bot records only a peer session both people agreed to record (ODTÜ): no other
+	 * meeting gets a bot or a stored transcript there, whatever its recording flag says.
+	 */
+	public boolean recordsOnlyByConsent() {
+		return this == ODTU;
+	}
+
 	/** Path patterns only this edition serves; every other edition answers 404 for them. */
 	public List<String> ownPaths() {
 		return ownPaths;

@@ -204,6 +204,9 @@ app:
     enabled: ${PEER_RECORDING_ENABLED:false}
     # A recorded session's transcript and AI meeting report are deleted this many days after it.
     retention-days: ${PEER_RECORDING_RETENTION_DAYS:90}
+    # The bot's host runs only these days and hours (Istanbul time); only a session inside them can be recorded.
+    days: ${PEER_RECORDING_DAYS:MON-FRI}
+    hours: ${PEER_RECORDING_HOURS:08:00-21:00}
   office-hours:
     # Off ("coming soon") unless a deployment sets it: Office Hours endpoints then answer only the admin. The web's
     # OFFICE_HOURS_ENABLED must match.
@@ -250,9 +253,11 @@ meeting:
     base-url: ${MEETING_PROVIDER_BASE_URL:http://localhost}
     api-key: ${MEETING_PROVIDER_API_KEY:}
   transcript-bot:
-    enabled: ${MEETING_TRANSCRIPT_BOT_ENABLED:true}
+    # Off unless switched on: no bot joins anything until the provider is set up.
+    enabled: ${MEETING_TRANSCRIPT_BOT_ENABLED:false}
     interval-ms: ${MEETING_TRANSCRIPT_BOT_INTERVAL_MS:30000}
-    max-concurrent: ${MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT:3}
+    # One bot at a time: the ODTÜ bot host runs a single one.
+    max-concurrent: ${MEETING_TRANSCRIPT_BOT_MAX_CONCURRENT:1}
 
 ---
 # Local development: the frontend on localhost. Only localhost: a page opened on 127.0.0.1 is another site than

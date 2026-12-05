@@ -74,6 +74,15 @@ class MeetingAssistantSharePeerRecordingTest {
 				.extracting(MeetingAssistantShare::getId).containsExactlyInAnyOrder(a.getId(), b.getId());
 	}
 
+	@Test
+	void locksAMeetingRowToChangeItsConsent() {
+		Meeting session = meeting(NOW, true, false);
+
+		assertThat(meetingRepository.findForUpdate(session.getId())).get().extracting(Meeting::getId)
+				.isEqualTo(session.getId());
+		assertThat(meetingRepository.findForUpdate(UUID.randomUUID())).isEmpty();
+	}
+
 	private Meeting meeting(Instant at, boolean mentorAgreed, boolean menteeAgreed) {
 		Meeting meeting = new Meeting();
 		meeting.setOrganization(team);
