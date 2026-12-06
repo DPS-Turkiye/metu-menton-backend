@@ -43,9 +43,12 @@ public class GoogleMeetConfig {
 			@Value("${app.google-meet.oauth.client-secret:}") String clientSecret,
 			@Value("${app.google-meet.oauth.refresh-token:}") String refreshToken,
 			JsonMapper jsonMapper) {
-		GoogleCredentials credentials = refreshToken.isBlank()
-				? credentials(credentialsJson, user)
-				: userCredentials(clientId, clientSecret, refreshToken);
+		// Any OAuth value set means OAuth was meant: a missing one is an error naming the OAuth keys, not a silent
+		// fall back to the service account.
+		boolean oauth = !(clientId.isBlank() && clientSecret.isBlank() && refreshToken.isBlank());
+		GoogleCredentials credentials = oauth
+				? userCredentials(clientId, clientSecret, refreshToken)
+				: credentials(credentialsJson, user);
 		JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
 				.connectTimeout(Duration.ofSeconds(5))
 				.build());

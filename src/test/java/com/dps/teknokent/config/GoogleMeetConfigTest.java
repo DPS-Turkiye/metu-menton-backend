@@ -65,6 +65,24 @@ class GoogleMeetConfigTest {
 	}
 
 	@Test
+	void aPartialOAuthConfigFailsOnTheOAuthKeysInsteadOfFallingBackToTheServiceAccount() {
+		runner.withPropertyValues(
+				"app.google-meet.enabled=true",
+				"app.google-meet.base-url=https://meet.example.invalid",
+				"app.google-meet.credentials-json=",
+				"app.google-meet.user=",
+				"app.google-meet.access-type=OPEN",
+				"app.google-meet.oauth.client-id=client-id",
+				"app.google-meet.oauth.client-secret=client-secret",
+				"app.google-meet.oauth.refresh-token=")
+				.run(context -> assertThat(context).getFailure()
+						.rootCause()
+						.isInstanceOf(IllegalStateException.class)
+						.hasMessageContaining("GOOGLE_MEET_OAUTH_REFRESH_TOKEN")
+						.hasMessageNotContaining("GOOGLE_MEET_CREDENTIALS_JSON"));
+	}
+
+	@Test
 	void aBrokenKeyIsReportedWithoutItsContents() {
 		assertThatThrownBy(
 				() -> GoogleMeetConfig.credentials("{\"private_key\":\"do-not-show\"}", "meet@example.invalid"))

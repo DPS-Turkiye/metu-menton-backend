@@ -4,6 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -25,10 +26,13 @@ public class MeetingProviderClient {
 
 	private final RestClient client;
 	private final JsonMapper jsonMapper;
+	private final String botLanguage;
 
-	public MeetingProviderClient(RestClient meetingProviderRestClient, JsonMapper jsonMapper) {
+	public MeetingProviderClient(RestClient meetingProviderRestClient, JsonMapper jsonMapper,
+			@Value("${meeting.provider.bot-language:tr}") String botLanguage) {
 		this.client = meetingProviderRestClient;
 		this.jsonMapper = jsonMapper;
+		this.botLanguage = botLanguage.trim();
 	}
 
 	/** What the provider answered, or null when it answered with an empty body. */
@@ -38,6 +42,12 @@ public class MeetingProviderClient {
 		payload.put("native_meeting_id", nativeId);
 		payload.put("meeting_url", meetingUrl);
 		payload.put("bot_name", ProviderMeetingPresence.BOT_NAME);
+		// Only the transcript is wanted: the provider keeps no audio or video of the meeting.
+		payload.put("recording_enabled", false);
+		// Blank lets the provider detect the language itself.
+		if (!botLanguage.isEmpty()) {
+			payload.put("language", botLanguage);
+		}
 		Map<String, Object> automaticLeave = new LinkedHashMap<>();
 		automaticLeave.put("max_wait_for_admission", TranscriptBotConstants.MAX_WAIT_FOR_ADMISSION_MS);
 		automaticLeave.put("max_time_left_alone", TranscriptBotConstants.MAX_TIME_LEFT_ALONE_MS);
