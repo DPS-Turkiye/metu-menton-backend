@@ -258,6 +258,8 @@ meeting:
     # transcript bot job does nothing (MeetingProviderStatus).
     base-url: ${MEETING_PROVIDER_BASE_URL:http://localhost}
     api-key: ${MEETING_PROVIDER_API_KEY:}
+    # The language the bot transcribes in; blank lets the provider detect it.
+    bot-language: ${MEETING_PROVIDER_BOT_LANGUAGE:tr}
   transcript-bot:
     # Off unless switched on: no bot joins anything until the provider is set up.
     enabled: ${MEETING_TRANSCRIPT_BOT_ENABLED:false}

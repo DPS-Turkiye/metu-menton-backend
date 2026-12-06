@@ -85,14 +85,14 @@ class PeerRecordingServiceTest {
 		AppointmentResponse.Recording mine = service.setConsent(student.getId(), session.getId(), true);
 		assertThat(mine).isEqualTo(
 				new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false, false,
-						false, false, false));
+						false, false, false, false, false));
 		assertThat(session.isTranscribeRequested()).isFalse();
 		verify(capacity, never()).requireSlot(session);
 
 		AppointmentResponse.Recording both = service.setConsent(mentor.getId(), session.getId(), true);
 		assertThat(both).isEqualTo(
 				new AppointmentResponse.Recording(true, true, false, true, true, false, false, false, false, false,
-						false, false, false));
+						false, false, false, false, false));
 		assertThat(session.isTranscribeRequested()).isTrue();
 		assertThat(session.getRecordConsentMentorAt()).isEqualTo(NOW);
 		verify(capacity).requireSlot(session);
@@ -192,7 +192,7 @@ class PeerRecordingServiceTest {
 
 		assertThat(state).isEqualTo(
 				new AppointmentResponse.Recording(false, true, false, true, true, true, false, false, false, false,
-						false, false, false));
+						false, false, false, false, false));
 	}
 
 	@Test
@@ -248,6 +248,36 @@ class PeerRecordingServiceTest {
 		AppointmentResponse.Recording recorded = service(true).state(session, request, true, share);
 		assertThat(recorded).isNotNull();
 		assertThat(recorded.missed()).isFalse();
+	}
+
+	@Test
+	void aTranscriptStillBeingAskedForOrGivenUpOnSaysSoInsteadOfMissed() {
+		session.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(1)));
+		session.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(1)));
+		session.setStatus(MeetingStatus.COMPLETED);
+		session.setScheduledAt(NOW.minus(Duration.ofHours(3)));
+		session.setTranscriptRetryAt(NOW.plus(Duration.ofMinutes(8)));
+
+		AppointmentResponse.Recording retrying = service(true).state(session, request, true, null);
+		assertThat(retrying).isNotNull();
+		assertThat(retrying.transcriptRetrying()).isTrue();
+		assertThat(retrying.transcriptFailed()).isFalse();
+		assertThat(retrying.missed()).isFalse();
+
+		session.setTranscriptRetryAt(null);
+		session.setTranscriptFailedAt(NOW.minus(Duration.ofMinutes(5)));
+		AppointmentResponse.Recording failed = service(true).state(session, request, true, null);
+		assertThat(failed).isNotNull();
+		assertThat(failed.transcriptFailed()).isTrue();
+		assertThat(failed.transcriptRetrying()).isFalse();
+		assertThat(failed.missed()).isFalse();
+
+		// A transcript that came after all wins over an old failure.
+		MeetingAssistantShare share = MeetingAssistantShare.emptyFor(session);
+		share.setTranscript("[]");
+		AppointmentResponse.Recording recorded = service(true).state(session, request, true, share);
+		assertThat(recorded).isNotNull();
+		assertThat(recorded.transcriptFailed()).isFalse();
 	}
 
 	@Test

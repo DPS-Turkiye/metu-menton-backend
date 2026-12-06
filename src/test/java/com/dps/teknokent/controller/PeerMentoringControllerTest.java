@@ -100,7 +100,7 @@ class PeerMentoringControllerTest {
 		when(peerRecordingService.setConsent(ACTOR, meeting, true))
 				.thenReturn(
 						new AppointmentResponse.Recording(true, true, false, true, false, false, false, false, false,
-								false, false, false, false));
+								false, false, false, false, false, false));
 		when(peerRecordingService.recording(ACTOR, meeting))
 				.thenReturn(MeetingAssistantShareResponse.empty(meeting));
 		String consent = "/api/peer-mentoring/appointments/" + meeting + "/recording-consent";
@@ -166,9 +166,9 @@ class PeerMentoringControllerTest {
 	void aParticipantStopsAndDeletesTheirSessionsRecording() throws Exception {
 		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000e2");
 		when(peerRecordingService.stop(ACTOR, meeting)).thenReturn(new AppointmentResponse.Recording(
-				false, true, false, true, true, false, false, false, false, false, true, true, false));
+				false, true, false, true, true, false, false, false, false, false, true, true, false, false, false));
 		when(peerRecordingService.delete(ACTOR, meeting)).thenReturn(new AppointmentResponse.Recording(
-				false, true, false, true, true, false, false, false, false, false, true, false, true));
+				false, true, false, true, true, false, false, false, false, false, true, false, true, false, false));
 		String recording = "/api/peer-mentoring/appointments/" + meeting + "/recording";
 
 		mockMvc.perform(post(recording + "/stop")).andExpect(status().isUnauthorized());

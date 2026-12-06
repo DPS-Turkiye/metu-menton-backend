@@ -191,6 +191,18 @@ public class Meeting {
 	@Column(name = "recording_deleted_at")
 	private Instant recordingDeletedAt;
 
+	/** When the transcript is asked for again after the provider could not hand it over; null when none waits. */
+	@Column(name = "transcript_retry_at")
+	private Instant transcriptRetryAt;
+
+	/** How many times asking for the transcript failed so far. */
+	@Column(name = "transcript_attempts", nullable = false)
+	private int transcriptAttempts;
+
+	/** When asking for the transcript was given up, about five days after the session. */
+	@Column(name = "transcript_failed_at")
+	private Instant transcriptFailedAt;
+
 	@Column(name = "reminder_sent_at")
 	private Instant reminderSentAt;
 
