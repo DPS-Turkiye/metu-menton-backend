@@ -610,26 +610,36 @@ class MeetingTranscriptBotWatchdogTest {
 	}
 
 	@Test
-	void aDueTryWhoseLinkIsGoneAsksNothing() {
+	void aDueTryWhoseLinkIsGoneIsGivenUpWithoutAskingTheProvider() {
 		when(fetchRetry.takeDue(now)).thenReturn(List.of(new TranscriptFetchRetry.Due(meetingId, null)));
 
 		assertThat(watchdog.retryDueTranscripts(now)).isEqualTo(1);
 
 		verify(providerClient, never()).getTranscript(any(), any());
-		verify(fetchRetry, never()).failed(any(), any());
+		verify(fetchRetry).giveUp(List.of(meetingId), now);
 	}
 
 	@Test
-	void dueTriesTheExecutorCannotTakeArePutBackForTheNextTick() {
+	void dueTriesTheExecutorCannotTakeAreLeftToTheirLeaseAndTheOthersStillRun() {
+		UUID otherId = UUID.randomUUID();
+		List<Runnable> ran = new ArrayList<>();
 		watchdog = watchdogWith(TestAiFeatures.allOn(), task -> {
-			throw new RejectedExecutionException("full");
+			if (ran.isEmpty()) {
+				ran.add(task);
+				throw new RejectedExecutionException("full");
+			}
+			task.run();
 		});
 		when(fetchRetry.takeDue(now)).thenReturn(List.of(
-				new TranscriptFetchRetry.Due(meetingId, "https://meet.google.com/aaa-bbbb-ccc")));
+				new TranscriptFetchRetry.Due(meetingId, "https://meet.google.com/zzz-zzzz-zzz"),
+				new TranscriptFetchRetry.Due(otherId, "https://meet.google.com/aaa-bbbb-ccc")));
+		providerTranscript();
+		when(meetingReportService.generate(any())).thenReturn(report());
 
 		watchdog.retryDueTranscripts(now);
 
-		verify(fetchRetry).failed(List.of(meetingId), now);
+		verify(fetchRetry, never()).failed(eq(List.of(meetingId)), any());
+		verify(shareService).storeGeneratedTranscript(eq(otherId), any());
 	}
 
 	private void liveMeetings(Meeting... meetings) {

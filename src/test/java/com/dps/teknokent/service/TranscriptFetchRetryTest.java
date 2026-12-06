@@ -76,7 +76,7 @@ class TranscriptFetchRetryTest {
 	}
 
 	@Test
-	void takingTheDueTriesClearsThemSoTheNextTickDoesNotStartThemAgain() {
+	void takingTheDueTriesLeasesThemSoTheNextTickDoesNotStartThemAgainButALostOneComesBack() {
 		Meeting meeting = meeting();
 		meeting.setMeetLink("https://meet.google.com/aaa-bbbb-ccc");
 		Instant now = HELD.plus(Duration.ofHours(3));
@@ -87,7 +87,20 @@ class TranscriptFetchRetryTest {
 
 		assertThat(due).containsExactly(
 				new TranscriptFetchRetry.Due(meeting.getId(), "https://meet.google.com/aaa-bbbb-ccc"));
+		assertThat(meeting.getTranscriptRetryAt()).isEqualTo(now.plus(TranscriptFetchRetry.LEASE));
+	}
+
+	@Test
+	void givingUpStopsTheTriesAsFailed() {
+		Meeting meeting = meeting();
+		meeting.setTranscriptRetryAt(HELD.plus(Duration.ofHours(1)));
+		when(meetingRepository.findAllForUpdate(List.of(meeting.getId()))).thenReturn(List.of(meeting));
+		Instant now = HELD.plus(Duration.ofHours(2));
+
+		retry().giveUp(List.of(meeting.getId()), now);
+
 		assertThat(meeting.getTranscriptRetryAt()).isNull();
+		assertThat(meeting.getTranscriptFailedAt()).isEqualTo(now);
 	}
 
 	private TranscriptFetchRetry retry() {

@@ -29,6 +29,11 @@ public class TranscriptFetchRetry {
 	static final Duration FIRST_WAIT = Duration.ofMinutes(1);
 	static final Duration LONGEST_WAIT = Duration.ofHours(12);
 	static final Duration GIVE_UP_AFTER = Duration.ofDays(5);
+	/**
+	 * How long a try that was taken may run before it counts as lost (the app restarted, or the try broke before it
+	 * could say how it went) and is taken again.
+	 */
+	static final Duration LEASE = Duration.ofMinutes(10);
 
 	/** A transcript due to be asked for again: the meeting and the Meet link its bot was in. */
 	public record Due(UUID meetingId, @Nullable String meetLink) {
@@ -64,17 +69,27 @@ public class TranscriptFetchRetry {
 	}
 
 	/**
-	 * The tries due now, taken off the queue so the next tick does not start them a second time while they run; a try
-	 * that fails again is put back by {@link #failed}.
+	 * The tries due now. Each is moved {@link #LEASE} ahead rather than taken off the queue, so the next tick does not
+	 * start it again while it runs, a try that is lost comes back by itself, and the session keeps saying the
+	 * transcript is on its way. {@link #failed} or {@link #done} then replaces the lease.
 	 */
 	@Transactional
 	public List<Due> takeDue(Instant now) {
 		return meetingRepository.findTranscriptRetriesDue(now).stream()
 				.map(meeting -> {
-					meeting.setTranscriptRetryAt(null);
+					meeting.setTranscriptRetryAt(now.plus(LEASE));
 					return new Due(meeting.getId(), meeting.getMeetLink());
 				})
 				.toList();
+	}
+
+	/** There is nothing left to ask with (the session's link was removed): the tries stop as failed. */
+	@Transactional
+	public void giveUp(Collection<UUID> meetingIds, Instant now) {
+		for (Meeting meeting : meetingRepository.findAllForUpdate(meetingIds)) {
+			meeting.setTranscriptRetryAt(null);
+			meeting.setTranscriptFailedAt(now);
+		}
 	}
 
 	/** 1, 2, 4 … minutes, at most {@link #LONGEST_WAIT}. */

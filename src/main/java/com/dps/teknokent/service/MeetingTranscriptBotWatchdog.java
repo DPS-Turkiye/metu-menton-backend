@@ -103,20 +103,27 @@ public class MeetingTranscriptBotWatchdog {
 			return 0;
 		}
 		Map<MeetingUrlParser.Parsed, List<UUID>> byRoom = new LinkedHashMap<>();
+		List<UUID> noLink = new ArrayList<>();
 		for (TranscriptFetchRetry.Due item : due) {
 			String link = item.meetLink();
 			Optional<MeetingUrlParser.Parsed> parsed = link == null || link.isBlank()
 					? Optional.empty()
 					: MeetingUrlParser.tryParse(link.trim());
-			// A link removed since the bot left leaves nothing to ask for.
-			parsed.ifPresent(room -> byRoom.computeIfAbsent(room, key -> new ArrayList<>()).add(item.meetingId()));
+			parsed.ifPresentOrElse(
+					room -> byRoom.computeIfAbsent(room, key -> new ArrayList<>()).add(item.meetingId()),
+					() -> noLink.add(item.meetingId()));
+		}
+		if (!noLink.isEmpty()) {
+			// A link removed since the bot left leaves nothing to ask with.
+			recordTry(() -> fetchRetry.giveUp(noLink, now), "a session without a link");
 		}
 		byRoom.forEach((room, ids) -> {
 			try {
 				reportExecutor.execute(() -> storeTranscriptAndReport(ids, room.platform(), room.nativeMeetingId()));
 			} catch (RuntimeException rejected) {
-				// The executor is full: put them back for the next tick rather than lose them.
-				fetchRetry.failed(ids, now);
+				// Their lease runs out and the next tick takes them again.
+				log.warn("Could not start asking again for the transcript of {}: {}", room.nativeMeetingId(),
+						rejected.getMessage());
 			}
 		});
 		return due.size();
