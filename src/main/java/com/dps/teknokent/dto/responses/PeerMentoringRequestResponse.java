@@ -33,7 +33,7 @@ public record PeerMentoringRequestResponse(
 	public record Person(UUID userId, String fullName, @Nullable String department) {
 	}
 
-	/** {@code byUserId} is null when the person who cancelled has since been deleted. */
+	/** {@code byUserId} is null only if that account row is gone; an erased account keeps its id. */
 	public record Cancellation(@Nullable UUID byUserId, Instant at, @Nullable String reason) {
 	}
 }

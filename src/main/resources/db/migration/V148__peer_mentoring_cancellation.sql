@@ -1,5 +1,5 @@
 -- Either student may end an accepted peer mentoring (CANCELLED); who did it, when and their optional reason stay on
--- the request for the coordinator's history. Additive: older code never writes CANCELLED.
+-- the request. Additive: older code never writes CANCELLED.
 ALTER TABLE mentorship_request DROP CONSTRAINT chk_mentorship_request_status;
 ALTER TABLE mentorship_request ADD CONSTRAINT chk_mentorship_request_status
     CHECK (status IN (

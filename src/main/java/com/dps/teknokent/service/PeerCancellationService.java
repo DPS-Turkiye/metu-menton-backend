@@ -15,6 +15,7 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
@@ -70,18 +71,19 @@ public class PeerCancellationService {
 	@Transactional
 	public PeerMentoringRequestResponse cancelMentoring(UUID actorId, UUID requestId, @Nullable String reason) {
 		AppUser student = peerMentoringService.requireStudent(actorId);
-		// The mentor's row first, as booking does: a session booked at the same moment is either cancelled here or
-		// refused there, never left on an ended mentoring.
-		holds.lock(requests.findMentorIdById(requestId)
-				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId)));
-		MentorshipRequest request = requests.findForUpdate(requestId)
-				.filter(found -> isPeerParty(found, student))
+		// Checked before any lock, so nobody outside the pair can hold the mentor's row.
+		MentorshipRequestRepository.Parties parties = requests.findPartiesById(requestId)
+				.filter(found -> isPeerParty(found.getSupportArea(), found.getMentorId(), found.getRequesterId(),
+						student))
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
-		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
-			throw new InvalidRequestException(Texts.forRequest("error.peerMentoringNotActive"));
-		}
+		requireAccepted(parties.getStatus());
+		// The mentor's row first, as booking a first session does, so that booking sees this cancel once it commits.
+		holds.lock(parties.getMentorId());
+		MentorshipRequest request = requests.findForUpdate(requestId)
+				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
+		requireAccepted(request.getStatus());
 		Instant now = clock.instant();
-		request.cancel(student, TextUtils.nullToEmpty(reason), now);
+		request.cancel(student, TextUtils.nullToEmpty(oneLine(reason)), now);
 		MentorshipRequest saved = requests.saveAndFlush(request);
 		List<Meeting> upcoming = meetings.findAllByMentorshipRequestIdForUpdate(requestId).stream()
 				.filter(meeting -> isUpcoming(meeting, now))
@@ -105,7 +107,8 @@ public class PeerCancellationService {
 		Meeting meeting = meetings.findForUpdate(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		MentorshipRequest request = meeting.getMentorshipRequest();
-		if (request == null || !isPeerParty(request, student)) {
+		if (request == null || !isPeerParty(request.getSupportArea(), request.getMentor().getId(),
+				request.getRequester().getId(), student)) {
 			throw new ResourceNotFoundException("Meeting not found: " + meetingId);
 		}
 		if (!isUpcoming(meeting, clock.instant())) {
@@ -118,7 +121,7 @@ public class PeerCancellationService {
 		tell(other, Texts.get(other, "notification.peerSessionCancelled.title"),
 				Texts.get(other, "notification.peerSessionCancelled.body", student.getFullName(),
 						MeetingSlotTimes.formatForPeople(meeting.getScheduledAt(), other.getPreferredLanguage())),
-				TextUtils.normalizeOptional(reason));
+				oneLine(reason));
 	}
 
 	/**
@@ -131,6 +134,10 @@ public class PeerCancellationService {
 	}
 
 	private void tell(AppUser recipient, String title, String body, @Nullable String reason) {
+		// An erased account keeps its requests; it gets no notice and no mail at its placeholder address.
+		if (recipient.getStatus() != UserAccountStatus.APPROVED) {
+			return;
+		}
 		String text = reason == null
 				? body
 				: body + " " + Texts.get(recipient, "notification.peerCancelled.reason", reason);
@@ -143,11 +150,22 @@ public class PeerCancellationService {
 		return meeting.getStatus() == MeetingStatus.SCHEDULED && meeting.getScheduledAt().isAfter(now);
 	}
 
+	private static void requireAccepted(MentorshipRequestStatus status) {
+		if (status != MentorshipRequestStatus.ACCEPTED) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerMentoringNotActive"));
+		}
+	}
+
+	/** The reason goes into a notification and a mail, so it may not lay out lines of its own there. */
+	private static @Nullable String oneLine(@Nullable String reason) {
+		String trimmed = TextUtils.normalizeOptional(reason);
+		return trimmed == null ? null : trimmed.replaceAll("\\s+", " ");
+	}
+
 	/** A peer request the student sent or received; anything else is treated as not there. */
-	private static boolean isPeerParty(MentorshipRequest request, AppUser student) {
-		return PeerTopicCategory.fromText(request.getSupportArea()) != null
-				&& (request.getMentor().getId().equals(student.getId())
-						|| request.getRequester().getId().equals(student.getId()));
+	private static boolean isPeerParty(String supportArea, UUID mentorId, UUID requesterId, AppUser student) {
+		return PeerTopicCategory.fromText(supportArea) != null
+				&& (mentorId.equals(student.getId()) || requesterId.equals(student.getId()));
 	}
 
 	private static AppUser otherOf(MentorshipRequest request, AppUser student) {

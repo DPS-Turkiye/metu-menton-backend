@@ -28,6 +28,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MentorshipRequest;
@@ -69,7 +70,7 @@ class PeerCancellationServiceTest {
 		request.setMentor(mentor);
 		request.setSupportArea("CAREER_INTERNSHIP");
 		request.setStatus(MentorshipRequestStatus.ACCEPTED);
-		when(requests.findMentorIdById(request.getId())).thenReturn(Optional.of(mentor.getId()));
+		when(requests.findPartiesById(request.getId())).thenAnswer(call -> Optional.of(partiesOf(request)));
 		when(requests.findForUpdate(request.getId())).thenReturn(Optional.of(request));
 		when(requests.saveAndFlush(request)).thenReturn(request);
 		when(mail.link(anyString())).thenAnswer(call -> "https://hocam.test" + call.getArgument(0));
@@ -154,10 +155,45 @@ class PeerCancellationServiceTest {
 		assertThatThrownBy(() -> service.cancelMentoring(mentee.getId(), request.getId(), null))
 				.isInstanceOf(ResourceNotFoundException.class);
 		UUID missing = UUID.randomUUID();
-		when(requests.findMentorIdById(missing)).thenReturn(Optional.empty());
+		when(requests.findPartiesById(missing)).thenReturn(Optional.empty());
 		assertThatThrownBy(() -> service.cancelMentoring(mentee.getId(), missing, null))
 				.isInstanceOf(ResourceNotFoundException.class);
 		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.ACCEPTED);
+		// Nobody outside the pair gets to hold the mentor's row, even for a moment.
+		verify(holds, never()).lock(any());
+	}
+
+	@Test
+	void anErasedStudentIsToldNothing() {
+		mentor.setStatus(UserAccountStatus.DELETED);
+		when(meetings.findAllByMentorshipRequestIdForUpdate(request.getId())).thenReturn(List.of());
+
+		service.cancelMentoring(mentee.getId(), request.getId(), null);
+
+		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.CANCELLED);
+		verify(notifications, never()).create(any(), any(), anyString(), anyString(), anyString());
+		verify(mail, never()).sendAfterCommit(anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void aReasonCannotLayOutLinesOfItsOwnInTheMail() {
+		when(meetings.findAllByMentorshipRequestIdForUpdate(request.getId())).thenReturn(List.of());
+
+		service.cancelMentoring(mentee.getId(), request.getId(), "Teşekkürler\n\n\nGiriş: kötü.örnek  ");
+
+		assertThat(request.getCancelReason()).isEqualTo("Teşekkürler Giriş: kötü.örnek");
+	}
+
+	@Test
+	void endingTheMentoringSendsOutABotAlreadyWaitingForTheNextSession() {
+		Meeting soon = session(NOW.plus(Duration.ofMinutes(3)), MeetingStatus.SCHEDULED);
+		withBotInRoom(soon);
+		when(meetings.findAllByMentorshipRequestIdForUpdate(request.getId())).thenReturn(List.of(soon));
+
+		service.cancelMentoring(mentor.getId(), request.getId(), null);
+
+		assertThat(soon.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		verify(events).publishEvent(new PeerBotRecall.Recalled(soon.getId(), soon.getMeetLink(), false));
 	}
 
 	@Test
@@ -214,11 +250,7 @@ class PeerCancellationServiceTest {
 	@Test
 	void aBotAlreadyWaitingInTheRoomIsSentOutAndKeepsNothing() {
 		Meeting soon = session(NOW.plus(Duration.ofMinutes(3)), MeetingStatus.SCHEDULED);
-		soon.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(1)));
-		soon.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(1)));
-		soon.setTranscribeRequested(true);
-		soon.setBotDispatchedAt(NOW.minus(Duration.ofMinutes(1)));
-		soon.setMeetLink("https://meet.google.com/abc-defg-hij");
+		withBotInRoom(soon);
 		when(meetings.findForUpdate(soon.getId())).thenReturn(Optional.of(soon));
 
 		service.cancelSession(mentee.getId(), soon.getId(), null);
@@ -226,6 +258,39 @@ class PeerCancellationServiceTest {
 		assertThat(soon.getRecordingStoppedAt()).isNotNull();
 		assertThat(soon.getRecordingDeletedAt()).isNotNull();
 		verify(events).publishEvent(new PeerBotRecall.Recalled(soon.getId(), soon.getMeetLink(), false));
+	}
+
+	private static void withBotInRoom(Meeting meeting) {
+		meeting.setRecordConsentMentorAt(NOW.minus(Duration.ofDays(1)));
+		meeting.setRecordConsentMenteeAt(NOW.minus(Duration.ofDays(1)));
+		meeting.setTranscribeRequested(true);
+		meeting.setBotDispatchedAt(NOW.minus(Duration.ofMinutes(1)));
+		meeting.setMeetLink("https://meet.google.com/abc-defg-hij");
+	}
+
+	/** The projection as the database would give it now, so a test may change the request first. */
+	private static MentorshipRequestRepository.Parties partiesOf(MentorshipRequest request) {
+		return new MentorshipRequestRepository.Parties() {
+			@Override
+			public UUID getMentorId() {
+				return request.getMentor().getId();
+			}
+
+			@Override
+			public UUID getRequesterId() {
+				return request.getRequester().getId();
+			}
+
+			@Override
+			public String getSupportArea() {
+				return request.getSupportArea();
+			}
+
+			@Override
+			public MentorshipRequestStatus getStatus() {
+				return request.getStatus();
+			}
+		};
 	}
 
 	private Meeting session(Instant startsAt, MeetingStatus status) {

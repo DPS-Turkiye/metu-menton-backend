@@ -82,7 +82,8 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Modifying
 	@Query("""
 			update Meeting m set m.botDispatchedAt = :at, m.updatedAt = :at
-			where m.id in :ids and m.botDispatchedAt is null""")
+			where m.id in :ids and m.botDispatchedAt is null
+			and m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED""")
 	int markBotDispatched(@Param("ids") Collection<UUID> ids, @Param("at") Instant at);
 
 	@Transactional

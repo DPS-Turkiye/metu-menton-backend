@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -131,6 +132,12 @@ class MentorshipRequestServiceTest {
 
 	@InjectMocks
 	private MentorshipRequestService mentorshipRequestService;
+
+	@BeforeEach
+	void requestStillAcceptedUnderTheLock() {
+		lenient().when(mentorshipRequestRepository.findStatusById(REQUEST_ID))
+				.thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
+	}
 
 	@Test
 	void create_refusesASelfRequestBeforeLookingUpEitherSide() {
@@ -1067,6 +1074,21 @@ class MentorshipRequestServiceTest {
 
 		when(mentorshipRequestRepository.findById(REQUEST_ID))
 				.thenReturn(Optional.of(requestIn(MentorshipRequestStatus.PENDING)));
+		assertThatThrownBy(() -> mentorshipRequestService.scheduleMeeting(REQUEST_ID,
+				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("after the request is accepted");
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void scheduleMeeting_refusesOnceTheMentoringWasEndedWhileItWaitedForTheLock() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(meetingRepository.findByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
+		when(mentorshipRequestRepository.findStatusById(REQUEST_ID))
+				.thenReturn(Optional.of(MentorshipRequestStatus.CANCELLED));
+
 		assertThatThrownBy(() -> mentorshipRequestService.scheduleMeeting(REQUEST_ID,
 				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
 				.isInstanceOf(InvalidRequestException.class)
