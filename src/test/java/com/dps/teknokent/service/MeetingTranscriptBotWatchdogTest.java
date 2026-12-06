@@ -610,6 +610,24 @@ class MeetingTranscriptBotWatchdogTest {
 	}
 
 	@Test
+	void atOdtuADueTryWhoseRecordingWasDeletedStopsWaitingWithoutAskingTheProvider() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), Runnable::run, "ODTU");
+		Meeting deleted = meeting(now.minus(3, ChronoUnit.HOURS), 45);
+		deleted.setRecordConsentMentorAt(now.minus(1, ChronoUnit.DAYS));
+		deleted.setRecordConsentMenteeAt(now.minus(1, ChronoUnit.DAYS));
+		deleted.setRecordingDeletedAt(now.minus(1, ChronoUnit.HOURS));
+		when(meetingRepository.findAllById(List.of(meetingId))).thenReturn(List.of(deleted));
+		when(fetchRetry.takeDue(now)).thenReturn(List.of(
+				new TranscriptFetchRetry.Due(meetingId, "https://meet.google.com/aaa-bbbb-ccc")));
+
+		watchdog.retryDueTranscripts(now);
+
+		verify(providerClient, never()).getTranscript(any(), any());
+		verify(fetchRetry).done(List.of(meetingId));
+		verify(fetchRetry, never()).failed(any(), any());
+	}
+
+	@Test
 	void aDueTryWhoseLinkIsGoneIsGivenUpWithoutAskingTheProvider() {
 		when(fetchRetry.takeDue(now)).thenReturn(List.of(new TranscriptFetchRetry.Due(meetingId, null)));
 

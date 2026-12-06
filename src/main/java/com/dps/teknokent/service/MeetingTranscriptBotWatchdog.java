@@ -292,6 +292,12 @@ public class MeetingTranscriptBotWatchdog {
 		// heard, cut to its own time.
 		RecordingConsentGate.Keep keep = consentGate.keep(stoppedIds);
 		List<UUID> meetingIds = keep.meetingIds();
+		// A meeting the gate dropped (its recording deleted, a consent missing, a room shared) has nothing to ask
+		// for, so a retry it was waiting on ends here instead of being leased again and again.
+		List<UUID> dropped = stoppedIds.stream().filter(id -> !meetingIds.contains(id)).toList();
+		if (!dropped.isEmpty()) {
+			recordTry(() -> fetchRetry.done(dropped), nativeMeetingId);
+		}
 		if (meetingIds.isEmpty()) {
 			return;
 		}

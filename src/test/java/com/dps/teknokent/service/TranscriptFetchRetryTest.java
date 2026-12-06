@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.repository.MeetingRepository;
 
@@ -88,6 +89,57 @@ class TranscriptFetchRetryTest {
 		assertThat(due).containsExactly(
 				new TranscriptFetchRetry.Due(meeting.getId(), "https://meet.google.com/aaa-bbbb-ccc"));
 		assertThat(meeting.getTranscriptRetryAt()).isEqualTo(now.plus(TranscriptFetchRetry.LEASE));
+	}
+
+	@Test
+	void aDeletedOrCancelledSessionStopsWaitingInsteadOfBeingTakenAgain() {
+		Instant now = HELD.plus(Duration.ofHours(3));
+		Meeting deleted = meeting();
+		deleted.setTranscriptAttempts(2);
+		deleted.setTranscriptRetryAt(now.minus(Duration.ofMinutes(1)));
+		deleted.setRecordingDeletedAt(now.minus(Duration.ofMinutes(30)));
+		Meeting cancelled = meeting();
+		cancelled.setTranscriptAttempts(1);
+		cancelled.setTranscriptRetryAt(now.minus(Duration.ofMinutes(1)));
+		cancelled.setStatus(MeetingStatus.CANCELLED);
+		when(meetingRepository.findTranscriptRetriesDue(now)).thenReturn(List.of(deleted, cancelled));
+
+		assertThat(retry().takeDue(now)).isEmpty();
+
+		for (Meeting meeting : List.of(deleted, cancelled)) {
+			assertThat(meeting.getTranscriptRetryAt()).isNull();
+			assertThat(meeting.getTranscriptAttempts()).isZero();
+			assertThat(meeting.getTranscriptFailedAt()).isNull();
+		}
+	}
+
+	@Test
+	void aTryStillDueFiveDaysAfterTheSessionIsGivenUpRatherThanTakenSoALostTryEnds() {
+		Meeting meeting = meeting();
+		meeting.setTranscriptAttempts(3);
+		Instant now = HELD.plus(Duration.ofDays(5)).plus(Duration.ofHours(1));
+		meeting.setTranscriptRetryAt(now.minus(Duration.ofMinutes(1)));
+		when(meetingRepository.findTranscriptRetriesDue(now)).thenReturn(List.of(meeting));
+
+		assertThat(retry().takeDue(now)).isEmpty();
+
+		assertThat(meeting.getTranscriptRetryAt()).isNull();
+		assertThat(meeting.getTranscriptFailedAt()).isEqualTo(now);
+	}
+
+	@Test
+	void aTryThatFailedAfterTheRecordingWasDeletedIsNotSetAgain() {
+		Meeting meeting = meeting();
+		meeting.setTranscriptAttempts(2);
+		meeting.setTranscriptRetryAt(HELD.plus(Duration.ofHours(2)));
+		meeting.setRecordingDeletedAt(HELD.plus(Duration.ofHours(2)));
+		when(meetingRepository.findAllForUpdate(List.of(meeting.getId()))).thenReturn(List.of(meeting));
+
+		retry().failed(List.of(meeting.getId()), HELD.plus(Duration.ofHours(3)));
+
+		assertThat(meeting.getTranscriptRetryAt()).isNull();
+		assertThat(meeting.getTranscriptAttempts()).isZero();
+		assertThat(meeting.getTranscriptFailedAt()).isNull();
 	}
 
 	@Test

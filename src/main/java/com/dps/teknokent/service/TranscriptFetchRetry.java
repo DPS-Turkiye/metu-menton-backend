@@ -2,6 +2,7 @@ package com.dps.teknokent.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.TranscriptBotConstants;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.repository.MeetingRepository;
@@ -45,10 +47,15 @@ public class TranscriptFetchRetry {
 	@Transactional
 	public void failed(Collection<UUID> meetingIds, Instant now) {
 		for (Meeting meeting : meetingRepository.findAllForUpdate(meetingIds)) {
+			if (!stillWanted(meeting)) {
+				// The recording was deleted or the session cancelled while the try ran: nothing is asked for again.
+				clear(meeting);
+				continue;
+			}
 			int attempts = meeting.getTranscriptAttempts() + 1;
 			meeting.setTranscriptAttempts(attempts);
 			Instant next = now.plus(wait(attempts));
-			if (next.isAfter(endsAt(meeting).plus(GIVE_UP_AFTER))) {
+			if (next.isAfter(giveUpAt(meeting))) {
 				meeting.setTranscriptRetryAt(null);
 				meeting.setTranscriptFailedAt(now);
 			} else {
@@ -61,10 +68,7 @@ public class TranscriptFetchRetry {
 	@Transactional
 	public void done(Collection<UUID> meetingIds) {
 		for (Meeting meeting : meetingRepository.findAllForUpdate(meetingIds)) {
-			if (meeting.getTranscriptRetryAt() != null || meeting.getTranscriptAttempts() > 0) {
-				meeting.setTranscriptRetryAt(null);
-				meeting.setTranscriptAttempts(0);
-			}
+			clear(meeting);
 		}
 	}
 
@@ -72,15 +76,25 @@ public class TranscriptFetchRetry {
 	 * The tries due now. Each is moved {@link #LEASE} ahead rather than taken off the queue, so the next tick does not
 	 * start it again while it runs, a try that is lost comes back by itself, and the session keeps saying the
 	 * transcript is on its way. {@link #failed} or {@link #done} then replaces the lease.
+	 * <p>
+	 * A row is not taken once nothing should be asked for any more: a deleted recording or a cancelled session stops
+	 * waiting, and one past {@link #GIVE_UP_AFTER} is given up, so a try that keeps getting lost still ends.
 	 */
 	@Transactional
 	public List<Due> takeDue(Instant now) {
-		return meetingRepository.findTranscriptRetriesDue(now).stream()
-				.map(meeting -> {
-					meeting.setTranscriptRetryAt(now.plus(LEASE));
-					return new Due(meeting.getId(), meeting.getMeetLink());
-				})
-				.toList();
+		List<Due> due = new ArrayList<>();
+		for (Meeting meeting : meetingRepository.findTranscriptRetriesDue(now)) {
+			if (!stillWanted(meeting)) {
+				clear(meeting);
+			} else if (now.isAfter(giveUpAt(meeting))) {
+				meeting.setTranscriptRetryAt(null);
+				meeting.setTranscriptFailedAt(now);
+			} else {
+				meeting.setTranscriptRetryAt(now.plus(LEASE));
+				due.add(new Due(meeting.getId(), meeting.getMeetLink()));
+			}
+		}
+		return due;
 	}
 
 	/** There is nothing left to ask with (the session's link was removed): the tries stop as failed. */
@@ -99,9 +113,20 @@ public class TranscriptFetchRetry {
 		return wait.compareTo(LONGEST_WAIT) > 0 ? LONGEST_WAIT : wait;
 	}
 
-	private static Instant endsAt(Meeting meeting) {
+	private static boolean stillWanted(Meeting meeting) {
+		return meeting.getRecordingDeletedAt() == null && meeting.getStatus() != MeetingStatus.CANCELLED;
+	}
+
+	private static void clear(Meeting meeting) {
+		if (meeting.getTranscriptRetryAt() != null || meeting.getTranscriptAttempts() > 0) {
+			meeting.setTranscriptRetryAt(null);
+			meeting.setTranscriptAttempts(0);
+		}
+	}
+
+	private static Instant giveUpAt(Meeting meeting) {
 		Integer minutes = meeting.getDurationMinutes();
 		int duration = minutes == null ? TranscriptBotConstants.DEFAULT_DURATION_MINUTES : minutes;
-		return meeting.getScheduledAt().plus(Duration.ofMinutes(duration));
+		return meeting.getScheduledAt().plus(Duration.ofMinutes(duration)).plus(GIVE_UP_AFTER);
 	}
 }

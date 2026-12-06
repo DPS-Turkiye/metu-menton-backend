@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -50,8 +51,8 @@ class TranscriptFetchRetryTransactionTest {
 		team = new Organization();
 		team.setName("Retry Team");
 		team = organizationRepository.saveAndFlush(team);
-		held = meeting(Instant.now().minus(Duration.ofHours(2)));
-		later = meeting(Instant.now().minus(Duration.ofHours(1)));
+		held = meeting(now().minus(Duration.ofHours(2)));
+		later = meeting(now().minus(Duration.ofHours(1)));
 	}
 
 	@AfterEach
@@ -63,7 +64,7 @@ class TranscriptFetchRetryTransactionTest {
 
 	@Test
 	void aFailedTryComesDueIsLeasedWhileItRunsAndIsClearedOnceTheTranscriptCame() {
-		Instant failedAt = Instant.now();
+		Instant failedAt = now();
 		fetchRetry.failed(List.of(held.getId(), later.getId()), failedAt);
 
 		Meeting waiting = meetingRepository.findById(held.getId()).orElseThrow();
@@ -82,6 +83,27 @@ class TranscriptFetchRetryTransactionTest {
 		assertThat(cleared.getTranscriptRetryAt()).isNull();
 		assertThat(cleared.getTranscriptAttempts()).isZero();
 		assertThat(meetingRepository.findById(later.getId()).orElseThrow().getTranscriptRetryAt()).isNotNull();
+	}
+
+	@Test
+	void aRecordingDeletedAfterAFailedTryStopsWaitingAndIsNeverTakenAgain() {
+		Instant failedAt = now();
+		fetchRetry.failed(List.of(held.getId()), failedAt);
+		Meeting deleted = meetingRepository.findById(held.getId()).orElseThrow();
+		deleted.setRecordingDeletedAt(failedAt.plus(Duration.ofSeconds(30)));
+		meetingRepository.saveAndFlush(deleted);
+
+		assertThat(fetchRetry.takeDue(failedAt.plus(Duration.ofMinutes(2)))).isEmpty();
+
+		Meeting stopped = meetingRepository.findById(held.getId()).orElseThrow();
+		assertThat(stopped.getTranscriptRetryAt()).isNull();
+		assertThat(stopped.getTranscriptAttempts()).isZero();
+		assertThat(fetchRetry.takeDue(failedAt.plus(Duration.ofHours(1)))).isEmpty();
+	}
+
+	/** The database keeps microseconds, so an instant compared after a round trip must not carry nanoseconds. */
+	private static Instant now() {
+		return Instant.now().truncatedTo(ChronoUnit.MICROS);
 	}
 
 	private Meeting meeting(Instant at) {
