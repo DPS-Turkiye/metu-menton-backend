@@ -84,4 +84,13 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 
 	long countByProgramIdAndRequesterIdAndStatusIn(UUID programId, UUID requesterId,
 			Collection<MentorshipRequestStatus> statuses);
+
+	/** The request's mentor, read without loading the request, so a later {@link #findForUpdate} reads it fresh. */
+	@Query("select r.mentor.id from MentorshipRequest r where r.id = :id")
+	Optional<UUID> findMentorIdById(@Param("id") UUID id);
+
+	/** The request, row-locked until the transaction ends, so two people ending it at once are applied in turn. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select r from MentorshipRequest r where r.id = :id")
+	Optional<MentorshipRequest> findForUpdate(@Param("id") UUID id);
 }

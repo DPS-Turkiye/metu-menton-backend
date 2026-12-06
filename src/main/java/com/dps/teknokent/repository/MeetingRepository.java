@@ -180,4 +180,9 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId")
 	Optional<Meeting> findByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
+
+	/** Every meeting of a request, row-locked like {@link #findForUpdate}, in id order so two callers lock alike. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId order by m.id")
+	List<Meeting> findAllByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
 }
