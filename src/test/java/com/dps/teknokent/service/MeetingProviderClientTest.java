@@ -2,6 +2,8 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -37,7 +39,7 @@ class MeetingProviderClientTest {
 	void setUp() {
 		RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost");
 		server = MockRestServiceServer.bindTo(builder).build();
-		client = new MeetingProviderClient(builder.build(), JsonMapper.builder().build());
+		client = new MeetingProviderClient(builder.build(), JsonMapper.builder().build(), "tr");
 	}
 
 	@Test
@@ -51,6 +53,8 @@ class MeetingProviderClientTest {
 						  "native_meeting_id": "abc-defg-hij",
 						  "meeting_url": "https://meet.google.com/abc-defg-hij",
 						  "bot_name": "Mentor Bot",
+						  "recording_enabled": false,
+						  "language": "tr",
 						  "automatic_leave": {
 						    "max_wait_for_admission": 900000,
 						    "max_time_left_alone": 90000
@@ -72,6 +76,21 @@ class MeetingProviderClientTest {
 		assertThat(response.status()).isEqualTo("joining");
 		assertThat(response.title()).isEqualTo("Mentor Bot");
 		server.verify();
+	}
+
+	@Test
+	void sendBotLeavesTheLanguageToTheProviderWhenNoneIsConfigured() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost");
+		MockRestServiceServer blankServer = MockRestServiceServer.bindTo(builder).build();
+		MeetingProviderClient blank = new MeetingProviderClient(builder.build(), JsonMapper.builder().build(), " ");
+		blankServer.expect(requestTo("http://localhost/bots"))
+				.andExpect(content().string(not(containsString("\"language\""))))
+				.andExpect(content().string(containsString("\"recording_enabled\":false")))
+				.andRespond(withSuccess("{\"id\":\"bot-1\"}", MediaType.APPLICATION_JSON));
+
+		blank.sendBot("google_meet", "abc-defg-hij", "https://meet.google.com/abc-defg-hij");
+
+		blankServer.verify();
 	}
 
 	@Test
