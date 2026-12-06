@@ -1045,6 +1045,17 @@ class UserDeletionIntegrationTest {
 		MeetingAssistantShare teamNotes = MeetingAssistantShare.emptyFor(teamMeeting);
 		teamNotes.setTranscriptS3Key("meetings/team/transcript.json");
 		entityManager.persist(teamNotes);
+		// Two other students' recorded session: nothing to do with the deleted person.
+		AppUser otherMentee = user(UserRole.MENTEE, "Kerem Ates", null);
+		MentorshipRequest others = request(otherMentee, startup, mentor, MentorshipRequestStatus.ACCEPTED);
+		Meeting othersHeld = meeting(startup, mentor, Instant.now().minus(1, ChronoUnit.DAYS),
+				MeetingStatus.COMPLETED);
+		othersHeld.setMentorshipRequest(others);
+		othersHeld.setRecordConsentMentorAt(agreed);
+		othersHeld.setRecordConsentMenteeAt(agreed);
+		MeetingAssistantShare othersRecording = MeetingAssistantShare.emptyFor(othersHeld);
+		othersRecording.setTranscriptS3Key("meetings/others/transcript.json");
+		entityManager.persist(othersRecording);
 		flushAndClear();
 
 		delete(admin, mentee.getId(), email).andExpect(status().isOk());
@@ -1060,6 +1071,9 @@ class UserDeletionIntegrationTest {
 		assertThat(entityManager.find(MeetingAssistantShare.class, teamNotes.getId())).isNotNull();
 		assertThat(entityManager.find(Meeting.class, teamMeeting.getId()).getRecordingDeletedAt()).isNull();
 		verify(objectStorage, never()).delete("meetings/team/transcript.json");
+		assertThat(entityManager.find(MeetingAssistantShare.class, othersRecording.getId())).isNotNull();
+		assertThat(entityManager.find(Meeting.class, othersHeld.getId()).getRecordingDeletedAt()).isNull();
+		verify(objectStorage, never()).delete("meetings/others/transcript.json");
 	}
 
 	@Test

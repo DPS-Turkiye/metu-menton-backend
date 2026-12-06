@@ -269,7 +269,8 @@ class UserDataEraser {
 	 */
 	private void cancelLiveWork(UUID id, List<UUID> archived, Instant now, Map<UUID, AppUser> toTell) {
 		List<Meeting> meetings = new ArrayList<>(entityManager.createQuery(
-				"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now and m.mentor.id = :id",
+				"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now and m.mentor.id = :id "
+						+ "order by m.id",
 				Meeting.class)
 				// Locked: a whole-row write must not undo a consent, stop or deletion saved meanwhile.
 				.setLockMode(LockModeType.PESSIMISTIC_WRITE)
@@ -291,7 +292,8 @@ class UserDataEraser {
 		if (!archived.isEmpty()) {
 			meetings.addAll(entityManager.createQuery(
 					"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now "
-							+ "and m.organization.id in :archived and (m.mentor is null or m.mentor.id <> :id)",
+							+ "and m.organization.id in :archived and (m.mentor is null or m.mentor.id <> :id) "
+							+ "order by m.id",
 					Meeting.class)
 					.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 					.setParameter("scheduled", MeetingStatus.SCHEDULED)
@@ -353,7 +355,8 @@ class UserDataEraser {
 						+ "and (m.recordConsentMentorAt is not null or m.recordConsentMenteeAt is not null) "
 						+ "order by m.id",
 				Meeting.class)
-				// In id order, like a room's deletion, so two erasures that share a session cannot deadlock.
+				// In id order, like the meetings locked above: two erasures sharing sessions rarely meet in opposite
+				// order, and if they do, one rolls back and can be run again.
 				.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 				.setParameter("id", id)
 				.getResultList();
@@ -370,7 +373,8 @@ class UserDataEraser {
 		List<String> keys = entityManager.createQuery(
 				"select s from MeetingAssistantShare s where s.meeting.id in :ids", MeetingAssistantShare.class)
 				.setParameter("ids", ids)
-				.getResultStream()
+				.getResultList()
+				.stream()
 				.flatMap(share -> Stream.of(share.getTranscriptS3Key(), share.getReportS3Key()))
 				.filter(key -> key != null && !key.isBlank())
 				.toList();
