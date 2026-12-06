@@ -176,6 +176,16 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Query("select m from Meeting m where m.id = :id")
 	Optional<Meeting> findForUpdate(@Param("id") UUID id);
 
+	/** The meetings with these ids, row-locked in id order like a room's close. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.id in :ids order by m.id")
+	List<Meeting> findAllForUpdate(@Param("ids") Collection<UUID> ids);
+
+	/** The meetings whose transcript is due to be asked for again, row-locked in id order. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.transcriptRetryAt <= :now order by m.id")
+	List<Meeting> findTranscriptRetriesDue(@Param("now") Instant now);
+
 	/** A request's meeting, row-locked like {@link #findForUpdate}. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId")

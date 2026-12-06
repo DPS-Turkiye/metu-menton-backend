@@ -14,7 +14,7 @@ import org.mockito.InOrder;
 class MeetingTranscriptBotSchedulerTest {
 
 	@Test
-	void eachTickSendsBotsToDueMeetingsThenClosesFinishedOnesAsOfTheSameMoment() {
+	void eachTickSendsBotsClosesFinishedMeetingsThenRetriesDueTranscriptsAsOfTheSameMoment() {
 		MeetingTranscriptBotDispatcher dispatcher = mock(MeetingTranscriptBotDispatcher.class);
 		MeetingTranscriptBotWatchdog watchdog = mock(MeetingTranscriptBotWatchdog.class);
 		Instant before = Instant.now();
@@ -24,10 +24,13 @@ class MeetingTranscriptBotSchedulerTest {
 
 		ArgumentCaptor<Instant> dispatchedAt = ArgumentCaptor.forClass(Instant.class);
 		ArgumentCaptor<Instant> closedAt = ArgumentCaptor.forClass(Instant.class);
+		ArgumentCaptor<Instant> retriedAt = ArgumentCaptor.forClass(Instant.class);
 		InOrder order = inOrder(dispatcher, watchdog);
 		order.verify(dispatcher).dispatchDueMeetings(dispatchedAt.capture());
 		order.verify(watchdog).closeFinishedMeetings(closedAt.capture());
-		assertThat(dispatchedAt.getValue()).isEqualTo(closedAt.getValue()).isBetween(before, Instant.now());
+		order.verify(watchdog).retryDueTranscripts(retriedAt.capture());
+		assertThat(dispatchedAt.getValue()).isEqualTo(closedAt.getValue()).isEqualTo(retriedAt.getValue())
+				.isBetween(before, Instant.now());
 	}
 
 	@Test

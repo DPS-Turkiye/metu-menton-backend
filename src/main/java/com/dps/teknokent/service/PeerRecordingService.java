@@ -232,8 +232,12 @@ public class PeerRecordingService {
 		boolean expired = now.isAfter(meeting.getScheduledAt().plus(settings.retention()));
 		boolean stopped = meeting.getRecordingStoppedAt() != null;
 		boolean deleted = meeting.getRecordingDeletedAt() != null;
+		// A transcript still being asked for, or given up on, says so instead of "missed".
+		boolean waitingOrGivenUp = !transcriptReady && !deleted && !expired;
+		boolean retrying = waitingOrGivenUp && meeting.getTranscriptRetryAt() != null;
+		boolean failed = waitingOrGivenUp && meeting.getTranscriptFailedAt() != null;
 		boolean missed = RecordingConsentGate.bothAgreed(meeting) && !transcriptReady && !expired && !stopped
-				&& !deleted && meeting.getStatus() != MeetingStatus.CANCELLED
+				&& !deleted && !retrying && !failed && meeting.getStatus() != MeetingStatus.CANCELLED
 				&& now.isAfter(endsAt(meeting).plus(MISSED_AFTER));
 		return new AppointmentResponse.Recording(
 				changeable && (settings.available() || mine),
@@ -249,7 +253,9 @@ public class PeerRecordingService {
 				stopped,
 				!deleted && !expired && meeting.getBotDispatchedAt() != null
 						&& RecordingConsentGate.bothAgreed(meeting),
-				deleted);
+				deleted,
+				retrying,
+				failed);
 	}
 
 	private boolean withinHours(Meeting meeting) {

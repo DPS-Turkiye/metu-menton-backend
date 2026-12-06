@@ -51,7 +51,9 @@ public record AppointmentResponse(
 	 * {@code expired}: the retention period after the session is over, so anything recorded has been deleted.
 	 * {@code stoppable}: the bot is in the room, and either person may send it out. {@code stopped}: one of them did;
 	 * what it heard until then is kept. {@code deletable}: either may delete the recording. {@code deleted}: one of
-	 * them did, so nothing of it is shown.
+	 * them did, so nothing of it is shown. {@code transcriptRetrying}: the provider could not hand the transcript over
+	 * yet and it is asked for again. {@code transcriptFailed}: those tries were given up, about five days after the
+	 * session.
 	 */
 	public record Recording(
 			boolean changeable,
@@ -66,6 +68,8 @@ public record AppointmentResponse(
 			boolean stoppable,
 			boolean stopped,
 			boolean deletable,
-			boolean deleted) {
+			boolean deleted,
+			boolean transcriptRetrying,
+			boolean transcriptFailed) {
 	}
 }

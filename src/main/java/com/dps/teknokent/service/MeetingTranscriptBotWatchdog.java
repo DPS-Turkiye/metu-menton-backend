@@ -2,6 +2,7 @@ package com.dps.teknokent.service;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.client.HttpClientErrorException;
 
 import com.dps.teknokent.domain.AiFeature;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -39,6 +41,7 @@ public class MeetingTranscriptBotWatchdog {
 	private final TranscriptCleanupService transcriptCleanupService;
 	private final AiFeatures aiFeatures;
 	private final RecordingConsentGate consentGate;
+	private final TranscriptFetchRetry fetchRetry;
 	private final Executor reportExecutor;
 	private final ConcurrentHashMap<String, Instant> emptySince = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, Boolean> sawHumans = new ConcurrentHashMap<>();
@@ -46,7 +49,8 @@ public class MeetingTranscriptBotWatchdog {
 	public MeetingTranscriptBotWatchdog(MeetingRepository meetingRepository, MeetingService meetingService,
 			AssistantService assistantService, MeetingAssistantShareService shareService,
 			TranscriptCleanupService transcriptCleanupService, AiFeatures aiFeatures,
-			RecordingConsentGate consentGate, @Qualifier("aiTaskExecutor") Executor reportExecutor) {
+			RecordingConsentGate consentGate, TranscriptFetchRetry fetchRetry,
+			@Qualifier("aiTaskExecutor") Executor reportExecutor) {
 		this.meetingRepository = meetingRepository;
 		this.meetingService = meetingService;
 		this.assistantService = assistantService;
@@ -54,6 +58,7 @@ public class MeetingTranscriptBotWatchdog {
 		this.transcriptCleanupService = transcriptCleanupService;
 		this.aiFeatures = aiFeatures;
 		this.consentGate = consentGate;
+		this.fetchRetry = fetchRetry;
 		this.reportExecutor = reportExecutor;
 	}
 
@@ -83,6 +88,38 @@ public class MeetingTranscriptBotWatchdog {
 			}
 		}
 		return closed;
+	}
+
+	/**
+	 * Asks again for the transcripts the provider could not hand over earlier and whose next try is due, grouped by
+	 * Meet code as when the bot left. Off the scheduler thread, like the first try.
+	 */
+	public int retryDueTranscripts(Instant now) {
+		List<TranscriptFetchRetry.Due> due;
+		try {
+			due = fetchRetry.takeDue(now);
+		} catch (RuntimeException error) {
+			log.warn("Could not read the transcripts due to be asked for again: {}", error.getMessage());
+			return 0;
+		}
+		Map<MeetingUrlParser.Parsed, List<UUID>> byRoom = new LinkedHashMap<>();
+		for (TranscriptFetchRetry.Due item : due) {
+			String link = item.meetLink();
+			Optional<MeetingUrlParser.Parsed> parsed = link == null || link.isBlank()
+					? Optional.empty()
+					: MeetingUrlParser.tryParse(link.trim());
+			// A link removed since the bot left leaves nothing to ask for.
+			parsed.ifPresent(room -> byRoom.computeIfAbsent(room, key -> new ArrayList<>()).add(item.meetingId()));
+		}
+		byRoom.forEach((room, ids) -> {
+			try {
+				reportExecutor.execute(() -> storeTranscriptAndReport(ids, room.platform(), room.nativeMeetingId()));
+			} catch (RuntimeException rejected) {
+				// The executor is full: put them back for the next tick rather than lose them.
+				fetchRetry.failed(ids, now);
+			}
+		});
+		return due.size();
 	}
 
 	private boolean shouldClose(Candidate candidate, Set<String> running, Instant now) {
@@ -234,6 +271,15 @@ public class MeetingTranscriptBotWatchdog {
 		sawHumans.remove(key);
 	}
 
+	/** Saving whether a try worked must not stop the rest: the report can still be made from what came. */
+	private static void recordTry(Runnable save, String nativeMeetingId) {
+		try {
+			save.run();
+		} catch (RuntimeException error) {
+			log.warn("Could not record the transcript try for {}: {}", nativeMeetingId, error.getMessage());
+		}
+	}
+
 	private void storeTranscriptAndReport(List<UUID> stoppedIds, String platform, String nativeMeetingId) {
 		// Every meeting on the Meet code was closed, but only one both people agreed to record keeps what the bot
 		// heard, cut to its own time.
@@ -244,6 +290,7 @@ public class MeetingTranscriptBotWatchdog {
 		}
 		RecordingConsentGate.Window window = keep.window();
 		List<TranscriptSegmentResponse> segments = List.of();
+		boolean fetched = false;
 		try {
 			TranscriptResponse transcript = window == null
 					? assistantService.getTranscript(platform, nativeMeetingId)
@@ -254,9 +301,19 @@ public class MeetingTranscriptBotWatchdog {
 			for (UUID meetingId : meetingIds) {
 				shareService.storeGeneratedTranscript(meetingId, segments);
 			}
+			fetched = true;
+		} catch (HttpClientErrorException.NotFound none) {
+			// The provider has no meeting on this code, so asking again would not change anything: nothing was heard.
+			fetched = true;
 		} catch (RuntimeException error) {
-			log.warn("Could not store the transcript for {}: {}", nativeMeetingId, error.getMessage());
+			log.warn("Could not store the transcript for {}; it is asked for again later: {}", nativeMeetingId,
+					error.getMessage());
 		}
+		if (!fetched) {
+			recordTry(() -> fetchRetry.failed(meetingIds, Instant.now()), nativeMeetingId);
+			return;
+		}
+		recordTry(() -> fetchRetry.done(meetingIds), nativeMeetingId);
 		if (segments.isEmpty()) {
 			return;
 		}

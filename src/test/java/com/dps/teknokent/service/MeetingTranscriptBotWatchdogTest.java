@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 
 import com.dps.teknokent.domain.AiFeature;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -52,6 +57,8 @@ class MeetingTranscriptBotWatchdogTest {
 	private MeetingAssistantShareService shareService;
 	@Mock
 	private TranscriptCleanupService transcriptCleanupService;
+	@Mock
+	private TranscriptFetchRetry fetchRetry;
 
 	private MeetingTranscriptBotWatchdog watchdog;
 
@@ -80,7 +87,7 @@ class MeetingTranscriptBotWatchdogTest {
 				TestRecordingGates.RECORDING_ON);
 		return new MeetingTranscriptBotWatchdog(
 				meetingRepository, meetingService, assistantService, shareService, transcriptCleanupService,
-				aiFeatures, consentGate, reportExecutor);
+				aiFeatures, consentGate, fetchRetry, reportExecutor);
 	}
 
 	@Test
@@ -540,6 +547,89 @@ class MeetingTranscriptBotWatchdogTest {
 
 		verify(shareService).storeGeneratedTranscript(eq(meetingId), any());
 		verify(shareService, never()).storeGeneratedReport(any(), any());
+	}
+
+	@Test
+	void aTranscriptTheProviderCannotHandOverIsAskedForAgainLaterAndNoReportIsWritten() {
+		liveMeetings(meeting(now.minus(20, ChronoUnit.MINUTES), 60));
+		runningBots();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenThrow(HttpServerErrorException.create(HttpStatus.SERVICE_UNAVAILABLE, "down", HttpHeaders.EMPTY,
+						new byte[0], null));
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(meetingId));
+
+		watchdog.closeFinishedMeetings(now);
+
+		verify(fetchRetry).failed(eq(List.of(meetingId)), any());
+		verify(fetchRetry, never()).done(any());
+		verify(shareService, never()).storeGeneratedTranscript(any(), any());
+		verify(meetingReportService, never()).generate(any());
+	}
+
+	@Test
+	void aProviderWithNoMeetingOnTheCodeIsNotAskedAgain() {
+		liveMeetings(meeting(now.minus(20, ChronoUnit.MINUTES), 60));
+		runningBots();
+		when(providerClient.getTranscript("google_meet", "aaa-bbbb-ccc"))
+				.thenThrow(HttpClientErrorException.create(HttpStatus.NOT_FOUND, "none", HttpHeaders.EMPTY,
+						new byte[0], null));
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(meetingId));
+
+		watchdog.closeFinishedMeetings(now);
+
+		verify(fetchRetry).done(List.of(meetingId));
+		verify(fetchRetry, never()).failed(any(), any());
+	}
+
+	@Test
+	void aTranscriptThatCameClearsAnyTryStillWaiting() {
+		liveMeetings(meeting(now.minus(20, ChronoUnit.MINUTES), 60));
+		runningBots();
+		providerTranscript();
+		when(meetingService.markBotStopped("aaa-bbbb-ccc")).thenReturn(List.of(meetingId));
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		watchdog.closeFinishedMeetings(now);
+
+		verify(fetchRetry).done(List.of(meetingId));
+		verify(fetchRetry, never()).failed(any(), any());
+	}
+
+	@Test
+	void aDueTryAsksTheProviderAgainAndStoresTheTranscriptAndReport() {
+		when(fetchRetry.takeDue(now)).thenReturn(List.of(
+				new TranscriptFetchRetry.Due(meetingId, "https://meet.google.com/aaa-bbbb-ccc")));
+		providerTranscript();
+		when(meetingReportService.generate(any())).thenReturn(report());
+
+		assertThat(watchdog.retryDueTranscripts(now)).isEqualTo(1);
+
+		verify(shareService).storeGeneratedTranscript(eq(meetingId), any());
+		verify(shareService).storeGeneratedReport(meetingId, report());
+		verify(fetchRetry).done(List.of(meetingId));
+	}
+
+	@Test
+	void aDueTryWhoseLinkIsGoneAsksNothing() {
+		when(fetchRetry.takeDue(now)).thenReturn(List.of(new TranscriptFetchRetry.Due(meetingId, null)));
+
+		assertThat(watchdog.retryDueTranscripts(now)).isEqualTo(1);
+
+		verify(providerClient, never()).getTranscript(any(), any());
+		verify(fetchRetry, never()).failed(any(), any());
+	}
+
+	@Test
+	void dueTriesTheExecutorCannotTakeArePutBackForTheNextTick() {
+		watchdog = watchdogWith(TestAiFeatures.allOn(), task -> {
+			throw new RejectedExecutionException("full");
+		});
+		when(fetchRetry.takeDue(now)).thenReturn(List.of(
+				new TranscriptFetchRetry.Due(meetingId, "https://meet.google.com/aaa-bbbb-ccc")));
+
+		watchdog.retryDueTranscripts(now);
+
+		verify(fetchRetry).failed(List.of(meetingId), now);
 	}
 
 	private void liveMeetings(Meeting... meetings) {
