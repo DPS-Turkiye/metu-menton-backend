@@ -195,6 +195,12 @@ app:
     # A service account key its Workspace admin allowed to act as the user below for meetings.space.created only.
     credentials-json: ${GOOGLE_MEET_CREDENTIALS_JSON:}
     user: ${GOOGLE_MEET_USER:}
+    # Or a personal account without a Workspace: an OAuth client it allowed meetings.space.created once, and the
+    # refresh token that left. A refresh token here wins over the service account above.
+    oauth:
+      client-id: ${GOOGLE_MEET_OAUTH_CLIENT_ID:}
+      client-secret: ${GOOGLE_MEET_OAUTH_CLIENT_SECRET:}
+      refresh-token: ${GOOGLE_MEET_OAUTH_REFRESH_TOKEN:}
     # OPEN: whoever has the link joins without being let in. The account itself is in no meeting to admit people.
     access-type: ${GOOGLE_MEET_ACCESS_TYPE:OPEN}
     interval-ms: ${GOOGLE_MEET_INTERVAL_MS:30000}
