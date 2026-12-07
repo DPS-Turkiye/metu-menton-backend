@@ -101,7 +101,7 @@ public class MentorshipRequestWorkspaceQuery {
 				)
 				""".formatted(hasRelated);
 		case HISTORY -> """
-				r.status IN ('DECLINED', 'WITHDRAWN')
+				r.status IN ('DECLINED', 'WITHDRAWN', 'CANCELLED')
 				OR (
 				r.status = 'ACCEPTED'
 				AND %s

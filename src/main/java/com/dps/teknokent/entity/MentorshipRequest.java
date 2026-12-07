@@ -96,6 +96,14 @@ public class MentorshipRequest {
 		status = MentorshipRequestStatus.WITHDRAWN;
 	}
 
+	/** Ends an accepted peer mentoring; {@code reason} is optional and may be blank. */
+	public void cancel(AppUser by, String reason, Instant at) {
+		status = MentorshipRequestStatus.CANCELLED;
+		cancelledBy = by;
+		cancelledAt = at;
+		cancelReason = TextUtils.normalizeOptional(reason);
+	}
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
@@ -164,6 +172,17 @@ public class MentorshipRequest {
 
 	@Column(name = "planned_session_count")
 	private Integer plannedSessionCount;
+
+	/** When one of the two ended an accepted peer mentoring; null unless CANCELLED. */
+	@Column(name = "cancelled_at")
+	private Instant cancelledAt;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "cancelled_by_id")
+	private AppUser cancelledBy;
+
+	@Column(name = "cancel_reason", length = 500)
+	private String cancelReason;
 
 	public void planSessions(Integer plannedSessionCount) {
 		this.plannedSessionCount = plannedSessionCount;

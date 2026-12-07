@@ -6,7 +6,9 @@ public enum MentorshipRequestStatus {
 	COUNTER_PROPOSED,
 	ACCEPTED,
 	DECLINED,
-	WITHDRAWN;
+	WITHDRAWN,
+	/** An accepted peer mentoring that the mentor or the mentee ended. */
+	CANCELLED;
 
 	/** Still waiting for an answer from either side: nothing has begun, and it can still be withdrawn. */
 	public boolean isOpen() {

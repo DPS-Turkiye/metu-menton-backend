@@ -60,7 +60,8 @@ public record IskurOnboardingResponse(Form form, Context context) {
 			int minimumLeaderDays,
 			int maxTeamRoles,
 			int answerMaxLength,
-			boolean editable) {
+			boolean editable,
+			@Nullable Integer placedWeeklyDays) {
 	}
 
 	public record Unit(UUID id, String name, List<String> teamNames, List<Skill> skills) {

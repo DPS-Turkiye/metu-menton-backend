@@ -187,7 +187,7 @@ class PeerMentorMatchTest {
 	}
 
 	@Test
-	void fullPausedAskedAndCurrentMentorsAreNotOfferedButOnesWhoDeclinedAre() {
+	void fullPausedAskedAndCurrentMentorsAreNotOfferedButOnesWhoDeclinedOrWhoseMentoringEndedAre() {
 		mentor("Dolu", List.of(CAREER), List.of("cv"), PeerTopicLevel.ADVANCED, 2, 2);
 		paused.add(mentor("Ara Verdi", List.of(CAREER), List.of("cv"), PeerTopicLevel.ADVANCED).getId());
 		List<MentorshipRequest> sent = new ArrayList<>();
@@ -198,8 +198,9 @@ class PeerMentorMatchTest {
 
 		PeerMentorMatchResponse match = service.match(student.getId(), CAREER, List.of("cv"), false);
 
+		// An ended mentoring may be asked for again.
 		assertThat(names(match)).containsExactlyInAnyOrder(MentorshipRequestStatus.DECLINED.name(),
-				MentorshipRequestStatus.WITHDRAWN.name());
+				MentorshipRequestStatus.WITHDRAWN.name(), MentorshipRequestStatus.CANCELLED.name());
 		assertThat(match.mentors()).allSatisfy(found -> {
 			assertThat(found.mentor().capacityFull()).isFalse();
 			assertThat(found.mentor().acceptingRequests()).isTrue();

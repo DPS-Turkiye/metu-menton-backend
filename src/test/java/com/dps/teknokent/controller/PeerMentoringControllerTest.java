@@ -31,6 +31,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerExperienceKind;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PeerTopicLevel;
@@ -51,6 +52,7 @@ import com.dps.teknokent.dto.responses.PeerMentorProfileDraftResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.service.PeerAppointmentService;
+import com.dps.teknokent.service.PeerCancellationService;
 import com.dps.teknokent.service.PeerMentorDraftService;
 import com.dps.teknokent.service.PeerMentoringService;
 import com.dps.teknokent.service.PeerRecordingService;
@@ -75,6 +77,9 @@ class PeerMentoringControllerTest {
 
 	@MockitoBean
 	private PeerRecordingService peerRecordingService;
+
+	@MockitoBean
+	private PeerCancellationService peerCancellationService;
 
 	@MockitoBean
 	private PeerMentorDraftService peerMentorDraftService;
@@ -114,6 +119,47 @@ class PeerMentoringControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.meetingId").value(meeting.toString()));
 		verify(peerRecordingService).setConsent(ACTOR, meeting, true);
+	}
+
+	@Test
+	void eitherStudentEndsAMentoringWithAnOptionalReason() throws Exception {
+		UUID request = UUID.fromString("00000000-0000-0000-0000-0000000000f1");
+		String path = "/api/peer-mentoring/requests/" + request + "/cancellation";
+		when(peerCancellationService.cancelMentoring(ACTOR, request, "Staj buldum"))
+				.thenReturn(new PeerMentoringRequestResponse(request,
+						new PeerMentoringRequestResponse.Person(MENTOR, "Mert", null),
+						new PeerMentoringRequestResponse.Person(ACTOR, "Ayşe", null),
+						PeerTopicCategory.CAREER_INTERNSHIP, "CV", MentorshipRequestStatus.CANCELLED,
+						Instant.parse("2026-12-01T09:00:00Z"), Instant.parse("2026-12-02T09:00:00Z"), null, null,
+						new PeerMentoringRequestResponse.Cancellation(ACTOR, Instant.parse("2026-12-06T19:00:00Z"),
+								"Staj buldum")));
+
+		mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"reason\":\"" + "x".repeat(501) + "\"}")).andExpect(status().isBadRequest());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"reason\":\"Staj buldum\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELLED"))
+				.andExpect(jsonPath("$.cancellation.byUserId").value(ACTOR.toString()))
+				.andExpect(jsonPath("$.cancellation.reason").value("Staj buldum"));
+		mockMvc.perform(post(path).with(signedInAs(ACTOR))).andExpect(status().isOk());
+		verify(peerCancellationService).cancelMentoring(ACTOR, request, "Staj buldum");
+		verify(peerCancellationService).cancelMentoring(ACTOR, request, null);
+	}
+
+	@Test
+	void eitherStudentCancelsOneSession() throws Exception {
+		UUID meeting = UUID.fromString("00000000-0000-0000-0000-0000000000f2");
+		String path = "/api/peer-mentoring/appointments/" + meeting + "/cancellation";
+
+		mockMvc.perform(post(path)).andExpect(status().isUnauthorized());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"reason\":\"Sınavım var\"}")).andExpect(status().isNoContent());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR))).andExpect(status().isNoContent());
+		verify(peerCancellationService).cancelSession(ACTOR, meeting, "Sınavım var");
+		verify(peerCancellationService).cancelSession(ACTOR, meeting, null);
 	}
 
 	@Test

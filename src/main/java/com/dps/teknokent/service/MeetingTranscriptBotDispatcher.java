@@ -73,10 +73,24 @@ public class MeetingTranscriptBotDispatcher {
 				}
 				continue;
 			}
-			meetingRepository.markBotDispatched(ids, dispatchedAt);
+			if (meetingRepository.markBotDispatched(ids, dispatchedAt) == 0) {
+				// Every session in the room was cancelled while the bot was on its way: nothing would ever watch it.
+				leave(entry.getKey());
+				continue;
+			}
 			sent++;
 		}
 		return sent;
+	}
+
+	private void leave(String link) {
+		MeetingUrlParser.tryParse(link).ifPresent(parsed -> {
+			try {
+				assistantService.stopBot(parsed.platform(), parsed.nativeMeetingId());
+			} catch (RuntimeException error) {
+				log.warn("Could not stop the bot of a cancelled session: {}", error.getMessage());
+			}
+		});
 	}
 
 	static boolean isUnrecoverableJoinFailure(Throwable error) {

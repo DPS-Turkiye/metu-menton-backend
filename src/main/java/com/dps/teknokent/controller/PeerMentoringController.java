@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
+import com.dps.teknokent.dto.requests.PeerCancellationRequest;
 import com.dps.teknokent.dto.requests.PeerRecordingConsentRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorIntakeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileDraftRequest;
@@ -35,6 +37,7 @@ import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.PeerAppointmentService;
+import com.dps.teknokent.service.PeerCancellationService;
 import com.dps.teknokent.service.PeerMentorDraftService;
 import com.dps.teknokent.service.PeerMentoringService;
 import com.dps.teknokent.service.PeerRecordingService;
@@ -54,6 +57,7 @@ public class PeerMentoringController {
 	private final PeerMentoringService peerMentoringService;
 	private final PeerAppointmentService peerAppointmentService;
 	private final PeerRecordingService peerRecordingService;
+	private final PeerCancellationService peerCancellationService;
 	private final PeerMentorDraftService peerMentorDraftService;
 	private final StudentProfileCompletionService studentProfileCompletionService;
 
@@ -125,6 +129,27 @@ public class PeerMentoringController {
 	@GetMapping("/appointments")
 	public List<AppointmentResponse> appointments(@RequestParam(required = false) UUID actorId) {
 		return peerAppointmentService.appointments(CurrentActor.resolve(actorId));
+	}
+
+	/** Either student ends an accepted peer mentoring; the sessions still to come are cancelled with it. */
+	@PostMapping("/requests/{requestId}/cancellation")
+	public PeerMentoringRequestResponse cancelMentoring(
+			@PathVariable UUID requestId,
+			@Valid @RequestBody(required = false) @Nullable PeerCancellationRequest request,
+			@RequestParam(required = false) UUID actorId) {
+		return peerCancellationService.cancelMentoring(CurrentActor.resolve(actorId), requestId,
+				request == null ? null : request.reason());
+	}
+
+	/** Either student cancels one session of theirs before it starts; the mentoring goes on. */
+	@PostMapping("/appointments/{meetingId}/cancellation")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void cancelSession(
+			@PathVariable UUID meetingId,
+			@Valid @RequestBody(required = false) @Nullable PeerCancellationRequest request,
+			@RequestParam(required = false) UUID actorId) {
+		peerCancellationService.cancelSession(CurrentActor.resolve(actorId), meetingId,
+				request == null ? null : request.reason());
 	}
 
 	/** The caller's consent to record a session of theirs; the bot is sent only when both people have agreed. */

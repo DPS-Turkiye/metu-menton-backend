@@ -231,7 +231,7 @@ public class MeetingService {
 				.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 						mentor.getId(), organization.getId(), MentorshipRequestStatus.ACCEPTED);
 		if (accepted.isPresent()
-				&& meetingRepository.findByMentorshipRequestId(accepted.get().getId()).isEmpty()) {
+				&& meetingRepository.findLiveByMentorshipRequestId(accepted.get().getId()).isEmpty()) {
 			return accepted.get();
 		}
 
@@ -243,7 +243,7 @@ public class MeetingService {
 					.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 							mentor.getId(), organization.getId(), open);
 			if (openRequest.isPresent()
-					&& meetingRepository.findByMentorshipRequestId(openRequest.get().getId()).isEmpty()) {
+					&& meetingRepository.findLiveByMentorshipRequestId(openRequest.get().getId()).isEmpty()) {
 				MentorshipRequest request = openRequest.get();
 				request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Takvimden oluşturuldu");
 				return mentorshipRequestRepository.saveAndFlush(request);
@@ -360,8 +360,8 @@ public class MeetingService {
 		}
 		// Locked before it is read, as update() does: a bot sent or a recording deleted meanwhile must not be written
 		// over.
-		meetingRepository.findByMentorshipRequestIdForUpdate(request.getId());
-		Meeting meeting = meetingRepository.findByMentorshipRequestId(request.getId()).orElse(null);
+		meetingRepository.findLiveByMentorshipRequestIdForUpdate(request.getId());
+		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
 				logRequest.meetLink());
 		if (meeting != null && moves(meeting, request, logRequest)) {
@@ -451,6 +451,11 @@ public class MeetingService {
 		requireMayUpdate(meeting, actorId, request);
 		guardPeerSession(meeting.getMentorshipRequest(), meeting.isTranscribeRequested(), request.transcribeRequested(),
 				request.meetLink());
+		// A cancelled peer session stays cancelled: the other student was told so, and a new time is a new booking.
+		if (isPeerSession(meeting.getMentorshipRequest()) && meeting.getStatus() == MeetingStatus.CANCELLED
+				&& request.status() != null && request.status() != MeetingStatus.CANCELLED) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionCancelled"));
+		}
 		// Checked before anything is written, so a status sent with the new link can't get it past the check.
 		if (request.meetLink() != null
 				&& !Objects.equals(linkFor(meeting.getMentorshipRequest(), request.meetLink()),

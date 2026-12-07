@@ -2,11 +2,13 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,6 +40,9 @@ class MeetingTranscriptBotDispatcherTest {
 	@BeforeEach
 	void setUp() {
 		dispatcher = dispatcherFor("TEKNOKENT");
+		// Every row is still planned when the guarded update runs, unless a test says otherwise.
+		lenient().when(meetingRepository.markBotDispatched(any(), any()))
+				.thenAnswer(call -> call.<Collection<?>>getArgument(0).size());
 	}
 
 	private MeetingTranscriptBotDispatcher dispatcherFor(String edition) {
@@ -247,6 +252,37 @@ class MeetingTranscriptBotDispatcherTest {
 
 		assertThat(dispatcher.dispatchDueMeetings(now)).isZero();
 		verify(assistantService, never()).addBot(any());
+	}
+
+	@Test
+	void stopsTheBotWhenTheSessionWasCancelledWhileItWasOnItsWay() {
+		Instant now = Instant.parse("2026-09-02T11:57:00Z");
+		Meeting meeting = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(meeting));
+		when(assistantService.addBot(any())).thenReturn(
+				new AddBotResponse("bot-1", "google_meet", "aaa-bbbb-ccc", "joining", "Mentor Bot"));
+		when(meetingRepository.markBotDispatched(List.of(meeting.getId()), now)).thenReturn(0);
+
+		int sent = dispatcher.dispatchDueMeetings(now);
+
+		assertThat(sent).isZero();
+		verify(assistantService).stopBot("google_meet", "aaa-bbbb-ccc");
+	}
+
+	@Test
+	void keepsTheBotWhileAnySessionInTheRoomIsStillPlanned() {
+		Instant now = Instant.parse("2026-09-02T11:57:00Z");
+		Meeting first = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		Meeting copy = meeting("https://meet.google.com/aaa-bbbb-ccc");
+		when(meetingRepository.findByTranscribeRequestedTrueAndBotDispatchedAtIsNullAndStatusAndScheduledAtBetween(
+				any(), any(), any())).thenReturn(List.of(first, copy));
+		when(assistantService.addBot(any())).thenReturn(
+				new AddBotResponse("bot-1", "google_meet", "aaa-bbbb-ccc", "joining", "Mentor Bot"));
+		when(meetingRepository.markBotDispatched(List.of(first.getId(), copy.getId()), now)).thenReturn(1);
+
+		assertThat(dispatcher.dispatchDueMeetings(now)).isEqualTo(1);
+		verify(assistantService, never()).stopBot(any(), any());
 	}
 
 	private static Meeting meeting(String meetLink) {
