@@ -46,8 +46,11 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class IskurScheduleChangeService {
 
-	/** Each side of the hours in a notice, so old and new both fit the 500-character body even at 28 ranges. */
+	/** Each side of the hours in a notice, so a long old week cannot crowd the new one out of the body. */
 	static final int HOURS_TEXT_MAX = 200;
+
+	/** The {@code notification.body} column; the intern's name has no cap of its own, so the whole body is clipped. */
+	static final int NOTICE_BODY_MAX = 500;
 
 	private final IskurInternService interns;
 	private final IskurOnboardingService onboardingService;
@@ -86,9 +89,10 @@ public class IskurScheduleChangeService {
 		String internName = internName(actorId);
 		recipients(program, placement).forEach(coordinator -> notifications.create(coordinator,
 				NotificationCategory.GENERAL, Texts.get(coordinator, "notification.iskurScheduleChanged.title"),
-				Texts.get(coordinator, "notification.iskurScheduleChanged.body", internName,
+				TextUtils.clip(Texts.get(coordinator, "notification.iskurScheduleChanged.body", internName,
 						TextUtils.clip(scheduleText(previous, coordinator.getPreferredLanguage()), HOURS_TEXT_MAX),
 						TextUtils.clip(scheduleText(next, coordinator.getPreferredLanguage()), HOURS_TEXT_MAX)),
+						NOTICE_BODY_MAX),
 				href(program)));
 		return onboardingService.get(actorId);
 	}

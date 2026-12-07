@@ -652,6 +652,21 @@ class IskurOnboardingIntegrationTest {
 				.getBody();
 		assertThat(body).hasSizeLessThanOrEqualTo(500).contains("Önceki: Pzt 10:00–14:00", "Yeni: Pzt 08:00–08:50",
 				"…");
+
+		// Both weeks long and a long name: the whole body is still clipped to the column.
+		mert.setFullName("Mert Can Demiroğlu Karaosmanoğlu Yıldırım");
+		userRepository.saveAndFlush(mert);
+		List<IskurOnboardingRequest.Range> shifted = new ArrayList<>();
+		for (int index = 0; index < 27; index++) {
+			int start = 8 * 60 + index / 7 * 60 + 5;
+			shifted.add(range(DayOfWeek.of(index % 7 + 1), clock(start), clock(start + 50)));
+		}
+		changeSchedule(mert, shifted).andExpect(status().isOk());
+		List<Notification> told = notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId());
+		assertThat(told).hasSize(2).extracting(Notification::getBody)
+				.filteredOn(text -> text.startsWith("Mert Can Demiroğlu Karaosmanoğlu Yıldırım görev saatlerini"))
+				.singleElement().satisfies(text -> assertThat(text).hasSizeLessThanOrEqualTo(500)
+						.contains("Önceki: Pzt 08:00–08:50", "…"));
 	}
 
 	@Test
