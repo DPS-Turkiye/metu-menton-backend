@@ -22,5 +22,7 @@ public record IskurTaskRequest(
 		@NotNull @Min(60) @Max(450) Integer estimatedMinutes,
 		@NotNull LocalDate dueDate,
 		boolean needsOutput,
-		@Size(max = 1000) String description) {
+		@Size(max = 1000) String description,
+		// "Göreve dönüştür": the coordinator's task this one comes from; read on create only.
+		@Nullable UUID groupTaskId) {
 }

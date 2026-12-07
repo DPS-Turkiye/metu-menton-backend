@@ -22,6 +22,8 @@ public interface IskurPlacementRepository extends JpaRepository<IskurPlacement, 
 
 	List<IskurPlacement> findByTeamId(UUID teamId);
 
+	List<IskurPlacement> findByTeamIdIn(Collection<UUID> teamIds);
+
 	boolean existsByTeamIdIn(Collection<UUID> teamIds);
 
 	/**
