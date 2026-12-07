@@ -2,6 +2,7 @@ package com.dps.teknokent.controller;
 
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,15 +13,19 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.dps.teknokent.domain.IskurDocumentSlot;
+import com.dps.teknokent.dto.requests.IskurDayCountRequest;
 import com.dps.teknokent.dto.requests.IskurOnboardingRequest;
+import com.dps.teknokent.dto.requests.IskurScheduleChangeRequest;
 import com.dps.teknokent.dto.responses.IskurOnboardingResponse;
 import com.dps.teknokent.dto.responses.IskurTeamRevealResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.IskurOnboardingService;
+import com.dps.teknokent.service.IskurScheduleChangeService;
 import com.dps.teknokent.service.IskurTeamRevealService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,6 +41,7 @@ public class IskurOnboardingController {
 
 	private final IskurOnboardingService onboardingService;
 	private final IskurTeamRevealService teamRevealService;
+	private final IskurScheduleChangeService scheduleChangeService;
 
 	@GetMapping("/onboarding")
 	public IskurOnboardingResponse onboarding(@RequestParam(required = false) UUID actorId) {
@@ -63,6 +69,17 @@ public class IskurOnboardingController {
 	public IskurOnboardingResponse removeDocument(@PathVariable IskurDocumentSlot slot,
 			@RequestParam(required = false) UUID actorId) {
 		return onboardingService.removeDocument(CurrentActor.resolve(actorId), slot);
+	}
+
+	@PutMapping("/onboarding/schedule")
+	public IskurOnboardingResponse changeSchedule(@Valid @RequestBody IskurScheduleChangeRequest request) {
+		return scheduleChangeService.changeSchedule(CurrentActor.resolve(request.actorId()), request);
+	}
+
+	@PostMapping("/onboarding/day-count-request")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void askDayCount(@Valid @RequestBody IskurDayCountRequest request) {
+		scheduleChangeService.askDayCount(CurrentActor.resolve(request.actorId()), request);
 	}
 
 	@GetMapping("/me")

@@ -40,6 +40,7 @@ import com.dps.teknokent.dto.responses.IskurOnboardingResponse;
 import com.dps.teknokent.dto.responses.StoredDocumentResponse;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurOnboarding;
+import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurScheduleRange;
 import com.dps.teknokent.entity.IskurSkill;
 import com.dps.teknokent.entity.IskurTeam;
@@ -337,7 +338,8 @@ public class IskurOnboardingService {
 		form.setUpdatedAt(Instant.now());
 	}
 
-	private static List<IskurScheduleRange> ranges(@Nullable List<IskurOnboardingRequest.Range> schedule) {
+	/** The ranges as stored, sorted by day and start; each runs forward and a day has at most four. */
+	static List<IskurScheduleRange> ranges(@Nullable List<IskurOnboardingRequest.Range> schedule) {
 		if (schedule == null) {
 			return List.of();
 		}
@@ -370,18 +372,7 @@ public class IskurOnboardingService {
 			throw invalid("error.iskurOnboardingDaysMissing");
 		}
 		int days = storedDays;
-		int total = form.getRanges().stream().mapToInt(IskurScheduleRange::minutes).sum();
-		if (total != days * IskurWeeklySplit.MINUTES_PER_DAY) {
-			throw invalid("error.iskurOnboardingScheduleTotal");
-		}
-		IskurScheduleRange previous = null;
-		for (IskurScheduleRange range : form.getRanges()) {
-			if (previous != null && previous.getDayOfWeek() == range.getDayOfWeek()
-					&& range.getStartMinute() < previous.getEndMinute()) {
-				throw invalid("error.iskurOnboardingScheduleOverlap");
-			}
-			previous = range;
-		}
+		requireScheduleFits(form.getRanges(), days);
 		Short prior = form.getPriorIskurDays();
 		if (prior == null) {
 			throw invalid("error.iskurOnboardingPriorDaysMissing");
@@ -417,6 +408,35 @@ public class IskurOnboardingService {
 		return asked;
 	}
 
+	/**
+	 * Sorted ranges ({@link #ranges}) that add up to exactly {@code days} work days (7.5 hours each) with no two on one
+	 * day overlapping.
+	 */
+	static void requireScheduleFits(List<IskurScheduleRange> ranges, int days) {
+		int total = ranges.stream().mapToInt(IskurScheduleRange::minutes).sum();
+		if (total != days * IskurWeeklySplit.MINUTES_PER_DAY) {
+			throw invalid("error.iskurOnboardingScheduleTotal");
+		}
+		IskurScheduleRange previous = null;
+		for (IskurScheduleRange range : ranges) {
+			if (previous != null && previous.getDayOfWeek() == range.getDayOfWeek()
+					&& range.getStartMinute() < previous.getEndMinute()) {
+				throw invalid("error.iskurOnboardingScheduleOverlap");
+			}
+			previous = range;
+		}
+	}
+
+	/**
+	 * The work days a week a placed intern's hours must add up to: the placement's, as the coordinator set them, or the
+	 * form's while the placement leaves them out.
+	 */
+	static @Nullable Integer placedDays(IskurPlacement placement, @Nullable IskurOnboarding form) {
+		Short days = placement.getWeeklyDays() != null ? placement.getWeeklyDays()
+				: form == null ? null : form.getWeeklyDays();
+		return days == null ? null : days.intValue();
+	}
+
 	private IskurOnboardingResponse response(Program program, UUID userId, @Nullable IskurOnboarding form) {
 		List<IskurUnit> programUnits = units.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId());
 		Map<UUID, List<String>> teamNames = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId())
@@ -435,11 +455,14 @@ public class IskurOnboardingService {
 		Optional<InstitutionPerson> record = institutionPeople.findByUserIdIn(Set.of(userId)).stream()
 				.max(Comparator.comparing(InstitutionPerson::getSyncedAt,
 						Comparator.nullsFirst(Comparator.<Instant>naturalOrder())));
+		Optional<IskurPlacement> placement = placements.findByProgramIdAndUserId(program.getId(), userId);
+		boolean editable = form == null || !form.isSubmitted() || placement.isEmpty();
 		IskurOnboardingResponse.Context context = new IskurOnboardingResponse.Context(program.getId(),
 				program.getName(), record.map(InstitutionPerson::getDepartmentName).orElse(null),
 				record.map(InstitutionPerson::getClassYear).orElse(null), unitResponses,
 				objectStorage.isConfigured(), MAX_ISKUR_DAYS, termWeeks(program), MIN_LEADER_DAYS, MAX_TEAM_ROLES,
-				ANSWER_MAX_LENGTH, editable(program, userId, form));
+				ANSWER_MAX_LENGTH, editable,
+				placement.map(placed -> placedDays(placed, form)).orElse(null));
 		return new IskurOnboardingResponse(formOf(form), context);
 	}
 
