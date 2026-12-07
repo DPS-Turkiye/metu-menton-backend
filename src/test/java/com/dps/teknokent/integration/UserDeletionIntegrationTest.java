@@ -75,6 +75,7 @@ import com.dps.teknokent.entity.IskurScheduleRange;
 import com.dps.teknokent.entity.IskurTaskOutput;
 import com.dps.teknokent.entity.IskurTeamAnnouncement;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingAssistantShare;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.Mentorship;
@@ -981,6 +982,98 @@ class UserDeletionIntegrationTest {
 		assertThat(told).hasSize(1);
 		assertThat(told.getFirst().getHref()).isEqualTo("/mentor-dashboard");
 		assertThat(told.getFirst().getBody()).doesNotContain("Deniz");
+	}
+
+	@Test
+	void aPlannedSessionWhoseRecordingBotIsAlreadyInTheRoomSendsItOutKeepingNothingWhenItsMentorIsDeleted()
+			throws Exception {
+		AppUser mentor = user(UserRole.MENTOR, "Mert Demir", UID);
+		String email = mentor.getEmail();
+		AppUser mentee = user(UserRole.MENTEE, "Ayla Yurt", null);
+		Organization startup = organization("Shared Startup", mentee);
+		join(mentee, startup);
+		// The bot joins a few minutes before the start, so the session is still ahead when the deletion runs.
+		Meeting recorded = meeting(startup, mentor, Instant.now().plus(3, ChronoUnit.MINUTES), MeetingStatus.SCHEDULED);
+		recorded.setMeetLink("https://meet.google.com/abc-defg-hij");
+		recorded.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		recorded.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		recorded.setBotDispatchedAt(Instant.now().minus(1, ChronoUnit.MINUTES));
+		flushAndClear();
+
+		delete(admin, mentor.getId(), email).andExpect(status().isOk());
+
+		Meeting closed = entityManager.find(Meeting.class, recorded.getId());
+		assertThat(closed.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(closed.getRecordingStoppedAt()).isNotNull();
+		// Nothing the bot heard is stored about a deleted person.
+		assertThat(closed.getRecordingDeletedAt()).isNotNull();
+	}
+
+	@Test
+	void aDeletedStudentsRecordedPeerSessionsGoNowAndALiveSessionsBotLeavesKeepingNothing() throws Exception {
+		AppUser mentee = user(UserRole.MENTEE, "Ayla Yurt", UID);
+		String email = mentee.getEmail();
+		AppUser mentor = user(UserRole.MENTOR, "Mert Demir", null);
+		AppUser founder = user(UserRole.MENTEE, "Team Founder", null);
+		Organization startup = organization("Shared Startup", founder);
+		join(founder, startup);
+		join(mentee, startup);
+		MentorshipRequest peer = request(mentee, startup, mentor, MentorshipRequestStatus.ACCEPTED);
+		Instant agreed = Instant.now().minus(3, ChronoUnit.DAYS);
+		// Held two days ago and recorded: well inside the retention period.
+		Meeting held = meeting(startup, mentor, Instant.now().minus(2, ChronoUnit.DAYS), MeetingStatus.COMPLETED);
+		held.setMentorshipRequest(peer);
+		held.setRecordConsentMentorAt(agreed);
+		held.setRecordConsentMenteeAt(agreed);
+		held.setBotDispatchedAt(held.getScheduledAt().minus(2, ChronoUnit.MINUTES));
+		held.setRecordingStoppedAt(held.getScheduledAt().plus(40, ChronoUnit.MINUTES));
+		MeetingAssistantShare recording = MeetingAssistantShare.emptyFor(held);
+		recording.setTranscriptS3Key("meetings/held/transcript.json");
+		recording.setReportS3Key("meetings/held/report.json");
+		entityManager.persist(recording);
+		// Started ten minutes ago with the bot in the room: not ahead any more, so not cancelled with the plans.
+		Meeting live = meeting(startup, mentor, Instant.now().minus(10, ChronoUnit.MINUTES), MeetingStatus.SCHEDULED);
+		live.setMentorshipRequest(peer);
+		live.setMeetLink("https://meet.google.com/abc-defg-hij");
+		live.setRecordConsentMentorAt(agreed);
+		live.setRecordConsentMenteeAt(agreed);
+		live.setBotDispatchedAt(Instant.now().minus(12, ChronoUnit.MINUTES));
+		// A team meeting nobody was asked to record: its notes are the team's and stay.
+		Meeting teamMeeting = meeting(startup, mentor, Instant.now().minus(5, ChronoUnit.DAYS),
+				MeetingStatus.COMPLETED);
+		teamMeeting.setMentorshipRequest(peer);
+		MeetingAssistantShare teamNotes = MeetingAssistantShare.emptyFor(teamMeeting);
+		teamNotes.setTranscriptS3Key("meetings/team/transcript.json");
+		entityManager.persist(teamNotes);
+		// Two other students' recorded session: nothing to do with the deleted person.
+		AppUser otherMentee = user(UserRole.MENTEE, "Kerem Ates", null);
+		MentorshipRequest others = request(otherMentee, startup, mentor, MentorshipRequestStatus.ACCEPTED);
+		Meeting othersHeld = meeting(startup, mentor, Instant.now().minus(1, ChronoUnit.DAYS),
+				MeetingStatus.COMPLETED);
+		othersHeld.setMentorshipRequest(others);
+		othersHeld.setRecordConsentMentorAt(agreed);
+		othersHeld.setRecordConsentMenteeAt(agreed);
+		MeetingAssistantShare othersRecording = MeetingAssistantShare.emptyFor(othersHeld);
+		othersRecording.setTranscriptS3Key("meetings/others/transcript.json");
+		entityManager.persist(othersRecording);
+		flushAndClear();
+
+		delete(admin, mentee.getId(), email).andExpect(status().isOk());
+
+		assertThat(entityManager.find(MeetingAssistantShare.class, recording.getId())).isNull();
+		assertThat(entityManager.find(Meeting.class, held.getId()).getRecordingDeletedAt()).isNotNull();
+		verify(objectStorage).delete("meetings/held/transcript.json");
+		verify(objectStorage).delete("meetings/held/report.json");
+		Meeting stillOn = entityManager.find(Meeting.class, live.getId());
+		assertThat(stillOn.getRecordingStoppedAt()).isNotNull();
+		assertThat(stillOn.getRecordingDeletedAt()).isNotNull();
+		assertThat(stillOn.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		assertThat(entityManager.find(MeetingAssistantShare.class, teamNotes.getId())).isNotNull();
+		assertThat(entityManager.find(Meeting.class, teamMeeting.getId()).getRecordingDeletedAt()).isNull();
+		verify(objectStorage, never()).delete("meetings/team/transcript.json");
+		assertThat(entityManager.find(MeetingAssistantShare.class, othersRecording.getId())).isNotNull();
+		assertThat(entityManager.find(Meeting.class, othersHeld.getId()).getRecordingDeletedAt()).isNull();
+		verify(objectStorage, never()).delete("meetings/others/transcript.json");
 	}
 
 	@Test

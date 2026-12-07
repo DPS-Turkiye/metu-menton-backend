@@ -31,7 +31,9 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingAssistantShare;
 import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.repository.MeetingAssistantShareRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -43,6 +45,8 @@ class PeerAppointmentServiceTest {
 	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
 	private final MentorSlotHolds holds = mock(MentorSlotHolds.class);
+	private final MeetingAssistantShareRepository shares = mock(MeetingAssistantShareRepository.class);
+	private final PeerRecordingService recordings = mock(PeerRecordingService.class);
 	private PeerAppointmentService service;
 
 	private AppUser ayse;
@@ -51,7 +55,7 @@ class PeerAppointmentServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds);
+		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds, shares, recordings);
 		ayse = user("Ayşe Yılmaz");
 		zeynep = user("Zeynep Demir");
 		mehmet = user("Mehmet Kaya");
@@ -95,6 +99,24 @@ class PeerAppointmentServiceTest {
 		assertThat(mentee.topic()).isEqualTo("CV'me bakar mısın?");
 		assertThat(mentee.counterpart().userId()).isEqualTo(mehmet.getId());
 		assertThat(mentee.onlineUrl()).isEqualTo("https://meet.google.com/abc-defg-hij");
+	}
+
+	@Test
+	void aSessionCarriesItsRecordingAsTheViewersSideSeesItWithWhatIsStored() {
+		Instant startsAt = Instant.parse("2026-11-20T09:00:00Z");
+		MentorshipRequest asMentor = request(ayse, zeynep, "INTERNATIONAL", "Erasmus başvurusu");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(asMentor));
+		Meeting session = meeting(asMentor, startsAt, 45, MeetingStatus.SCHEDULED);
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of(session));
+		MeetingAssistantShare stored = MeetingAssistantShare.emptyFor(session);
+		when(shares.findByMeetingIdIn(List.of(session.getId()))).thenReturn(List.of(stored));
+		AppointmentResponse.Recording recording = new AppointmentResponse.Recording(false, true, false, true, true,
+				true, false, false, false, false, false, false, false, false, false);
+		when(recordings.state(session, asMentor, true, stored)).thenReturn(recording);
+
+		assertThat(service.appointments(zeynep.getId())).singleElement()
+				.extracting(AppointmentResponse::recording).isEqualTo(recording);
 	}
 
 	@Test

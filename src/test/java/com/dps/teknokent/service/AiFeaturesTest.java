@@ -104,9 +104,18 @@ class AiFeaturesTest {
 		assertThat(features.pgvectorEnabled()).isFalse();
 	}
 
+	@Test
+	void odtuRunsTheMeetingReportOnlyWhenItsSwitchTurnsItOn() {
+		AiFeatures features = new AiFeatures(Edition.ODTU, Map.of(AiFeature.MEETING_REPORT, "true"), "");
+
+		assertThat(features.snapshot()).isEqualTo(new AiFeaturesResponse(false, false, false, true, false));
+		features.require(AiFeature.MEETING_REPORT);
+		assertThatThrownBy(() -> features.require(AiFeature.MATCHING)).isInstanceOf(AiFeatureDisabledException.class);
+	}
+
 	@ParameterizedTest
-	@EnumSource(AiFeature.class)
-	void odtuRefusesToStartWithAnyAiFeatureSwitchedOn(AiFeature feature) {
+	@EnumSource(value = AiFeature.class, mode = EnumSource.Mode.EXCLUDE, names = "MEETING_REPORT")
+	void odtuRefusesToStartWithAnyOtherAiFeatureSwitchedOn(AiFeature feature) {
 		assertThatThrownBy(() -> new AiFeatures(Edition.ODTU, Map.of(feature, "true"), ""))
 				.isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("ODTU")
@@ -128,8 +137,10 @@ class AiFeaturesTest {
 		assertThat(teknokent.snapshot()).isEqualTo(new AiFeaturesResponse(false, true, true, true, false));
 		assertThat(teknokent.pgvectorEnabled()).isFalse();
 		assertThat(odtu.snapshot()).isEqualTo(new AiFeaturesResponse(false, false, false, false, false));
-		assertThatThrownBy(() -> new AiFeatures(new EditionService("ODTU"), "", "", "", "yes", "", ""))
+		assertThat(new AiFeatures(new EditionService("ODTU"), "", "", "", "yes", "", "").snapshot())
+				.isEqualTo(new AiFeaturesResponse(false, false, false, true, false));
+		assertThatThrownBy(() -> new AiFeatures(new EditionService("ODTU"), "", "", "yes", "", "", ""))
 				.isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("AI_MEETING_REPORT_ENABLED");
+				.hasMessageContaining("AI_MATCHING_ENABLED");
 	}
 }

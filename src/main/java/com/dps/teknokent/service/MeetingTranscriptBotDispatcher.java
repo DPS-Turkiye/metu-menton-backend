@@ -28,6 +28,7 @@ public class MeetingTranscriptBotDispatcher {
 
 	private final MeetingRepository meetingRepository;
 	private final AssistantService assistantService;
+	private final RecordingConsentGate consentGate;
 
 	// No transaction around the Vexa calls: each is a network round trip that must not hold a pool connection.
 	public int dispatchDueMeetings(Instant now) {
@@ -40,7 +41,7 @@ public class MeetingTranscriptBotDispatcher {
 		Map<String, List<Meeting>> byLink = new LinkedHashMap<>();
 		for (Meeting meeting : due) {
 			String link = meeting.getMeetLink();
-			if (link == null || link.isBlank()) {
+			if (link == null || link.isBlank() || !consentGate.mayDispatch(meeting)) {
 				continue;
 			}
 			Integer durationMinutes = meeting.getDurationMinutes();

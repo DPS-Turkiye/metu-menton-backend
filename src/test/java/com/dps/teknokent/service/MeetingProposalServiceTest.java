@@ -236,6 +236,35 @@ class MeetingProposalServiceTest {
 	}
 
 	@Test
+	void aNewTimeForAPeerSessionWhoseBotIsInTheRoomIsRefusedWhenProposedAndWhenConfirmed() {
+		Meeting meeting = scheduledMeeting();
+		botInTheRoom(meeting);
+		when(appUserRepository.findById(mentor.getId())).thenReturn(Optional.of(mentor));
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+
+		assertThatThrownBy(() -> service.proposeReschedule(mentor.getId(), meeting.getId(),
+				new RescheduleMeetingRequest(null, nextWeek, null))).isInstanceOf(ConflictException.class);
+		verify(proposalRepository, never()).save(any());
+
+		// The bot went in while the proposal waited for its second answer.
+		Instant original = meeting.getScheduledAt();
+		MeetingProposal proposal = pending(meeting.getId());
+		proposal.setMentorAcceptedAt(Instant.now());
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+
+		assertThatThrownBy(() -> service.accept(lead.getId(), proposal.getId())).isInstanceOf(ConflictException.class);
+		assertThat(meeting.getScheduledAt()).isEqualTo(original);
+		assertThat(proposal.getStatus()).isEqualTo(MeetingProposalStatus.PENDING);
+		verify(meetingRepository).findForUpdate(meeting.getId());
+	}
+
+	private static void botInTheRoom(Meeting meeting) {
+		meeting.setRecordConsentMentorAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setRecordConsentMenteeAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		meeting.setBotDispatchedAt(Instant.now());
+	}
+
+	@Test
 	void aDeclineClosesTheProposalAndTellsTheCoordinatorWhy() {
 		MeetingProposal proposal = pending(null);
 		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));

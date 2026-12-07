@@ -13,7 +13,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
 import com.dps.teknokent.domain.DocumentKind;
@@ -30,6 +32,7 @@ import com.dps.teknokent.dto.responses.PeerWeeklySummary;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurOnboarding;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingAssistantShare;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.Mentorship;
@@ -51,6 +54,7 @@ import com.dps.teknokent.repository.UserDeletionCleanupRepository;
 import com.dps.teknokent.util.Texts;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -98,6 +102,7 @@ class UserDataEraser {
 	private final UserDeletionAuditRepository auditRepository;
 	private final UserDeletionCleanupRepository cleanupRepository;
 	private final JsonMapper jsonMapper;
+	private final ApplicationEventPublisher eventPublisher;
 
 	/**
 	 * Erases {@code target} and returns the audit row's id. {@code firebaseUids} are the logins to remove once this
@@ -112,9 +117,11 @@ class UserDataEraser {
 		closeOpenRequests(id, toTell);
 		List<UUID> archived = leaveOrganizations(target, now);
 		cancelLiveWork(id, archived, now, toTell);
+		List<String> recordingKeys = discardPeerRecordings(id, now);
 		entityManager.flush();
 
-		List<String> storageKeys = deleteDocuments(id, archived);
+		List<String> storageKeys = new ArrayList<>(deleteDocuments(id, archived));
+		storageKeys.addAll(recordingKeys);
 		deleteOwnData(id, email, archived, firebaseUids);
 		stripFromSharedRecords(id, email, fullName);
 
@@ -262,8 +269,11 @@ class UserDataEraser {
 	 */
 	private void cancelLiveWork(UUID id, List<UUID> archived, Instant now, Map<UUID, AppUser> toTell) {
 		List<Meeting> meetings = new ArrayList<>(entityManager.createQuery(
-				"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now and m.mentor.id = :id",
+				"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now and m.mentor.id = :id "
+						+ "order by m.id",
 				Meeting.class)
+				// Locked: a whole-row write must not undo a consent, stop or deletion saved meanwhile.
+				.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 				.setParameter("scheduled", MeetingStatus.SCHEDULED)
 				.setParameter("now", now)
 				.setParameter("id", id)
@@ -282,8 +292,10 @@ class UserDataEraser {
 		if (!archived.isEmpty()) {
 			meetings.addAll(entityManager.createQuery(
 					"select m from Meeting m where m.status = :scheduled and m.scheduledAt > :now "
-							+ "and m.organization.id in :archived and (m.mentor is null or m.mentor.id <> :id)",
+							+ "and m.organization.id in :archived and (m.mentor is null or m.mentor.id <> :id) "
+							+ "order by m.id",
 					Meeting.class)
+					.setLockMode(LockModeType.PESSIMISTIC_WRITE)
 					.setParameter("scheduled", MeetingStatus.SCHEDULED)
 					.setParameter("now", now)
 					.setParameter("archived", archived)
@@ -309,6 +321,8 @@ class UserDataEraser {
 
 		Set<UUID> teams = new LinkedHashSet<>();
 		for (Meeting meeting : meetings) {
+			// The bot leaves, and nothing about the erased person is stored after the erasure.
+			PeerBotRecall.discardingIfInRoom(meeting, eventPublisher);
 			meeting.setStatus(MeetingStatus.CANCELLED);
 			tell(toTell, meeting.getMentor());
 			teams.add(meeting.getOrganization().getId());
@@ -327,6 +341,45 @@ class UserDataEraser {
 		if (!teams.isEmpty()) {
 			appUserRepository.findByOrganizationIdInOrderByFullNameAsc(teams).forEach(member -> tell(toTell, member));
 		}
+	}
+
+	/**
+	 * The person's recorded peer sessions, on either side, go now rather than at the end of the retention period: a
+	 * bot still in the room leaves and keeps nothing, nothing arriving later is stored, and the stored transcripts and
+	 * reports are deleted. Returns their storage keys, removed once this transaction has committed. Only a session
+	 * someone agreed to record can hold a recording, so a team's meeting notes are not touched.
+	 */
+	private List<String> discardPeerRecordings(UUID id, Instant now) {
+		List<Meeting> recorded = entityManager.createQuery(
+				"select m from Meeting m join m.mentorshipRequest r where (r.mentor.id = :id or r.requester.id = :id) "
+						+ "and (m.recordConsentMentorAt is not null or m.recordConsentMenteeAt is not null) "
+						+ "order by m.id",
+				Meeting.class)
+				// In id order, like the meetings locked above: two erasures sharing sessions rarely meet in opposite
+				// order, and if they do, one rolls back and can be run again.
+				.setLockMode(LockModeType.PESSIMISTIC_WRITE)
+				.setParameter("id", id)
+				.getResultList();
+		if (recorded.isEmpty()) {
+			return List.of();
+		}
+		for (Meeting meeting : recorded) {
+			PeerBotRecall.discardingIfInRoom(meeting, eventPublisher);
+			if (meeting.getRecordingDeletedAt() == null) {
+				meeting.setRecordingDeletedAt(now);
+			}
+		}
+		List<UUID> ids = recorded.stream().map(Meeting::getId).toList();
+		List<String> keys = entityManager.createQuery(
+				"select s from MeetingAssistantShare s where s.meeting.id in :ids", MeetingAssistantShare.class)
+				.setParameter("ids", ids)
+				.getResultList()
+				.stream()
+				.flatMap(share -> Stream.of(share.getTranscriptS3Key(), share.getReportS3Key()))
+				.filter(key -> key != null && !key.isBlank())
+				.toList();
+		update("delete from MeetingAssistantShare s where s.meeting.id in :ids", "ids", ids);
+		return keys;
 	}
 
 	private static void tell(Map<UUID, AppUser> toTell, AppUser person) {

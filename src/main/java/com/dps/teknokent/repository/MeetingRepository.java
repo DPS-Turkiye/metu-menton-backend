@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,6 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.entity.Meeting;
+
+import jakarta.persistence.LockModeType;
 
 public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
@@ -54,7 +57,17 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	List<Meeting> findByMeetLinkContainingIgnoreCase(String meetLinkFragment);
 
-	List<Meeting> findByStatusAndMeetLinkContainingIgnoreCase(MeetingStatus status, String meetLinkFragment);
+	/**
+	 * Row-locked, in id order so two closes of one room can't deadlock: the bot's close writes whole rows, so it must
+	 * not write back a consent, stop or deletion that a person saved after these were read.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	List<Meeting> findByStatusAndMeetLinkContainingIgnoreCaseOrderByIdAsc(MeetingStatus status,
+			String meetLinkFragment);
+
+	/** Meetings on a Meet code around a time, for telling whether a session has its room to itself. */
+	List<Meeting> findByMeetLinkContainingIgnoreCaseAndStatusNotAndScheduledAtBetween(String meetLinkFragment,
+			MeetingStatus status, Instant from, Instant to);
 
 	Optional<Meeting> findByMentorIdAndOrganizationIdAndScheduledAt(
 			UUID mentorId, UUID organizationId, Instant scheduledAt);
@@ -157,4 +170,24 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 			where m.id in :ids and (m.meetLink is null or m.meetLink = '')
 			and m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED""")
 	int setMissingLink(@Param("ids") Collection<UUID> ids, @Param("link") String link, @Param("at") Instant at);
+
+	/** The meeting, row-locked until the transaction ends, so two people changing it at once are applied in turn. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.id = :id")
+	Optional<Meeting> findForUpdate(@Param("id") UUID id);
+
+	/** The meetings with these ids, row-locked in id order like a room's close. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.id in :ids order by m.id")
+	List<Meeting> findAllForUpdate(@Param("ids") Collection<UUID> ids);
+
+	/** The meetings whose transcript is due to be asked for again, row-locked in id order. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.transcriptRetryAt <= :now order by m.id")
+	List<Meeting> findTranscriptRetriesDue(@Param("now") Instant now);
+
+	/** A request's meeting, row-locked like {@link #findForUpdate}. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId")
+	Optional<Meeting> findByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
 }

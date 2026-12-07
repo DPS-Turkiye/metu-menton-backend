@@ -18,10 +18,14 @@ import com.dps.teknokent.service.GoogleMeetClient;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
+import com.google.auth.oauth2.UserCredentials;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** Meet links made by Menton's own Google Workspace account. Nothing here exists unless a deployment turns it on. */
+/**
+ * Meet links made by one Google account: a Workspace user a service account acts as, or a personal account that
+ * signed in once and left a refresh token. Nothing here exists unless a deployment turns it on.
+ */
 @Configuration
 @ConditionalOnProperty(prefix = "app.google-meet", name = "enabled", havingValue = "true")
 public class GoogleMeetConfig {
@@ -35,8 +39,16 @@ public class GoogleMeetConfig {
 			@Value("${app.google-meet.credentials-json}") String credentialsJson,
 			@Value("${app.google-meet.user}") String user,
 			@Value("${app.google-meet.access-type}") String accessType,
+			@Value("${app.google-meet.oauth.client-id:}") String clientId,
+			@Value("${app.google-meet.oauth.client-secret:}") String clientSecret,
+			@Value("${app.google-meet.oauth.refresh-token:}") String refreshToken,
 			JsonMapper jsonMapper) {
-		GoogleCredentials credentials = credentials(credentialsJson, user);
+		// Any OAuth value set means OAuth was meant: a missing one is an error naming the OAuth keys, not a silent
+		// fall back to the service account.
+		boolean oauth = !(clientId.isBlank() && clientSecret.isBlank() && refreshToken.isBlank());
+		GoogleCredentials credentials = oauth
+				? userCredentials(clientId, clientSecret, refreshToken)
+				: credentials(credentialsJson, user);
 		JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
 				.connectTimeout(Duration.ofSeconds(5))
 				.build());
@@ -56,6 +68,22 @@ public class GoogleMeetConfig {
 			// The cause could quote the key, so it is left out.
 			throw new IllegalStateException("GOOGLE_MEET_CREDENTIALS_JSON is not a valid service account key");
 		}
+	}
+
+	/**
+	 * A personal account (no Workspace) that allowed this one scope through the OAuth client once; the refresh token
+	 * carries the scope it was given.
+	 */
+	static GoogleCredentials userCredentials(String clientId, String clientSecret, String refreshToken) {
+		if (clientId.isBlank() || clientSecret.isBlank() || refreshToken.isBlank()) {
+			throw new IllegalStateException("GOOGLE_MEET_OAUTH_CLIENT_ID, GOOGLE_MEET_OAUTH_CLIENT_SECRET and "
+					+ "GOOGLE_MEET_OAUTH_REFRESH_TOKEN are required together");
+		}
+		return UserCredentials.newBuilder()
+				.setClientId(clientId.trim())
+				.setClientSecret(clientSecret.trim())
+				.setRefreshToken(refreshToken.trim())
+				.build();
 	}
 
 	private static String accessToken(GoogleCredentials credentials) {

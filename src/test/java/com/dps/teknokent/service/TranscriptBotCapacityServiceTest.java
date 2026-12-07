@@ -39,7 +39,8 @@ class TranscriptBotCapacityServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		capacity = new TranscriptBotCapacityService(meetingRepository, 3);
+		capacity = new TranscriptBotCapacityService(meetingRepository, 3,
+				TestRecordingGates.teknokent(meetingRepository));
 	}
 
 	@Test
@@ -140,7 +141,8 @@ class TranscriptBotCapacityServiceTest {
 
 	@Test
 	void namesTheFirstStartThatReallyFitsNotJustTheFirstBotToLeave() {
-		TranscriptBotCapacityService twoBots = new TranscriptBotCapacityService(meetingRepository, 2);
+		TranscriptBotCapacityService twoBots = new TranscriptBotCapacityService(meetingRepository, 2,
+				TestRecordingGates.teknokent(meetingRepository));
 		recorded(meeting("a", TEN, 30), meeting("b", TEN, 60), meeting("c", TEN.plusSeconds(45 * MINUTE), 75));
 
 		// After "a" leaves at 10:35, "b" and "c" still overlap; only once "b" has left at 11:05 is a bot free.

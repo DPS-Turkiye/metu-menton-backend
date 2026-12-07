@@ -20,8 +20,9 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * Which {@link AiFeature}s this deployment may use, and whether the pgvector shortlist (which only feeds matching)
- * runs. An unset switch follows the edition: on in Teknokent, so a deployment that sets none of them behaves as
- * before. A feature the edition does not allow ({@link Edition#allowsAi}) stays off whatever its switch says, and a
+ * runs. An unset switch follows the edition ({@link Edition#runsAiUnlessSwitchedOff}): on in Teknokent, so a
+ * deployment that sets none of them behaves as before, and off in ODTÜ. A feature the edition does not allow
+ * ({@link Edition#allowsAi}) stays off whatever its switch says, and a
  * switch that turns one on stops the startup, so a copied env file cannot quietly send that edition's data to the AI
  * provider.
  */
@@ -62,19 +63,22 @@ public class AiFeatures {
 	AiFeatures(Edition edition, Map<AiFeature, String> switches, String pgvectorSwitch) {
 		for (AiFeature feature : AiFeature.values()) {
 			String variable = VARIABLES.getOrDefault(feature, feature.name());
-			if (decide(edition, edition.allowsAi(feature), variable, switches.getOrDefault(feature, ""))) {
+			if (decide(edition, edition.allowsAi(feature), edition.runsAiUnlessSwitchedOff(feature), variable,
+					switches.getOrDefault(feature, ""))) {
 				enabled.add(feature);
 			}
 		}
-		pgvector = decide(edition, edition.allowsAi(AiFeature.MATCHING), PGVECTOR_VARIABLE, pgvectorSwitch);
+		pgvector = decide(edition, edition.allowsAi(AiFeature.MATCHING),
+				edition.runsAiUnlessSwitchedOff(AiFeature.MATCHING), PGVECTOR_VARIABLE, pgvectorSwitch);
 		log.info("AI features on in the {} edition: {}; pgvector shortlist: {}", edition,
 				enabled.isEmpty() ? "none" : enabled, pgvector ? "on" : "off");
 	}
 
-	private static boolean decide(Edition edition, boolean allowed, String variable, String value) {
+	private static boolean decide(Edition edition, boolean allowed, boolean onByDefault, String variable,
+			String value) {
 		Boolean setting = parse(variable, value);
 		if (allowed) {
-			return setting == null || setting;
+			return setting == null ? onByDefault : setting;
 		}
 		if (Boolean.TRUE.equals(setting)) {
 			throw new IllegalStateException(variable + " is on, but the " + edition
