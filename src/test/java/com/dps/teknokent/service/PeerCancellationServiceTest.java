@@ -22,6 +22,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -228,23 +229,53 @@ class PeerCancellationServiceTest {
 	}
 
 	@Test
-	void anotherPersonsOrANonPeerSessionIsNotFound() {
+	void anotherPersonsOrANonPeerSessionIsNotFoundAndNothingIsLocked() {
 		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
-		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
 		assertThatThrownBy(() -> service.cancelSession(outsider.getId(), next.getId(), null))
 				.isInstanceOf(ResourceNotFoundException.class);
 
 		Meeting teamMeeting = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
 		teamMeeting.setMentorshipRequest(null);
-		when(meetings.findForUpdate(teamMeeting.getId())).thenReturn(Optional.of(teamMeeting));
 		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), teamMeeting.getId(), null))
 				.isInstanceOf(ResourceNotFoundException.class);
 
 		UUID missing = UUID.randomUUID();
-		when(meetings.findForUpdate(missing)).thenReturn(Optional.empty());
 		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), missing, null))
 				.isInstanceOf(ResourceNotFoundException.class);
 		assertThat(next.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		verify(meetings, never()).findForUpdate(any());
+	}
+
+	@Test
+	void theConsentsOfACancelledSessionLapseSoNothingCouldRecordIt() {
+		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		next.setRecordConsentMentorAt(NOW.minus(Duration.ofHours(2)));
+		next.setRecordConsentMenteeAt(NOW.minus(Duration.ofHours(1)));
+		next.setTranscribeRequested(true);
+		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
+
+		service.cancelSession(mentee.getId(), next.getId(), null);
+
+		assertThat(next.getRecordConsentMentorAt()).isNull();
+		assertThat(next.getRecordConsentMenteeAt()).isNull();
+		assertThat(next.isTranscribeRequested()).isFalse();
+	}
+
+	@Test
+	void theLongestReasonFitsTheNotificationAndTheMailCarriesAllOfIt() {
+		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
+		String reason = "ç".repeat(499) + "Z";
+
+		service.cancelSession(mentee.getId(), next.getId(), reason);
+
+		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+		verify(notifications).create(eq(mentor), eq(NotificationCategory.MEETING_CHANGE), anyString(), body.capture(),
+				eq("/student/appointments"));
+		assertThat(body.getValue()).hasSizeLessThanOrEqualTo(500).endsWith("…");
+		ArgumentCaptor<String> mailBody = ArgumentCaptor.forClass(String.class);
+		verify(mail).sendAfterCommit(eq(mentor.getEmail()), anyString(), mailBody.capture());
+		assertThat(mailBody.getValue()).contains(reason);
 	}
 
 	@Test
@@ -300,6 +331,8 @@ class PeerCancellationServiceTest {
 		meeting.setScheduledAt(startsAt);
 		meeting.setDurationMinutes(45);
 		meeting.setStatus(status);
+		when(meetings.findPartiesByMeetingId(meeting.getId()))
+				.thenAnswer(call -> Optional.ofNullable(meeting.getMentorshipRequest()).map(found -> partiesOf(found)));
 		return meeting;
 	}
 

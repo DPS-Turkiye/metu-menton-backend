@@ -3,6 +3,7 @@ package com.dps.teknokent.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -37,6 +38,8 @@ import com.dps.teknokent.util.Texts;
 public class PeerCancellationService {
 
 	private static final String APPOINTMENTS = "/student/appointments";
+	/** {@code notification.body} is VARCHAR(500); the mail carries the whole reason. */
+	private static final int NOTIFICATION_BODY_MAX = 500;
 
 	private final PeerMentoringService peerMentoringService;
 	private final MentorshipRequestRepository requests;
@@ -104,13 +107,16 @@ public class PeerCancellationService {
 	@Transactional
 	public void cancelSession(UUID actorId, UUID meetingId, @Nullable String reason) {
 		AppUser student = peerMentoringService.requireStudent(actorId);
-		Meeting meeting = meetings.findForUpdate(meetingId)
-				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
-		MentorshipRequest request = meeting.getMentorshipRequest();
-		if (request == null || !isPeerParty(request.getSupportArea(), request.getMentor().getId(),
-				request.getRequester().getId(), student)) {
+		// Checked before the lock, so nobody outside the pair can hold the meeting's row.
+		if (meetings.findPartiesByMeetingId(meetingId)
+				.filter(found -> isPeerParty(found.getSupportArea(), found.getMentorId(), found.getRequesterId(),
+						student))
+				.isEmpty()) {
 			throw new ResourceNotFoundException("Meeting not found: " + meetingId);
 		}
+		Meeting meeting = meetings.findForUpdate(meetingId)
+				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
+		MentorshipRequest request = Objects.requireNonNull(meeting.getMentorshipRequest());
 		if (!isUpcoming(meeting, clock.instant())) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerSessionNotCancellable"));
 		}
@@ -130,7 +136,7 @@ public class PeerCancellationService {
 	 */
 	private void cancel(Meeting meeting) {
 		PeerBotRecall.discardingIfInRoom(meeting, events);
-		meeting.setStatus(MeetingStatus.CANCELLED);
+		meeting.cancel();
 	}
 
 	private void tell(AppUser recipient, String title, String body, @Nullable String reason) {
@@ -141,7 +147,8 @@ public class PeerCancellationService {
 		String text = reason == null
 				? body
 				: body + " " + Texts.get(recipient, "notification.peerCancelled.reason", reason);
-		notifications.create(recipient, NotificationCategory.MEETING_CHANGE, title, text, APPOINTMENTS);
+		notifications.create(recipient, NotificationCategory.MEETING_CHANGE, title,
+				TextUtils.clip(text, NOTIFICATION_BODY_MAX), APPOINTMENTS);
 		mail.sendAfterCommit(recipient.getEmail(), title, Texts.get(recipient, "mail.peerCancelled.body",
 				recipient.getFullName(), text, mail.link(APPOINTMENTS)));
 	}

@@ -120,6 +120,39 @@ class PeerCancellationQueriesTest {
 		assertThat(meetings.findById(planned.getId()).orElseThrow().getBotDispatchedAt()).isNotNull();
 	}
 
+	@Test
+	void aCancelledSessionGivesWayToTheOneBookedAfterIt() {
+		Meeting cancelled = meeting("2026-12-12T11:00:00Z", MeetingStatus.CANCELLED);
+		entityManager.flush();
+		entityManager.clear();
+		assertThat(meetings.findLiveByMentorshipRequestId(request.getId())).isEmpty();
+		assertThat(meetings.findLiveByMentorshipRequestIdForUpdate(request.getId())).isEmpty();
+
+		Meeting rebooked = meeting("2026-12-14T11:00:00Z", MeetingStatus.SCHEDULED);
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(meetings.findLiveByMentorshipRequestId(request.getId())).map(Meeting::getId)
+				.contains(rebooked.getId());
+		assertThat(meetings.findLiveByMentorshipRequestIdForUpdate(request.getId())).map(Meeting::getId)
+				.contains(rebooked.getId());
+		assertThat(meetings.findById(cancelled.getId())).isPresent();
+	}
+
+	@Test
+	void readsWhoASessionIsBetweenWithoutLoadingIt() {
+		Meeting session = meeting("2026-12-12T11:00:00Z", MeetingStatus.SCHEDULED);
+		entityManager.flush();
+		entityManager.clear();
+
+		MentorshipRequestRepository.Parties parties = meetings.findPartiesByMeetingId(session.getId()).orElseThrow();
+
+		assertThat(parties.getMentorId()).isEqualTo(mentor.getId());
+		assertThat(parties.getRequesterId()).isEqualTo(mentee.getId());
+		assertThat(parties.getSupportArea()).isEqualTo("CAREER_INTERNSHIP");
+		assertThat(meetings.findPartiesByMeetingId(UUID.randomUUID())).isEmpty();
+	}
+
 	private Meeting meeting(String startsAt, MeetingStatus status) {
 		Meeting meeting = new Meeting();
 		meeting.setOrganization(team);
