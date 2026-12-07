@@ -31,6 +31,7 @@ import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
+import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
@@ -44,6 +45,9 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class IskurScheduleChangeService {
+
+	/** Each side of the hours in a notice, so old and new both fit the 500-character body even at 28 ranges. */
+	static final int HOURS_TEXT_MAX = 200;
 
 	private final IskurInternService interns;
 	private final IskurOnboardingService onboardingService;
@@ -59,10 +63,11 @@ public class IskurScheduleChangeService {
 	@Transactional
 	public IskurOnboardingResponse changeSchedule(UUID actorId, IskurScheduleChangeRequest request) {
 		Program program = requireProgram(actorId);
+		IskurPlacement placement = requirePlacement(program, actorId);
+		// A coordinator can place an intern who never sent the form; the hours come from the form, so it goes first.
 		IskurOnboarding form = onboardings.findForUpdate(program.getId(), actorId)
 				.filter(IskurOnboarding::isSubmitted)
-				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.iskurScheduleNotPlaced")));
-		IskurPlacement placement = requirePlacement(program, actorId);
+				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.iskurScheduleNoForm")));
 		Integer days = IskurOnboardingService.placedDays(placement, form);
 		if (days == null) {
 			throw new ConflictException(Texts.forRequest("error.iskurScheduleNotPlaced"));
@@ -70,20 +75,20 @@ public class IskurScheduleChangeService {
 		List<IskurScheduleRange> next = IskurOnboardingService.ranges(request.schedule());
 		IskurOnboardingService.requireScheduleFits(next, days);
 		List<IskurScheduleRange> previous = List.copyOf(form.getRanges());
+		form.setWeeklyDays(days.shortValue());
 		if (sameRanges(previous, next)) {
 			return onboardingService.get(actorId);
 		}
 		form.getRanges().clear();
 		form.getRanges().addAll(next);
-		form.setWeeklyDays(days.shortValue());
 		form.setUpdatedAt(Instant.now());
 		onboardings.save(form);
 		String internName = internName(actorId);
 		recipients(program, placement).forEach(coordinator -> notifications.create(coordinator,
 				NotificationCategory.GENERAL, Texts.get(coordinator, "notification.iskurScheduleChanged.title"),
 				Texts.get(coordinator, "notification.iskurScheduleChanged.body", internName,
-						scheduleText(previous, coordinator.getPreferredLanguage()),
-						scheduleText(next, coordinator.getPreferredLanguage())),
+						TextUtils.clip(scheduleText(previous, coordinator.getPreferredLanguage()), HOURS_TEXT_MAX),
+						TextUtils.clip(scheduleText(next, coordinator.getPreferredLanguage()), HOURS_TEXT_MAX)),
 				href(program)));
 		return onboardingService.get(actorId);
 	}

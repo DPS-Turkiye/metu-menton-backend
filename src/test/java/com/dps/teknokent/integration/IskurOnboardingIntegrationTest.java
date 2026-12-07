@@ -38,6 +38,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.InstitutionDataSource;
 import com.dps.teknokent.domain.IskurPlacementStatus;
 import com.dps.teknokent.domain.IskurSkillLevel;
@@ -635,6 +636,67 @@ class IskurOnboardingIntegrationTest {
 	}
 
 	@Test
+	void aWeekOfManyShortRangesStillReachesTheCoordinators() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
+		// 27 ranges of 50 minutes over the whole week: three days' worth, with up to four ranges a day.
+		List<IskurOnboardingRequest.Range> many = new ArrayList<>();
+		for (int index = 0; index < 27; index++) {
+			int start = 8 * 60 + index / 7 * 60;
+			many.add(range(DayOfWeek.of(index % 7 + 1), clock(start), clock(start + 50)));
+		}
+
+		changeSchedule(mert, many).andExpect(status().isOk())
+				.andExpect(jsonPath("$.form.schedule.length()").value(27));
+		String body = notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId()).getFirst()
+				.getBody();
+		assertThat(body).hasSizeLessThanOrEqualTo(500).contains("Önceki: Pzt 10:00–14:00", "Yeni: Pzt 08:00–08:50",
+				"…");
+	}
+
+	@Test
+	void anInternPlacedWithoutAFormSendsTheFormFirst() throws Exception {
+		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
+		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
+				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value(Matchers.containsString("yerleştirme formunuzu gönderin")));
+		read(mert).andExpect(jsonPath("$.context.editable").value(true));
+	}
+
+	@Test
+	void theSameHoursStillTakeThePlacementsDayCount() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		IskurPlacement placement = place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(),
+				IskurTeamRole.MEMBER, null);
+		placement.setWeeklyDays((short) 3);
+		placementRepository.saveAndFlush(placement);
+		IskurOnboarding form = onboardingRepository.findByProgramIdAndUserId(program.getId(), mert.getId())
+				.orElseThrow();
+		form.setWeeklyDays((short) 2);
+		onboardingRepository.saveAndFlush(form);
+
+		changeSchedule(mert, complete().schedule()).andExpect(status().isOk())
+				.andExpect(jsonPath("$.form.weeklyDays").value(3));
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId())).isEmpty();
+	}
+
+	@Test
+	void anEnglishReaderReadsTheAskedDayCount() throws Exception {
+		submit(mert, complete()).andExpect(status().isOk());
+		IskurPlacement placement = place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(),
+				IskurTeamRole.MEMBER, null);
+		placement.setWeeklyDays((short) 2);
+		placementRepository.saveAndFlush(placement);
+		coordinator.setPreferredLanguage(AppLanguage.EN);
+		userRepository.saveAndFlush(coordinator);
+
+		askDayCount(mert, 1).andExpect(status().isNoContent());
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId()).getFirst()
+				.getBody()).contains("weekly day count from 2 to 1.");
+	}
+
+	@Test
 	void hoursStayAsTheyWereOnceTheProgramIsOver() throws Exception {
 		submit(mert, complete()).andExpect(status().isOk());
 		place(mert, teamRepository.findByUnitId(kreatif.getId()).getFirst(), IskurTeamRole.MEMBER, null);
@@ -644,9 +706,14 @@ class IskurOnboardingIntegrationTest {
 		changeSchedule(mert, List.of(range(DayOfWeek.TUESDAY, "09:00", "16:30"),
 				range(DayOfWeek.THURSDAY, "09:00", "16:30"), range(DayOfWeek.FRIDAY, "09:00", "16:30")))
 				.andExpect(status().isNotFound());
+		askDayCount(mert, 2).andExpect(status().isNotFound());
 		assertThat(onboardingRepository.findByProgramIdAndUserId(program.getId(), mert.getId()).orElseThrow()
 				.getRanges()).extracting(IskurScheduleRange::getDayOfWeek)
 				.contains((short) DayOfWeek.MONDAY.getValue());
+	}
+
+	private static String clock(int minute) {
+		return String.format(Locale.ROOT, "%02d:%02d", minute / 60, minute % 60);
 	}
 
 	private ResultActions changeSchedule(AppUser actor, List<IskurOnboardingRequest.Range> schedule)
