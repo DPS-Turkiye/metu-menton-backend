@@ -722,7 +722,7 @@ public class PeerMentoringService {
 		return profile.menteeCapacity() != null && profile.activeMenteeCount() >= profile.menteeCapacity();
 	}
 
-	private PeerMentoringRequestResponse toResponse(MentorshipRequest request) {
+	PeerMentoringRequestResponse toResponse(MentorshipRequest request) {
 		AppUser mentor = request.getMentor();
 		AppUser mentee = request.getRequester();
 		return new PeerMentoringRequestResponse(
@@ -741,7 +741,18 @@ public class PeerMentoringService {
 						.filter(Objects::nonNull)
 						.findFirst()
 						.orElse(null),
-				PeerMeetingFormat.of(request.getMeetingMode()));
+				PeerMeetingFormat.of(request.getMeetingMode()),
+				cancellationOf(request));
+	}
+
+	private static PeerMentoringRequestResponse.@Nullable Cancellation cancellationOf(MentorshipRequest request) {
+		Instant at = request.getCancelledAt();
+		if (request.getStatus() != MentorshipRequestStatus.CANCELLED || at == null) {
+			return null;
+		}
+		AppUser by = request.getCancelledBy();
+		return new PeerMentoringRequestResponse.Cancellation(by == null ? null : by.getId(), at,
+				request.getCancelReason());
 	}
 
 	@Nullable

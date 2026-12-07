@@ -120,6 +120,24 @@ class MentorshipRequestWorkspaceQueryTest {
 		assertThat(page.getContent().getFirst().getId()).isEqualTo(active.getId());
 	}
 
+	@Test
+	void historyTab_listsAPeerMentoringOneOfThemEnded() {
+		MentorshipRequest ended = persistRequest("CAREER_INTERNSHIP", MentorshipRequestStatus.CANCELLED,
+				Instant.parse("2026-12-01T09:00:00Z"));
+		persistMeeting(ended, MeetingStatus.CANCELLED, Instant.parse("2026-12-12T11:00:00Z"), 45);
+		entityManager.flush();
+		entityManager.clear();
+
+		Instant now = Instant.parse("2026-12-06T19:00:00Z");
+		var history = workspaceQuery.findPage(mentor.getId(), null, MentorshipWorkspaceTab.HISTORY,
+				PageRequest.of(0, 7), now);
+		var active = workspaceQuery.findPage(mentor.getId(), null, MentorshipWorkspaceTab.ACTIVE,
+				PageRequest.of(0, 7), now);
+
+		assertThat(history.getContent()).extracting(MentorshipRequest::getId).containsExactly(ended.getId());
+		assertThat(active.getContent()).isEmpty();
+	}
+
 	private MentorshipRequest persistRequest(
 			String supportArea, MentorshipRequestStatus status, Instant createdAt) {
 		MentorshipRequest request = new MentorshipRequest();

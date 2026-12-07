@@ -66,6 +66,20 @@ public class Meeting {
 		}
 	}
 
+	/**
+	 * Calls off a session that has not taken place. The consents given for it lapse with it, so nothing could record
+	 * it if it ever came back; once the bot has been sent they stay, as {@link #moveTo} keeps them, because they are
+	 * what lets either person delete what it recorded.
+	 */
+	public void cancel() {
+		status = MeetingStatus.CANCELLED;
+		if (botDispatchedAt == null) {
+			recordConsentMentorAt = null;
+			recordConsentMenteeAt = null;
+			transcribeRequested = false;
+		}
+	}
+
 	public Meeting copyFor(Organization guestOrganization, AppUser guestMentor) {
 		Meeting copy = new Meeting();
 		copy.copyOf = copyOf != null ? copyOf : this;

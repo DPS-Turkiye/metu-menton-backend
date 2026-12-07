@@ -158,10 +158,14 @@ class PeerReportAccess {
 				.toList();
 	}
 
-	/** Whether the user is the mentee of an accepted peer request of the mentor's (an activity may name only them). */
+	/**
+	 * Whether the user is, or was until one of them ended it, the mentee of an accepted peer request of the mentor's
+	 * (an activity may name only them): a day's report still names a mentee met before the mentoring ended.
+	 */
 	boolean isMenteeOf(AppUser mentor, UUID menteeId) {
 		return mentorshipRequestRepository.findByMentorIdOrderByCreatedAtDesc(mentor.getId()).stream()
-				.filter(request -> request.getStatus() == MentorshipRequestStatus.ACCEPTED)
+				.filter(request -> request.getStatus() == MentorshipRequestStatus.ACCEPTED
+						|| request.getStatus() == MentorshipRequestStatus.CANCELLED)
 				.filter(request -> PeerTopicCategory.fromText(request.getSupportArea()) != null)
 				.anyMatch(request -> request.getRequester().getId().equals(menteeId));
 	}

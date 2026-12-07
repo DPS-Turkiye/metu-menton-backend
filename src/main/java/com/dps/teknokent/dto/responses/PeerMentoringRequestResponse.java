@@ -26,8 +26,14 @@ public record PeerMentoringRequestResponse(
 		/* The first meeting's time the student picked when sending it; null on requests sent before that. */
 		@Nullable Instant proposedStartsAt,
 		/* Online or face to face, as the student picked; null on requests sent before the choice existed. */
-		@Nullable PeerMeetingFormat format) {
+		@Nullable PeerMeetingFormat format,
+		/* Who ended it, when and why, once the request is CANCELLED; null otherwise. */
+		@Nullable Cancellation cancellation) {
 
 	public record Person(UUID userId, String fullName, @Nullable String department) {
+	}
+
+	/** {@code byUserId} is null only if that account row is gone; an erased account keeps its id. */
+	public record Cancellation(@Nullable UUID byUserId, Instant at, @Nullable String reason) {
 	}
 }

@@ -445,11 +445,16 @@ public class MentorshipRequestService {
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
 			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
 		}
-		if (meetingRepository.findByMentorshipRequestId(request.getId()).isPresent()) {
+		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
 		}
 
 		mentorSlotHolds.lock(request.getMentor().getId());
+		// Read again under the lock: a peer mentoring ended meanwhile has committed by now (it takes the same lock).
+		if (mentorshipRequestRepository.findStatusById(request.getId())
+				.filter(MentorshipRequestStatus.ACCEPTED::equals).isEmpty()) {
+			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
+		}
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(booking.slotId())
 				.orElseThrow(() -> new ResourceNotFoundException("Availability slot not found: " + booking.slotId()));
 		if (!slot.getMentor().getId().equals(request.getMentor().getId())) {
@@ -605,7 +610,7 @@ public class MentorshipRequestService {
 	}
 
 	private void ensureMeetingForAccepted(MentorshipRequest request, @Nullable Instant scheduledAt) {
-		Meeting meeting = meetingRepository.findByMentorshipRequestId(request.getId()).orElse(null);
+		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
 		if (meeting == null) {
 			if (scheduledAt == null) {
 				return;

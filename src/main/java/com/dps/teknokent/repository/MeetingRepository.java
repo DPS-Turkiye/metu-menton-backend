@@ -35,7 +35,13 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	long countByOrganizationIdAndStatusAndScheduledAtAfter(UUID organizationId, MeetingStatus status,
 			Instant threshold);
 
-	Optional<Meeting> findByMentorshipRequestId(UUID mentorshipRequestId);
+	/**
+	 * A request's meeting that is not cancelled. A cancelled session may be followed by a new one on the same
+	 * request, and the unique index {@code uq_meeting_mentorship_request} allows only one that is not cancelled.
+	 */
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId"
+			+ " and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED")
+	Optional<Meeting> findLiveByMentorshipRequestId(@Param("requestId") UUID mentorshipRequestId);
 
 	List<Meeting> findByMentorshipRequestIdIn(Collection<UUID> mentorshipRequestIds);
 
@@ -82,7 +88,8 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Modifying
 	@Query("""
 			update Meeting m set m.botDispatchedAt = :at, m.updatedAt = :at
-			where m.id in :ids and m.botDispatchedAt is null""")
+			where m.id in :ids and m.botDispatchedAt is null
+			and m.status = com.dps.teknokent.domain.MeetingStatus.SCHEDULED""")
 	int markBotDispatched(@Param("ids") Collection<UUID> ids, @Param("at") Instant at);
 
 	@Transactional
@@ -186,8 +193,19 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Query("select m from Meeting m where m.transcriptRetryAt <= :now order by m.id")
 	List<Meeting> findTranscriptRetriesDue(@Param("now") Instant now);
 
-	/** A request's meeting, row-locked like {@link #findForUpdate}. */
+	/** {@link #findLiveByMentorshipRequestId}, row-locked like {@link #findForUpdate}. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
-	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId")
-	Optional<Meeting> findByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId"
+			+ " and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED")
+	Optional<Meeting> findLiveByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
+
+	/** Who a meeting's request is between, read without a lock so a stranger's call takes none. */
+	@Query("select r.mentor.id as mentorId, r.requester.id as requesterId, r.supportArea as supportArea,"
+			+ " r.status as status from Meeting m join m.mentorshipRequest r where m.id = :meetingId")
+	Optional<MentorshipRequestRepository.Parties> findPartiesByMeetingId(@Param("meetingId") UUID meetingId);
+
+	/** Every meeting of a request, row-locked like {@link #findForUpdate}, in id order so two callers lock alike. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId order by m.id")
+	List<Meeting> findAllByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
 }
