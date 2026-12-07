@@ -72,6 +72,8 @@ public class IskurGroupTaskService {
 	private static final Pattern HTTPS_LINK = Pattern.compile("^https://\\S+$");
 	private static final DateTimeFormatter DAY_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
 	private static final String TEAM_HREF = "/student/team";
+	/** As far ahead as person tasks may be due: the trial weeks plus a margin. */
+	static final int MAX_WEEKS_AHEAD = 8;
 
 	private final IskurWorkspaceService workspace;
 	private final IskurInternService interns;
@@ -145,11 +147,15 @@ public class IskurGroupTaskService {
 		Program program = workspace.requireEditable(actorId, programId);
 		IskurGroupTask task = requireTask(program, taskId);
 		requireOpenWeek(task.getWeekStart());
+		String before = contentOf(task);
 		if (request.scope() != task.getScope() || !request.weekStart().equals(task.getWeekStart())
 				|| !request.targetId().equals(targetIdOf(task))) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskTargetFixed"));
 		}
 		apply(task, request);
+		if (before.equals(contentOf(task))) {
+			return build(program, task.getWeekStart());
+		}
 		task.setUpdatedAt(clock.instant());
 		savedOrConflict(task);
 		notifyLeaders(task, actorId, "iskurGroupTaskChanged");
@@ -179,14 +185,16 @@ public class IskurGroupTaskService {
 	public IskurGroupTasksResponse copyPreviousWeek(UUID actorId, UUID programId, LocalDate weekStart) {
 		Program program = workspace.requireEditable(actorId, programId);
 		LocalDate monday = requireOpenWeek(weekStart);
+		// Only what the week already has counts as copied: two same-titled tasks of last week both come along.
 		Set<String> taken = groupTasks.findByProgramIdAndWeekStartOrderByCreatedAtAsc(program.getId(), monday)
 				.stream()
 				.map(IskurGroupTaskService::sameTaskKey)
-				.collect(Collectors.toCollection(HashSet::new));
+				.collect(Collectors.toSet());
+		List<IskurTeam> programTeams = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId());
 		Map<UUID, Integer> arrivedPerTeam = new LinkedHashMap<>();
 		for (IskurGroupTask previous : groupTasks.findByProgramIdAndWeekStartOrderByCreatedAtAsc(program.getId(),
 				monday.minusWeeks(1))) {
-			if (!taken.add(sameTaskKey(previous))) {
+			if (taken.contains(sameTaskKey(previous))) {
 				continue;
 			}
 			IskurGroupTask copy = new IskurGroupTask(program.getId(), previous.getScope(), previous.getUnitId(),
@@ -199,7 +207,9 @@ public class IskurGroupTaskService {
 			copy.setNeedsOutput(previous.isNeedsOutput());
 			copy.setDescription(previous.getDescription());
 			groupTasks.save(copy);
-			teamsOf(copy).forEach(team -> arrivedPerTeam.merge(team.getId(), 1, Integer::sum));
+			programTeams.stream()
+					.filter(team -> reaches(copy, team))
+					.forEach(team -> arrivedPerTeam.merge(team.getId(), 1, Integer::sum));
 		}
 		notifyCopied(arrivedPerTeam, actorId, monday);
 		return build(program, monday);
@@ -258,11 +268,7 @@ public class IskurGroupTaskService {
 
 		List<IskurGroupTasksResponse.Task> rows = new ArrayList<>();
 		for (IskurGroupTask task : week) {
-			List<IskurTeam> reached = programTeams.stream()
-					.filter(team -> task.getScope() == IskurGroupTaskScope.TEAM
-							? team.getId().equals(task.getTeamId())
-							: team.getUnitId().equals(task.getUnitId()))
-					.toList();
+			List<IskurTeam> reached = programTeams.stream().filter(team -> reaches(task, team)).toList();
 			Map<UUID, IskurGroupTaskCompletion> done = byTeam(doneByTask.getOrDefault(task.getId(), List.of()));
 			Map<UUID, Long> made = madeByTask.getOrDefault(task.getId(), List.of()).stream()
 					.collect(Collectors.groupingBy(IskurTask::getTeamId, Collectors.counting()));
@@ -406,8 +412,9 @@ public class IskurGroupTaskService {
 		return task.getScope() == IskurGroupTaskScope.TEAM && teamId != null ? teamId : task.getUnitId();
 	}
 
+	/** Locked: an edit or a removal waits for a leader's "Tamamlandı" on the same task, and the other way round. */
 	private IskurGroupTask requireTask(Program program, UUID taskId) {
-		return groupTasks.findById(taskId)
+		return groupTasks.findForUpdate(taskId)
 				.filter(task -> task.getProgramId().equals(program.getId()))
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurGroupTaskNotFound")));
 	}
@@ -422,6 +429,7 @@ public class IskurGroupTaskService {
 						? found.getUnitId().equals(team.getUnitId())
 						: team.getId().equals(found.getTeamId()))
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurGroupTaskNotFound")));
+		requireLeaderWeek(task.getWeekStart(), today());
 		programs.findById(me.getProgramId())
 				.filter(program -> program.getStatus() == ProgramStatus.COMPLETED)
 				.ifPresent(program -> {
@@ -446,10 +454,24 @@ public class IskurGroupTaskService {
 	/** This week or a later one: a past week is a record of what was asked. */
 	private LocalDate requireOpenWeek(LocalDate weekStart) {
 		LocalDate monday = requireMonday(weekStart);
-		if (monday.isBefore(mondayOf(today()))) {
+		LocalDate thisWeek = mondayOf(today());
+		if (monday.isBefore(thisWeek)) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskPastWeek"));
 		}
+		if (monday.isAfter(thisWeek.plusWeeks(MAX_WEEKS_AHEAD))) {
+			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskTooFar", MAX_WEEKS_AHEAD));
+		}
 		return monday;
+	}
+
+	/**
+	 * A leader works on this week's tasks, and on last week's until it is a week behind them: a task finished on Friday
+	 * may be marked on Monday. Anything older is the record the coordinator reads.
+	 */
+	static void requireLeaderWeek(LocalDate weekStart, LocalDate today) {
+		if (weekStart.isBefore(mondayOf(today).minusWeeks(1))) {
+			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskPastWeek"));
+		}
 	}
 
 	private static void apply(IskurGroupTask task, IskurGroupTaskRequest request) {
@@ -484,6 +506,19 @@ public class IskurGroupTaskService {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurTaskOutputLink"));
 		}
 		return link;
+	}
+
+	private static boolean reaches(IskurGroupTask task, IskurTeam team) {
+		return task.getScope() == IskurGroupTaskScope.TEAM
+				? team.getId().equals(task.getTeamId())
+				: team.getUnitId().equals(task.getUnitId());
+	}
+
+	/** What leaders read of a task: an edit that leaves all of it as it was tells nobody. */
+	private static String contentOf(IskurGroupTask task) {
+		return String.join("|", task.getTitle(), task.getKind().name(), String.valueOf(task.getEstimatedMinutes()),
+				String.valueOf(task.getDueDate()), String.valueOf(task.isNeedsOutput()),
+				String.valueOf(task.getDescription()));
 	}
 
 	private static String sameTaskKey(IskurGroupTask task) {
@@ -550,7 +585,7 @@ public class IskurGroupTaskService {
 		return LocalDate.now(clock.withZone(MeetingSlotTimes.APP_ZONE));
 	}
 
-	private static LocalDate mondayOf(LocalDate date) {
+	static LocalDate mondayOf(LocalDate date) {
 		return date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
 	}
 

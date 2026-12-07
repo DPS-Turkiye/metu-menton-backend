@@ -309,6 +309,59 @@ class IskurGroupTaskIntegrationTest {
 				.andExpect(status().isBadRequest());
 	}
 
+	@Test
+	void aLeaderMayStillMarkLastWeekButNotAnOlderOne() throws Exception {
+		IskurGroupTask lastWeek = saved(IskurGroupTaskScope.TEAM, media, monday.minusWeeks(1), "Geçen hafta", null);
+		IskurGroupTask older = saved(IskurGroupTaskScope.TEAM, media, monday.minusWeeks(2), "Daha eski", null);
+
+		done(zeynep, lastWeek.getId(), null, null).andExpect(status().isOk());
+		done(zeynep, older.getId(), null, null).andExpect(status().isBadRequest());
+		reopen(zeynep, older.getId()).andExpect(status().isBadRequest());
+		assignFrom(zeynep, mert, older.getId()).andExpect(status().isBadRequest());
+		assignFrom(zeynep, mert, lastWeek.getId()).andExpect(status().isOk());
+	}
+
+	@Test
+	void aWeekMoreThanEightWeeksAheadIsRefused() throws Exception {
+		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday.plusWeeks(9), "Çok ileri", null, null,
+				false)
+				.andExpect(status().isBadRequest());
+		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday.plusWeeks(8), "Sekiz hafta", null, null,
+				false)
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void anEditThatChangesNothingTellsNobody() throws Exception {
+		UUID taskId = createdId(IskurGroupTaskScope.TEAM, media.getId(), "Aynı kalan", false);
+		edit(coordinator, taskId, IskurGroupTaskScope.TEAM, media.getId(), monday, "Aynı kalan")
+				.andExpect(status().isOk());
+		assertThat(titles(zeynep)).containsExactly("Koordinatörden haftalık görev");
+	}
+
+	@Test
+	void copyingBringsTwoSameTitledTasksOfLastWeekAlong() throws Exception {
+		LocalDate lastMonday = monday.minusWeeks(1);
+		saved(IskurGroupTaskScope.TEAM, media, lastMonday, "Ekip toplantısı", lastMonday.plusDays(1));
+		saved(IskurGroupTaskScope.TEAM, media, lastMonday, "Ekip toplantısı", lastMonday.plusDays(3));
+
+		copy(coordinator, monday).andExpect(jsonPath("$.tasks.length()").value(2));
+		copy(coordinator, monday).andExpect(jsonPath("$.tasks.length()").value(2));
+	}
+
+	@Test
+	void anArchivedProgramsTasksNoLongerChange() throws Exception {
+		UUID taskId = createdId(IskurGroupTaskScope.TEAM, media.getId(), "Arşiv öncesi", false);
+		program.setStatus(ProgramStatus.COMPLETED);
+		programRepository.saveAndFlush(program);
+
+		// An archived program is nobody's current one, so Ekibim no longer finds the leader's team.
+		done(zeynep, taskId, null, null).andExpect(status().isNotFound());
+		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday, "Arşivde", null, null, false)
+				.andExpect(status().isBadRequest());
+		list(coordinator, monday).andExpect(jsonPath("$.editable").value(false));
+	}
+
 	// ---- Helpers ----
 
 	private UUID createdId(IskurGroupTaskScope scope, UUID targetId, String title, boolean needsOutput)

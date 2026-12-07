@@ -554,13 +554,15 @@ public class IskurTaskService {
 			return null;
 		}
 		UUID unitId = teams.findById(me.getTeamId()).map(IskurTeam::getUnitId).orElse(null);
-		return groupTasks.findById(groupTaskId)
-				.filter(groupTask -> groupTask.getProgramId().equals(me.getProgramId()))
-				.filter(groupTask -> groupTask.getScope() == IskurGroupTaskScope.TEAM
-						? me.getTeamId().equals(groupTask.getTeamId())
-						: groupTask.getUnitId().equals(unitId))
-				.map(IskurGroupTask::getId)
+		// Locked, so a coordinator removing it waits and the link never points at a task that is gone.
+		IskurGroupTask groupTask = groupTasks.findForUpdate(groupTaskId)
+				.filter(found -> found.getProgramId().equals(me.getProgramId()))
+				.filter(found -> found.getScope() == IskurGroupTaskScope.TEAM
+						? me.getTeamId().equals(found.getTeamId())
+						: found.getUnitId().equals(unitId))
 				.orElseThrow(() -> new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskNotFound")));
+		IskurGroupTaskService.requireLeaderWeek(groupTask.getWeekStart(), today());
+		return groupTask.getId();
 	}
 
 	private void requireOpenProgram(UUID programId) {
