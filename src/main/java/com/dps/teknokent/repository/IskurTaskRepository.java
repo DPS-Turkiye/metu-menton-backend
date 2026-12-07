@@ -1,6 +1,7 @@
 package com.dps.teknokent.repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,4 +33,7 @@ public interface IskurTaskRepository extends JpaRepository<IskurTask, UUID> {
 
 	List<IskurTask> findByAssigneeIdAndTeamIdAndDueDateBetweenOrderByDueDateAscCreatedAtAsc(UUID assigneeId,
 			UUID teamId, LocalDate from, LocalDate to);
+
+	/** The person tasks leaders made from these coordinator tasks ("Göreve dönüştür"). */
+	List<IskurTask> findByGroupTaskIdIn(Collection<UUID> groupTaskIds);
 }

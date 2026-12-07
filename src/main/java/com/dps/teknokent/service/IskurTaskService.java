@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.IskurGroupTaskScope;
 import com.dps.teknokent.domain.IskurTaskKind;
 import com.dps.teknokent.domain.IskurTaskStatus;
 import com.dps.teknokent.domain.IskurTeamRole;
@@ -43,6 +44,7 @@ import com.dps.teknokent.dto.requests.IskurTaskUpdateRequest;
 import com.dps.teknokent.dto.responses.IskurTaskResponse;
 import com.dps.teknokent.dto.responses.IskurTeamTasksResponse;
 import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.IskurGroupTask;
 import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurTask;
 import com.dps.teknokent.entity.IskurTeam;
@@ -50,6 +52,7 @@ import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.IskurGroupTaskRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
@@ -86,22 +89,24 @@ public class IskurTaskService {
 	private final NotificationService notifications;
 	private final IskurOnboardingService onboarding;
 	private final IskurTaskOutputFiles outputFiles;
+	private final IskurGroupTaskRepository groupTasks;
 	private final Clock clock;
 
 	@Autowired
 	public IskurTaskService(IskurInternService interns, IskurPlacementRepository placements,
 			IskurTeamRepository teams, IskurUnitRepository units, IskurTaskRepository tasks,
 			IskurWorkEntryRepository workEntries, AppUserRepository users, ProgramRepository programs,
-			NotificationService notifications, IskurOnboardingService onboarding, IskurTaskOutputFiles outputFiles) {
+			NotificationService notifications, IskurOnboardingService onboarding, IskurTaskOutputFiles outputFiles,
+			IskurGroupTaskRepository groupTasks) {
 		this(interns, placements, teams, units, tasks, workEntries, users, programs, notifications, onboarding,
-				outputFiles, Clock.systemUTC());
+				outputFiles, groupTasks, Clock.systemUTC());
 	}
 
 	IskurTaskService(IskurInternService interns, IskurPlacementRepository placements, IskurTeamRepository teams,
 			IskurUnitRepository units, IskurTaskRepository tasks, IskurWorkEntryRepository workEntries,
 			AppUserRepository users, ProgramRepository programs,
 			NotificationService notifications, IskurOnboardingService onboarding, IskurTaskOutputFiles outputFiles,
-			Clock clock) {
+			IskurGroupTaskRepository groupTasks, Clock clock) {
 		this.interns = interns;
 		this.placements = placements;
 		this.teams = teams;
@@ -113,6 +118,7 @@ public class IskurTaskService {
 		this.notifications = notifications;
 		this.onboarding = onboarding;
 		this.outputFiles = outputFiles;
+		this.groupTasks = groupTasks;
 		this.clock = clock;
 	}
 
@@ -137,6 +143,7 @@ public class IskurTaskService {
 		requireWorkDay(me.getProgramId(), assignee.getUserId(), request.dueDate());
 		IskurTask task = new IskurTask(me.getProgramId(), me.getTeamId(), assignee.getUserId(), actorId,
 				clock.instant());
+		task.setGroupTaskId(requireOwnGroupTask(me, request.groupTaskId()));
 		requireOnlyContributionProject(me.getProgramId(), assignee.getUserId(), request.kind(), task);
 		apply(task, request);
 		tasks.save(task);
@@ -539,6 +546,23 @@ public class IskurTaskService {
 	private IskurPlacement placementOf(UUID actorId) {
 		return interns.currentPlacement(actorId)
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurNotPlaced")));
+	}
+
+	/** "Göreve dönüştür": a person task may come from a coordinator's task for the leader's own team or unit. */
+	private @Nullable UUID requireOwnGroupTask(IskurPlacement me, @Nullable UUID groupTaskId) {
+		if (groupTaskId == null) {
+			return null;
+		}
+		UUID unitId = teams.findById(me.getTeamId()).map(IskurTeam::getUnitId).orElse(null);
+		// Locked, so a coordinator removing it waits and the link never points at a task that is gone.
+		IskurGroupTask groupTask = groupTasks.findForUpdate(groupTaskId)
+				.filter(found -> found.getProgramId().equals(me.getProgramId()))
+				.filter(found -> found.getScope() == IskurGroupTaskScope.TEAM
+						? me.getTeamId().equals(found.getTeamId())
+						: found.getUnitId().equals(unitId))
+				.orElseThrow(() -> new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskNotFound")));
+		IskurGroupTaskService.requireLeaderWeek(groupTask.getWeekStart(), today());
+		return groupTask.getId();
 	}
 
 	private void requireOpenProgram(UUID programId) {

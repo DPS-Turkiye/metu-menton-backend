@@ -41,6 +41,10 @@ public class IskurTask {
 	@Column(name = "created_by")
 	private UUID createdBy;
 
+	/** The coordinator's task of the week this one was made from ("Göreve dönüştür"), if any. */
+	@Column(name = "group_task_id", updatable = false)
+	private UUID groupTaskId;
+
 	@Column(nullable = false, length = 200)
 	private String title;
 
