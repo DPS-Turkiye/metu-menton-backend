@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -36,4 +37,12 @@ public interface IskurTaskRepository extends JpaRepository<IskurTask, UUID> {
 
 	/** The person tasks leaders made from these coordinator tasks ("Göreve dönüştür"). */
 	List<IskurTask> findByGroupTaskIdIn(Collection<UUID> groupTaskIds);
+
+	/**
+	 * Person tasks made from a coordinator's task keep their text but lose the link when it goes. The column is never
+	 * written through the entity, so this clears it in the table; PostgreSQL's ON DELETE SET NULL would do the same.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Query("update IskurTask t set t.groupTaskId = null where t.groupTaskId = :groupTaskId")
+	int unlinkGroupTask(@Param("groupTaskId") UUID groupTaskId);
 }
