@@ -78,7 +78,8 @@ public class Meeting {
 
 	/**
 	 * Calls off a session that has not taken place, keeping who did it, when and why. A cancel less than
-	 * {@link #LATE_CANCEL_WINDOW} before the start is a late cancel. The consents given for it lapse with it, so
+	 * {@link #LATE_CANCEL_WINDOW} before the start is a late cancel; a session that went with its mentoring never is,
+	 * since ending a mentoring is an act of its own. The consents given for it lapse with it, so
 	 * nothing could record it if it ever came back; once the bot has been sent they stay, as {@link #moveTo} keeps
 	 * them, because they are what lets either person delete what it recorded.
 	 */
@@ -88,7 +89,7 @@ public class Meeting {
 		cancelledAt = at;
 		cancelCategory = category;
 		cancelNote = TextUtils.normalizeOptional(note);
-		cancelledLate = isLateCancel(scheduledAt, at);
+		cancelledLate = category != PeerSessionCancelCategory.MENTORING_ENDED && isLateCancel(scheduledAt, at);
 		if (botDispatchedAt == null) {
 			recordConsentMentorAt = null;
 			recordConsentMenteeAt = null;

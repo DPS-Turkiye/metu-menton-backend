@@ -94,8 +94,8 @@ public class PeerCancellationService {
 		List<Meeting> upcoming = meetings.findAllByMentorshipRequestIdForUpdate(requestId).stream()
 				.filter(meeting -> isUpcoming(meeting, now))
 				.toList();
-		upcoming.forEach(meeting -> cancel(meeting, student, now, PeerSessionCancelCategory.MENTORING_ENDED,
-				saved.getCancelReason()));
+		// The mentoring's own reason stays on the request; its sessions only say why they went.
+		upcoming.forEach(meeting -> cancel(meeting, student, now, PeerSessionCancelCategory.MENTORING_ENDED, null));
 		meetings.saveAllAndFlush(upcoming);
 
 		AppUser other = otherOf(request, student);

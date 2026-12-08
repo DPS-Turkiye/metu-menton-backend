@@ -103,9 +103,9 @@ class PeerCancellationServiceTest {
 			assertThat(cancelled.getCancelledBy()).isSameAs(mentee);
 			assertThat(cancelled.getCancelledAt()).isEqualTo(NOW);
 			assertThat(cancelled.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.MENTORING_ENDED);
-			assertThat(cancelled.getCancelNote()).isEqualTo("Staj buldum, artık gerek kalmadı.");
+			assertThat(cancelled.getCancelNote()).isNull();
+			assertThat(cancelled.isCancelledLate()).isFalse();
 		}
-		assertThat(next.isCancelledLate()).isFalse();
 		assertThat(alreadyCancelled.getCancelCategory()).isNull();
 		verify(meetings).saveAllAndFlush(List.of(next, later));
 		verify(peerMentoring).toResponse(request);
@@ -204,6 +204,8 @@ class PeerCancellationServiceTest {
 		service.cancelMentoring(mentor.getId(), request.getId(), null);
 
 		assertThat(soon.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		// Ending the mentoring is an act of its own, not a late cancel of the session about to start.
+		assertThat(soon.isCancelledLate()).isFalse();
 		verify(events).publishEvent(new PeerBotRecall.Recalled(soon.getId(), soon.getMeetLink(), false));
 	}
 
