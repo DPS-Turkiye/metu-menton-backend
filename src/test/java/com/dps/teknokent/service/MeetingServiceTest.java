@@ -478,6 +478,24 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void aPeerSessionIsNotCancelledByAnEditSoItsReasonIsAlwaysKept() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Meeting meeting = Meeting.forLoggedEntry(
+				peer, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED, null,
+				false);
+		UUID meetingId = UUID.randomUUID();
+		meeting.setId(meetingId);
+		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
+
+		assertThatThrownBy(() -> meetingService.update(meetingId, admin(),
+				new UpdateMeetingRequest(null, null, MeetingStatus.CANCELLED, null, null, null)))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		assertThat(meeting.getCancelledAt()).isNull();
+	}
+
+	@Test
 	void nobodySwitchesAPeerSessionsRecordingWithoutBothConsentsAndItsLinkMustBeAMeetOne() {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");
