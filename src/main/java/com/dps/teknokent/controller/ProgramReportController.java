@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
+import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingRatingsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
@@ -67,6 +68,16 @@ public class ProgramReportController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
 			@RequestParam(required = false) UUID actorId) {
 		return programReportService.sessions(CurrentActor.resolve(actorId), id, from, to);
+	}
+
+	/** Meetings called off in the range, with who, when, why and whether late; same days as {@code /sessions}. */
+	@GetMapping("/cancelled-sessions")
+	public ProgramCancelledSessionsResponse cancelledSessions(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(required = false) UUID actorId) {
+		return programReportService.cancelledSessions(CurrentActor.resolve(actorId), id, from, to);
 	}
 
 	@GetMapping("/sessions/export")

@@ -59,6 +59,7 @@ import com.dps.teknokent.domain.PeerEvidenceType;
 import com.dps.teknokent.domain.PeerMeetingTopic;
 import com.dps.teknokent.domain.PeerMentorSkill;
 import com.dps.teknokent.domain.PeerReportStatus;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.PlatformFeedbackKind;
 import com.dps.teknokent.domain.ProcessingConsentPurpose;
@@ -982,6 +983,28 @@ class UserDeletionIntegrationTest {
 		assertThat(told).hasSize(1);
 		assertThat(told.getFirst().getHref()).isEqualTo("/mentor-dashboard");
 		assertThat(told.getFirst().getBody()).doesNotContain("Deniz");
+	}
+
+	@Test
+	void aCancelNoteGoesWithTheOneWhoWroteItAndTheCancelStays() throws Exception {
+		AppUser target = user(UserRole.MENTEE, "Deniz Kaya", null);
+		AppUser mentor = user(UserRole.MENTEE, "Mert Demir", null);
+		Organization personal = organization("Deniz Kaya", target);
+		Instant start = Instant.now().minus(3, ChronoUnit.DAYS);
+		Meeting theirs = meeting(personal, mentor, start, MeetingStatus.SCHEDULED);
+		theirs.cancel(target, start.minus(2, ChronoUnit.HOURS), PeerSessionCancelCategory.PERSONAL, "Kendi notum");
+		Meeting mentors = meeting(personal, mentor, start.minus(7, ChronoUnit.DAYS), MeetingStatus.SCHEDULED);
+		mentors.cancel(mentor, start.minus(8, ChronoUnit.DAYS), PeerSessionCancelCategory.OTHER, "Mentörün notu");
+		flushAndClear();
+
+		delete(admin, target.getId(), target.getEmail()).andExpect(status().isOk());
+
+		Meeting kept = entityManager.find(Meeting.class, theirs.getId());
+		assertThat(kept.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(kept.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.PERSONAL);
+		assertThat(kept.isCancelledLate()).isTrue();
+		assertThat(kept.getCancelNote()).isNull();
+		assertThat(entityManager.find(Meeting.class, mentors.getId()).getCancelNote()).isEqualTo("Mentörün notu");
 	}
 
 	@Test

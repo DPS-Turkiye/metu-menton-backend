@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +30,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
@@ -97,6 +99,14 @@ class PeerCancellationServiceTest {
 		assertThat(later.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
 		assertThat(held.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
 		assertThat(running.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		for (Meeting cancelled : List.of(next, later)) {
+			assertThat(cancelled.getCancelledBy()).isSameAs(mentee);
+			assertThat(cancelled.getCancelledAt()).isEqualTo(NOW);
+			assertThat(cancelled.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.MENTORING_ENDED);
+			assertThat(cancelled.getCancelNote()).isEqualTo("Staj buldum, artık gerek kalmadı.");
+		}
+		assertThat(next.isCancelledLate()).isFalse();
+		assertThat(alreadyCancelled.getCancelCategory()).isNull();
 		verify(meetings).saveAllAndFlush(List.of(next, later));
 		verify(peerMentoring).toResponse(request);
 		verify(notifications).create(eq(mentor), eq(NotificationCategory.MEETING_CHANGE),
@@ -202,16 +212,64 @@ class PeerCancellationServiceTest {
 		Meeting next = session(Instant.parse("2026-12-12T11:00:00Z"), MeetingStatus.SCHEDULED);
 		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
 
-		service.cancelSession(mentor.getId(), next.getId(), " Sınavım çıktı ");
+		service.cancelSession(mentor.getId(), next.getId(), PeerSessionCancelCategory.EXAM_OR_CLASS,
+				" Sınavım\nçıktı ");
 
 		assertThat(next.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
 		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.ACCEPTED);
+		assertThat(next.getCancelledBy()).isSameAs(mentor);
+		assertThat(next.getCancelledAt()).isEqualTo(NOW);
+		assertThat(next.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.EXAM_OR_CLASS);
+		assertThat(next.getCancelNote()).isEqualTo("Sınavım çıktı");
+		assertThat(next.isCancelledLate()).isFalse();
 		verify(meetings).saveAndFlush(next);
 		verify(notifications).create(eq(mentee), eq(NotificationCategory.MEETING_CHANGE),
 				eq("Akran görüşmesi iptal edildi"),
-				eq("Mert Mentor, 12 Aralık Cumartesi · 14:00 görüşmenizi iptal etti. Sebep: Sınavım çıktı"),
+				eq("Mert Mentor, 12 Aralık Cumartesi · 14:00 görüşmenizi iptal etti. Sebep: Sınav / ders"),
 				eq("/student/appointments"));
 		verify(mail).sendAfterCommit(eq(mentee.getEmail()), eq("Akran görüşmesi iptal edildi"), anyString());
+	}
+
+	@Test
+	void aCancelLessThanADayBeforeTheStartIsRecordedAsLate() {
+		Meeting tomorrowJustInside = session(NOW.plus(Duration.ofHours(24)).minusSeconds(1), MeetingStatus.SCHEDULED);
+		Meeting aFullDayAhead = session(NOW.plus(Duration.ofHours(24)), MeetingStatus.SCHEDULED);
+		for (Meeting meeting : List.of(tomorrowJustInside, aFullDayAhead)) {
+			when(meetings.findForUpdate(meeting.getId())).thenReturn(Optional.of(meeting));
+			service.cancelSession(mentee.getId(), meeting.getId(), PeerSessionCancelCategory.PERSONAL, null);
+		}
+
+		assertThat(tomorrowJustInside.isCancelledLate()).isTrue();
+		assertThat(aFullDayAhead.isCancelledLate()).isFalse();
+	}
+
+	@Test
+	void mentoringEndedIsNotAReasonAStudentCanPick() {
+		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+
+		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), next.getId(),
+				PeerSessionCancelCategory.MENTORING_ENDED, null))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(next.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		verify(meetings, never()).findForUpdate(any());
+	}
+
+	@Test
+	void aSecondCancelOfTheSameSessionIsRefusedAndTheFirstRecordStays() {
+		Meeting next = session(NOW.plus(Duration.ofDays(2)), MeetingStatus.SCHEDULED);
+		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
+
+		service.cancelSession(mentee.getId(), next.getId(), PeerSessionCancelCategory.PERSONAL, "ilk");
+		// The double click, or the mentor cancelling at the same moment, reads the row after the first commit.
+		assertThatThrownBy(() -> service.cancelSession(mentor.getId(), next.getId(),
+				PeerSessionCancelCategory.OTHER, "ikinci"))
+				.isInstanceOf(InvalidRequestException.class);
+
+		assertThat(next.getCancelledBy()).isSameAs(mentee);
+		assertThat(next.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.PERSONAL);
+		assertThat(next.getCancelNote()).isEqualTo("ilk");
+		verify(meetings, times(1)).saveAndFlush(next);
+		verify(notifications, times(1)).create(any(), any(), anyString(), anyString(), anyString());
 	}
 
 	@Test
@@ -222,7 +280,8 @@ class PeerCancellationServiceTest {
 		for (Meeting meeting : List.of(started, done, cancelled)) {
 			when(meetings.findForUpdate(meeting.getId())).thenReturn(Optional.of(meeting));
 			MeetingStatus before = meeting.getStatus();
-			assertThatThrownBy(() -> service.cancelSession(mentee.getId(), meeting.getId(), null))
+			assertThatThrownBy(() -> service.cancelSession(mentee.getId(), meeting.getId(),
+					PeerSessionCancelCategory.PERSONAL, null))
 					.isInstanceOf(InvalidRequestException.class);
 			assertThat(meeting.getStatus()).isEqualTo(before);
 		}
@@ -231,16 +290,19 @@ class PeerCancellationServiceTest {
 	@Test
 	void anotherPersonsOrANonPeerSessionIsNotFoundAndNothingIsLocked() {
 		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
-		assertThatThrownBy(() -> service.cancelSession(outsider.getId(), next.getId(), null))
+		assertThatThrownBy(
+				() -> service.cancelSession(outsider.getId(), next.getId(), PeerSessionCancelCategory.PERSONAL, null))
 				.isInstanceOf(ResourceNotFoundException.class);
 
 		Meeting teamMeeting = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
 		teamMeeting.setMentorshipRequest(null);
-		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), teamMeeting.getId(), null))
+		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), teamMeeting.getId(),
+				PeerSessionCancelCategory.PERSONAL, null))
 				.isInstanceOf(ResourceNotFoundException.class);
 
 		UUID missing = UUID.randomUUID();
-		assertThatThrownBy(() -> service.cancelSession(mentee.getId(), missing, null))
+		assertThatThrownBy(
+				() -> service.cancelSession(mentee.getId(), missing, PeerSessionCancelCategory.PERSONAL, null))
 				.isInstanceOf(ResourceNotFoundException.class);
 		assertThat(next.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
 		verify(meetings, never()).findForUpdate(any());
@@ -254,7 +316,7 @@ class PeerCancellationServiceTest {
 		next.setTranscribeRequested(true);
 		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
 
-		service.cancelSession(mentee.getId(), next.getId(), null);
+		service.cancelSession(mentee.getId(), next.getId(), PeerSessionCancelCategory.PERSONAL, null);
 
 		assertThat(next.getRecordConsentMentorAt()).isNull();
 		assertThat(next.getRecordConsentMenteeAt()).isNull();
@@ -262,20 +324,21 @@ class PeerCancellationServiceTest {
 	}
 
 	@Test
-	void theLongestReasonFitsTheNotificationAndTheMailCarriesAllOfIt() {
+	void theNoteIsKeptForStaffAndNeverReachesTheOtherStudent() {
 		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
 		when(meetings.findForUpdate(next.getId())).thenReturn(Optional.of(next));
-		String reason = "ç".repeat(499) + "Z";
+		String note = "ç".repeat(499) + "Z";
 
-		service.cancelSession(mentee.getId(), next.getId(), reason);
+		service.cancelSession(mentee.getId(), next.getId(), PeerSessionCancelCategory.OTHER, note);
 
+		assertThat(next.getCancelNote()).isEqualTo(note);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
 		verify(notifications).create(eq(mentor), eq(NotificationCategory.MEETING_CHANGE), anyString(), body.capture(),
 				eq("/student/appointments"));
-		assertThat(body.getValue()).hasSizeLessThanOrEqualTo(500).endsWith("…");
+		assertThat(body.getValue()).endsWith("Sebep: Diğer").doesNotContain("çç");
 		ArgumentCaptor<String> mailBody = ArgumentCaptor.forClass(String.class);
 		verify(mail).sendAfterCommit(eq(mentor.getEmail()), anyString(), mailBody.capture());
-		assertThat(mailBody.getValue()).contains(reason);
+		assertThat(mailBody.getValue()).contains("Sebep: Diğer").doesNotContain("ççç");
 	}
 
 	@Test
@@ -284,7 +347,7 @@ class PeerCancellationServiceTest {
 		withBotInRoom(soon);
 		when(meetings.findForUpdate(soon.getId())).thenReturn(Optional.of(soon));
 
-		service.cancelSession(mentee.getId(), soon.getId(), null);
+		service.cancelSession(mentee.getId(), soon.getId(), PeerSessionCancelCategory.PERSONAL, null);
 
 		assertThat(soon.getRecordingStoppedAt()).isNotNull();
 		assertThat(soon.getRecordingDeletedAt()).isNotNull();
