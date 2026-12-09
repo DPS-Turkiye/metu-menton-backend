@@ -286,6 +286,27 @@ class MeetingServiceTest {
 				any());
 	}
 
+	@Test
+	void logMeetingNeitherCancelsNorCreatesACancelledPeerSession() {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		Instant at = Instant.now().plus(2, ChronoUnit.DAYS);
+		Meeting booked = Meeting.forLoggedEntry(peer, at, 45, null, null, null, MeetingStatus.SCHEDULED, null, false);
+		booked.setId(UUID.randomUUID());
+		LogMeetingRequest cancel = new LogMeetingRequest(mentorId, at, 45, null, null, null, MeetingStatus.CANCELLED,
+				null, null);
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
+		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(booked))
+				.thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, cancel))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(booked.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+		assertThatThrownBy(() -> meetingService.logMeeting(requestId, cancel))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
 	private LogMeetingRequest logRequest(UUID callerMentorId) {
 		return new LogMeetingRequest(
 				callerMentorId, Instant.now().minus(1, ChronoUnit.DAYS), 45, "Gündem", "Notlar", "Sonuçlar",
@@ -653,7 +674,7 @@ class MeetingServiceTest {
 	}
 
 	@Test
-	void completingOrCancellingAPeerSessionWithItsBotInTheRoomSendsTheBotOut() {
+	void completingAPeerSessionWithItsBotInTheRoomSendsTheBotOutFromEitherEdit() {
 		Meeting completed = stored(peerSessionWithItsBotInTheRoom());
 		when(meetingRepository.saveAndFlush(completed)).thenReturn(completed);
 
@@ -665,18 +686,19 @@ class MeetingServiceTest {
 		verify(eventPublisher).publishEvent(
 				new PeerBotRecall.Recalled(completed.getId(), "https://meet.google.com/abc-defg-hij", true));
 
-		Meeting cancelled = peerSessionWithItsBotInTheRoom();
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(cancelled.getMentorshipRequest()));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(cancelled));
-		when(meetingRepository.saveAndFlush(cancelled)).thenReturn(cancelled);
+		// Cancelling goes only through PeerCancellationService, which recalls the bot too.
+		Meeting logged = peerSessionWithItsBotInTheRoom();
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(logged.getMentorshipRequest()));
+		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(logged));
+		when(meetingRepository.saveAndFlush(logged)).thenReturn(logged);
 
 		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, null, null, null, null, null,
-				MeetingStatus.CANCELLED, null, null));
+				MeetingStatus.COMPLETED, null, null));
 
-		assertThat(cancelled.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
-		assertThat(cancelled.getRecordingStoppedAt()).isNotNull();
+		assertThat(logged.getStatus()).isEqualTo(MeetingStatus.COMPLETED);
+		assertThat(logged.getRecordingStoppedAt()).isNotNull();
 		verify(eventPublisher).publishEvent(
-				new PeerBotRecall.Recalled(cancelled.getId(), "https://meet.google.com/abc-defg-hij", true));
+				new PeerBotRecall.Recalled(logged.getId(), "https://meet.google.com/abc-defg-hij", true));
 	}
 
 	@Test

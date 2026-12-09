@@ -364,6 +364,11 @@ public class MeetingService {
 		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
 				logRequest.meetLink());
+		// As in update(): a peer session is called off only through its cancel, which keeps the reason and tells the
+		// other student; nor is one logged as cancelled from the start.
+		if (isPeerSession(request) && logRequest.status() == MeetingStatus.CANCELLED) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionCancelNeedsReason"));
+		}
 		if (meeting != null && moves(meeting, request, logRequest)) {
 			RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		}
