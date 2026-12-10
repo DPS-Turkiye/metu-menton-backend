@@ -70,7 +70,7 @@ public class ProgramReportController {
 		return programReportService.sessions(CurrentActor.resolve(actorId), id, from, to);
 	}
 
-	/** Meetings called off in the range, with who, when, why and whether late; same days as {@code /sessions}. */
+	/** Peer sessions called off in the range, with who, when, why and whether late; same days as {@code /sessions}. */
 	@GetMapping("/cancelled-sessions")
 	public ProgramCancelledSessionsResponse cancelledSessions(
 			@PathVariable UUID id,

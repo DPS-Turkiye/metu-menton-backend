@@ -27,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
@@ -208,9 +209,10 @@ public class ProgramReportService {
 	}
 
 	/**
-	 * The program's meetings that were called off and were to start between {@code from} and {@code to}: inclusive
-	 * days in the app's time zone, the current month when left out. For the program's coordinators and admins only,
-	 * as the canceller's note is among them.
+	 * The program's peer sessions that were called off and were to start between {@code from} and {@code to}: inclusive
+	 * days in the app's time zone, the current month when left out. Other mentors' meetings are left out, as they are
+	 * cancelled without a reason or a late flag. For the program's coordinators and admins only, as the canceller's
+	 * note is among them.
 	 */
 	@Transactional(readOnly = true)
 	public ProgramCancelledSessionsResponse cancelledSessions(UUID actorId, UUID programId, LocalDate from,
@@ -229,7 +231,15 @@ public class ProgramReportService {
 								first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
 								last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()));
 		return new ProgramCancelledSessionsResponse(program.getId(), first, last,
-				cancelled.stream().map(ProgramReportService::cancelledRow).toList());
+				cancelled.stream()
+						.filter(ProgramReportService::isPeerSession)
+						.map(ProgramReportService::cancelledRow)
+						.toList());
+	}
+
+	private static boolean isPeerSession(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
 	}
 
 	private static ProgramCancelledSessionsResponse.Row cancelledRow(Meeting meeting) {
@@ -239,7 +249,7 @@ public class ProgramReportService {
 				meeting.getScheduledAt(),
 				meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes(),
 				meeting.getMentor() == null ? null : meeting.getMentor().getFullName(),
-				request != null ? request.getRequester().getFullName() : meeting.getOrganization().getName(),
+				request == null ? null : request.getRequester().getFullName(),
 				meeting.getCancelledAt(),
 				meeting.getCancelledBy() == null ? null : meeting.getCancelledBy().getFullName(),
 				meeting.getCancelCategory(),
