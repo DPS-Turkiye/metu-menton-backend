@@ -237,15 +237,58 @@ class IskurWorkspaceIntegrationTest {
 	}
 
 	@Test
-	void aTeamHasAtMostTwoLeaders() throws Exception {
+	void aTeamHasAtMostThreeLeadersAndWarnsOnTheThird() throws Exception {
 		IskurTeam team = team(unit("Etki"), "Etkinlik");
-		place(coordinator, ayse, team, IskurTeamRole.LEADER, null, 3, null).andExpect(status().isOk());
-		place(coordinator, burak, team, IskurTeamRole.LEADER, null, 2, null).andExpect(status().isOk());
+		place(coordinator, ayse, team, IskurTeamRole.LEADER, null, 3, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings").value(Matchers.contains("TEAM_SIZE")));
+		place(coordinator, burak, team, IskurTeamRole.LEADER, null, 2, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings").value(Matchers.contains("TEAM_SIZE")));
 		// Saving the same leader again is not a third one.
-		place(coordinator, burak, team, IskurTeamRole.LEADER, null, 3, null).andExpect(status().isOk());
+		place(coordinator, burak, team, IskurTeamRole.LEADER, null, 3, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings").value(Matchers.contains("TEAM_SIZE")));
 
-		place(coordinator, ceren, team, IskurTeamRole.LEADER, null, 3, null).andExpect(status().isConflict());
-		assertThat(placementRepository.findByProgramIdAndUserId(program.getId(), ceren.getId())).isEmpty();
+		// A third leader is allowed, with a non-blocking warning.
+		place(coordinator, ceren, team, IskurTeamRole.LEADER, null, 3, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings")
+						.value(Matchers.contains("TEAM_SIZE", "EXTRA_LEADER")))
+				.andExpect(jsonPath("$.counts.leaders").value(3));
+		// Saving the third leader again is not a fourth one.
+		place(coordinator, ceren, team, IskurTeamRole.LEADER, null, 2, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings")
+						.value(Matchers.contains("TEAM_SIZE", "EXTRA_LEADER")));
+
+		// A fourth leader is refused, in Turkish and in English.
+		place(coordinator, deniz, team, IskurTeamRole.LEADER, null, 3, null)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("Bu ekibin zaten üç lideri var."));
+		mockMvc.perform(put(BASE + "/placements/{userId}", program.getId(), deniz.getId())
+				.with(signedInAs(coordinator))
+				.header("Accept-Language", "en")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(
+						"{\"actorId\":\"%s\",\"teamId\":\"%s\",\"role\":\"LEADER\",\"leaderId\":null,\"weeklyDays\":3,\"mentoringMinutes\":null}"
+								.formatted(coordinator.getId(), team.getId())))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("This team already has three leaders."));
+		assertThat(placementRepository.findByProgramIdAndUserId(program.getId(), deniz.getId())).isEmpty();
+
+		// A member can belong to the third leader's sub-group; demoting the third leader clears the warning.
+		place(coordinator, peerMentor, team, IskurTeamRole.MEMBER, ceren, 2, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings")
+						.value(Matchers.contains("TEAM_SIZE", "EXTRA_LEADER")));
+		assertThat(leaderOf(peerMentor)).isEqualTo(ceren.getId());
+
+		place(coordinator, ceren, team, IskurTeamRole.MEMBER, ayse, 2, null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.units[0].teams[0].warnings").value(Matchers.contains("TEAM_SIZE")))
+				.andExpect(jsonPath("$.counts.leaders").value(2));
+		assertThat(leaderOf(peerMentor)).isNull();
 	}
 
 	@Test
