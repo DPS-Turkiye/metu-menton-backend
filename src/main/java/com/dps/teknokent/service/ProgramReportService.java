@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -26,10 +27,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
+import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingRatingsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
@@ -37,6 +40,7 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.exception.InvalidRequestException;
@@ -168,12 +172,8 @@ public class ProgramReportService {
 	@Transactional(readOnly = true)
 	public ProgramSessionsResponse sessions(UUID actorId, UUID programId, LocalDate from, LocalDate to) {
 		Program program = peerProgram(actorId, programId);
-		LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
-		LocalDate first = from != null ? from : today.withDayOfMonth(1);
-		LocalDate last = to != null ? to : today.with(TemporalAdjusters.lastDayOfMonth());
-		if (last.isBefore(first)) {
-			throw new InvalidRequestException("The report cannot end before it starts.");
-		}
+		LocalDate first = firstDay(from);
+		LocalDate last = lastDay(first, to);
 		Set<UUID> teams = teamsOf(program);
 		Set<UUID> everTeams = withFormerTeams(program, teams);
 		List<Meeting> held = everTeams.isEmpty()
@@ -206,6 +206,68 @@ public class ProgramReportService {
 						meeting -> meeting.getOrganization().getId(),
 						meeting -> meeting.getOrganization().getName(),
 						meeting -> teamEmails.get(meeting.getOrganization().getId())));
+	}
+
+	/**
+	 * The program's peer sessions that were called off and were to start between {@code from} and {@code to}: inclusive
+	 * days in the app's time zone, the current month when left out. Other mentors' meetings are left out, as they are
+	 * cancelled without a reason or a late flag. For the program's coordinators and admins only, as the canceller's
+	 * note is among them.
+	 */
+	@Transactional(readOnly = true)
+	public ProgramCancelledSessionsResponse cancelledSessions(UUID actorId, UUID programId, LocalDate from,
+			LocalDate to) {
+		Program program = peerProgram(actorId, programId);
+		LocalDate first = firstDay(from);
+		LocalDate last = lastDay(first, to);
+		Set<UUID> teams = teamsOf(program);
+		Set<UUID> everTeams = withFormerTeams(program, teams);
+		List<Meeting> cancelled = everTeams.isEmpty()
+				? List.of()
+				: heldHere(program, teams, everTeams, meetingRepository
+						.findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+								everTeams,
+								MeetingStatus.CANCELLED,
+								first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
+								last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()));
+		return new ProgramCancelledSessionsResponse(program.getId(), first, last,
+				cancelled.stream()
+						.filter(ProgramReportService::isPeerSession)
+						.map(ProgramReportService::cancelledRow)
+						.toList());
+	}
+
+	private static boolean isPeerSession(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
+	}
+
+	private static ProgramCancelledSessionsResponse.Row cancelledRow(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return new ProgramCancelledSessionsResponse.Row(
+				meeting.getId(),
+				meeting.getScheduledAt(),
+				meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes(),
+				meeting.getMentor() == null ? null : meeting.getMentor().getFullName(),
+				request == null ? null : request.getRequester().getFullName(),
+				meeting.getCancelledAt(),
+				meeting.getCancelledBy() == null ? null : meeting.getCancelledBy().getFullName(),
+				meeting.getCancelCategory(),
+				meeting.getCancelNote(),
+				meeting.isCancelledLate());
+	}
+
+	private static LocalDate firstDay(@Nullable LocalDate from) {
+		return from != null ? from : LocalDate.now(MeetingSlotTimes.APP_ZONE).withDayOfMonth(1);
+	}
+
+	private static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
+		LocalDate last = to != null ? to
+				: LocalDate.now(MeetingSlotTimes.APP_ZONE).with(TemporalAdjusters.lastDayOfMonth());
+		if (last.isBefore(first)) {
+			throw new InvalidRequestException("The report cannot end before it starts.");
+		}
+		return last;
 	}
 
 	static List<ProgramSessionsResponse.Row> rows(

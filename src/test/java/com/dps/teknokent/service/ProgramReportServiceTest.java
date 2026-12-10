@@ -27,12 +27,17 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
+import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramStartup;
@@ -293,6 +298,117 @@ class ProgramReportServiceTest {
 		assertThatThrownBy(() -> service.sessions(
 				actorId, program.getId(), LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 1)))
 				.isInstanceOf(InvalidRequestException.class);
+	}
+
+	@Test
+	void cancelledSessionsShowWhoCancelledWhenWhyAndWhetherLateWithTheNote() {
+		UUID actorId = UUID.randomUUID();
+		Program program = new Program();
+		program.setId(UUID.randomUUID());
+		Organization personal = organization("Mehmet Kaya");
+		personal.setPersonal(true);
+		AppUser student = user("Mehmet Kaya", "mehmet@odtu-dev.invalid", personal);
+		student.setProgramId(program.getId());
+		AppUser peerMentor = user("Zeynep Demir", "zeynep@odtu-dev.invalid", null);
+		MentorshipRequest request = new MentorshipRequest();
+		request.setId(UUID.randomUUID());
+		request.setRequester(student);
+		request.setMentor(peerMentor);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		Instant start = LocalDate.of(2026, 11, 20).atTime(10, 0).atZone(MeetingSlotTimes.APP_ZONE).toInstant();
+		Meeting late = meeting(MeetingStatus.CANCELLED, start, personal);
+		late.setMentor(peerMentor);
+		late.setMentorshipRequest(request);
+		late.setDurationMinutes(45);
+		late.cancel(student, start.minus(Duration.ofHours(3)), PeerSessionCancelCategory.EXAM_OR_CLASS, "Vize");
+		Meeting erased = meeting(MeetingStatus.CANCELLED, start.minus(Duration.ofDays(5)), personal);
+		erased.setMentor(peerMentor);
+		erased.setMentorshipRequest(request);
+		erased.setDurationMinutes(45);
+		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
+		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of());
+		when(appUserRepository.findPersonalTeamStudentsOfProgram(program.getId())).thenReturn(List.of(student));
+		when(meetingRepository
+				.findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+						eq(java.util.Set.of(personal.getId())), eq(MeetingStatus.CANCELLED),
+						eq(LocalDate.of(2026, 11, 1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()),
+						eq(LocalDate.of(2026, 12, 1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant())))
+				.thenReturn(List.of(late, erased));
+
+		var report = service.cancelledSessions(actorId, program.getId(), LocalDate.of(2026, 11, 1),
+				LocalDate.of(2026, 11, 30));
+
+		verify(programService).requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
+		assertThat(report.sessions()).containsExactly(
+				new ProgramCancelledSessionsResponse.Row(late.getId(), start, 45, "Zeynep Demir", "Mehmet Kaya",
+						start.minus(Duration.ofHours(3)), "Mehmet Kaya", PeerSessionCancelCategory.EXAM_OR_CLASS,
+						"Vize", true),
+				new ProgramCancelledSessionsResponse.Row(erased.getId(), start.minus(Duration.ofDays(5)), 45,
+						"Zeynep Demir", "Mehmet Kaya", null, null, null, null, false));
+	}
+
+	@Test
+	void cancelledSessionsLeaveOutMeetingsThatAreNotPeerSessions() {
+		UUID actorId = UUID.randomUUID();
+		Program program = new Program();
+		program.setId(UUID.randomUUID());
+		Organization personal = organization("Mehmet Kaya");
+		personal.setPersonal(true);
+		AppUser student = user("Mehmet Kaya", "mehmet@odtu-dev.invalid", personal);
+		student.setProgramId(program.getId());
+		Instant start = LocalDate.of(2026, 11, 20).atTime(10, 0).atZone(MeetingSlotTimes.APP_ZONE).toInstant();
+		Meeting peerSession = meeting(MeetingStatus.CANCELLED, start, personal);
+		peerSession.setMentorshipRequest(requestAbout(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name(), student));
+		Meeting otherMentoring = meeting(MeetingStatus.CANCELLED, start, personal);
+		otherMentoring.setMentorshipRequest(requestAbout("Yatırımcı sunumu", student));
+		Meeting withoutARequest = meeting(MeetingStatus.CANCELLED, start, personal);
+		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
+		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of());
+		when(appUserRepository.findPersonalTeamStudentsOfProgram(program.getId())).thenReturn(List.of(student));
+		when(meetingRepository
+				.findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+						any(), eq(MeetingStatus.CANCELLED), any(), any()))
+				.thenReturn(List.of(otherMentoring, peerSession, withoutARequest));
+
+		var report = service.cancelledSessions(actorId, program.getId(), LocalDate.of(2026, 11, 1),
+				LocalDate.of(2026, 11, 30));
+
+		assertThat(report.sessions()).extracting(ProgramCancelledSessionsResponse.Row::meetingId)
+				.containsExactly(peerSession.getId());
+	}
+
+	@Test
+	void cancelledSessionsAreClosedToAnyoneTheProgramReportIsClosedTo() {
+		UUID actorId = UUID.randomUUID();
+		UUID programId = UUID.randomUUID();
+		when(programService.requireManagedProgram(actorId, programId))
+				.thenThrow(new InvalidRequestException("Only the program coordinator can change this program."));
+
+		assertThatThrownBy(() -> service.cancelledSessions(actorId, programId, null, null))
+				.isInstanceOf(InvalidRequestException.class);
+		verifyNoInteractions(meetingRepository);
+	}
+
+	@Test
+	void cancelledSessionsAreClosedToACoordinatorWhoDoesNotRunPeerMentoring() {
+		UUID actorId = UUID.randomUUID();
+		Program program = new Program();
+		program.setId(UUID.randomUUID());
+		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
+		org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+				.when(programService).requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
+
+		assertThatThrownBy(() -> service.cancelledSessions(actorId, program.getId(), null, null))
+				.isInstanceOf(ResponseStatusException.class);
+		verifyNoInteractions(meetingRepository);
+	}
+
+	private static MentorshipRequest requestAbout(String supportArea, AppUser requester) {
+		MentorshipRequest request = new MentorshipRequest();
+		request.setId(UUID.randomUUID());
+		request.setRequester(requester);
+		request.setSupportArea(supportArea);
+		return request;
 	}
 
 	private static Organization organization(String name) {

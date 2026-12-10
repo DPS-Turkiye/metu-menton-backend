@@ -364,6 +364,11 @@ public class MeetingService {
 		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
 				logRequest.meetLink());
+		// As in update(): a peer session is called off only through its cancel, which keeps the reason and tells the
+		// other student; nor is one logged as cancelled from the start.
+		if (isPeerSession(request) && logRequest.status() == MeetingStatus.CANCELLED) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionCancelNeedsReason"));
+		}
 		if (meeting != null && moves(meeting, request, logRequest)) {
 			RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		}
@@ -455,6 +460,11 @@ public class MeetingService {
 		if (isPeerSession(meeting.getMentorshipRequest()) && meeting.getStatus() == MeetingStatus.CANCELLED
 				&& request.status() != null && request.status() != MeetingStatus.CANCELLED) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerSessionCancelled"));
+		}
+		// A peer session is called off only through its cancel, which keeps the reason and tells the other student.
+		if (isPeerSession(meeting.getMentorshipRequest()) && meeting.getStatus() != MeetingStatus.CANCELLED
+				&& request.status() == MeetingStatus.CANCELLED) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionCancelNeedsReason"));
 		}
 		// Checked before anything is written, so a status sent with the new link can't get it past the check.
 		if (request.meetLink() != null

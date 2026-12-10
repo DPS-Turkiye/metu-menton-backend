@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
@@ -32,7 +33,9 @@ import com.dps.teknokent.util.Texts;
 /**
  * Either student ends an accepted peer mentoring, or cancels one of its sessions before it starts. Ending the
  * mentoring cancels every session still to start, so the mentor's slots open again; held sessions and their reports
- * stay. The other person hears of it in the app and by e-mail, with the reason when one was given.
+ * stay. Each cancelled session keeps who cancelled it, when, why and whether it was late. The other person hears of
+ * it in the app and by e-mail: the mentoring's reason when one was given, a session's reason category (its note is
+ * only for the program's staff).
  */
 @Service
 public class PeerCancellationService {
@@ -91,7 +94,8 @@ public class PeerCancellationService {
 		List<Meeting> upcoming = meetings.findAllByMentorshipRequestIdForUpdate(requestId).stream()
 				.filter(meeting -> isUpcoming(meeting, now))
 				.toList();
-		upcoming.forEach(this::cancel);
+		// The mentoring's own reason stays on the request; its sessions only say why they went.
+		upcoming.forEach(meeting -> cancel(meeting, student, now, PeerSessionCancelCategory.MENTORING_ENDED, null));
 		meetings.saveAllAndFlush(upcoming);
 
 		AppUser other = otherOf(request, student);
@@ -103,9 +107,17 @@ public class PeerCancellationService {
 		return peerMentoringService.toResponse(saved);
 	}
 
-	/** Cancels one of the caller's peer sessions that has not started yet; the mentoring itself goes on. */
+	/**
+	 * Cancels one of the caller's peer sessions that has not started yet, for a reason the caller picks; the
+	 * mentoring itself goes on. A second click, or the other student cancelling at the same moment, waits for the
+	 * meeting's row and is then refused, so a session is cancelled once and its record kept as the first one wrote it.
+	 */
 	@Transactional
-	public void cancelSession(UUID actorId, UUID meetingId, @Nullable String reason) {
+	public void cancelSession(UUID actorId, UUID meetingId, PeerSessionCancelCategory category,
+			@Nullable String note) {
+		if (!category.selectable()) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerCancelCategoryInvalid"));
+		}
 		AppUser student = peerMentoringService.requireStudent(actorId);
 		// Checked before the lock, so nobody outside the pair can hold the meeting's row.
 		if (meetings.findPartiesByMeetingId(meetingId)
@@ -117,26 +129,28 @@ public class PeerCancellationService {
 		Meeting meeting = meetings.findForUpdate(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));
 		MentorshipRequest request = Objects.requireNonNull(meeting.getMentorshipRequest());
-		if (!isUpcoming(meeting, clock.instant())) {
+		Instant now = clock.instant();
+		if (!isUpcoming(meeting, now)) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerSessionNotCancellable"));
 		}
-		cancel(meeting);
+		cancel(meeting, student, now, category, oneLine(note));
 		meetings.saveAndFlush(meeting);
 
 		AppUser other = otherOf(request, student);
 		tell(other, Texts.get(other, "notification.peerSessionCancelled.title"),
 				Texts.get(other, "notification.peerSessionCancelled.body", student.getFullName(),
 						MeetingSlotTimes.formatForPeople(meeting.getScheduledAt(), other.getPreferredLanguage())),
-				oneLine(reason));
+				Texts.get(other, "peerCancelCategory." + category.name()));
 	}
 
 	/**
 	 * The bot may already wait in the room a few minutes before the start; a session that never took place keeps
 	 * nothing it heard.
 	 */
-	private void cancel(Meeting meeting) {
+	private void cancel(Meeting meeting, AppUser by, Instant at, PeerSessionCancelCategory category,
+			@Nullable String note) {
 		PeerBotRecall.discardingIfInRoom(meeting, events);
-		meeting.cancel();
+		meeting.cancel(by, at, category, note);
 	}
 
 	private void tell(AppUser recipient, String title, String body, @Nullable String reason) {
@@ -163,7 +177,7 @@ public class PeerCancellationService {
 		}
 	}
 
-	/** The reason goes into a notification and a mail, so it may not lay out lines of its own there. */
+	/** The reason goes into a notification, a mail and a report row, so it may not lay out lines of its own there. */
 	private static @Nullable String oneLine(@Nullable String reason) {
 		String trimmed = TextUtils.normalizeOptional(reason);
 		return trimmed == null ? null : trimmed.replaceAll("\\s+", " ");

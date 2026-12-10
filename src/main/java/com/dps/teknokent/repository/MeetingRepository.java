@@ -111,6 +111,12 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	List<Meeting> findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
 			Collection<UUID> organizationIds, Instant from, Instant until);
 
+	/** Meetings in this status starting in [from, to), latest first, with what a report row names. */
+	@EntityGraph(attributePaths = { "mentorshipRequest", "mentorshipRequest.requester", "mentor", "cancelledBy",
+			"organization" })
+	List<Meeting> findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+			Collection<UUID> organizationIds, MeetingStatus status, Instant from, Instant to);
+
 	List<Meeting> findByStatusAndReminderSentAtIsNullAndScheduledAtBetween(
 			MeetingStatus status, Instant from, Instant until);
 

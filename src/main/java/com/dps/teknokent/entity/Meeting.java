@@ -1,5 +1,6 @@
 package com.dps.teknokent.entity;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -8,8 +9,10 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.jspecify.annotations.Nullable;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
 import com.dps.teknokent.util.TextUtils;
 
@@ -34,6 +37,13 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 public class Meeting {
+
+	/** A cancel closer to the start than this is recorded as a late cancel. */
+	public static final Duration LATE_CANCEL_WINDOW = Duration.ofHours(24);
+
+	public static boolean isLateCancel(Instant start, Instant at) {
+		return Duration.between(at, start).compareTo(LATE_CANCEL_WINDOW) < 0;
+	}
 
 	public static Meeting fromRequest(CreateMeetingRequest request, Organization organization, AppUser mentor) {
 		Meeting meeting = new Meeting();
@@ -67,12 +77,19 @@ public class Meeting {
 	}
 
 	/**
-	 * Calls off a session that has not taken place. The consents given for it lapse with it, so nothing could record
-	 * it if it ever came back; once the bot has been sent they stay, as {@link #moveTo} keeps them, because they are
-	 * what lets either person delete what it recorded.
+	 * Calls off a session that has not taken place, keeping who did it, when and why. A cancel less than
+	 * {@link #LATE_CANCEL_WINDOW} before the start is a late cancel; a session that went with its mentoring never is,
+	 * since ending a mentoring is an act of its own. The consents given for it lapse with it, so
+	 * nothing could record it if it ever came back; once the bot has been sent they stay, as {@link #moveTo} keeps
+	 * them, because they are what lets either person delete what it recorded.
 	 */
-	public void cancel() {
+	public void cancel(AppUser by, Instant at, PeerSessionCancelCategory category, @Nullable String note) {
 		status = MeetingStatus.CANCELLED;
+		cancelledBy = by;
+		cancelledAt = at;
+		cancelCategory = category;
+		cancelNote = TextUtils.normalizeOptional(note);
+		cancelledLate = category != PeerSessionCancelCategory.MENTORING_ENDED && isLateCancel(scheduledAt, at);
 		if (botDispatchedAt == null) {
 			recordConsentMentorAt = null;
 			recordConsentMenteeAt = null;
@@ -222,6 +239,25 @@ public class Meeting {
 
 	@Column(name = "held_confirmed_at")
 	private Instant heldConfirmedAt;
+
+	/** When the meeting was called off; null unless a person cancelled it (an erased account's meetings have none). */
+	@Column(name = "cancelled_at")
+	private Instant cancelledAt;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "cancelled_by_id")
+	private AppUser cancelledBy;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "cancel_category", length = 32)
+	private PeerSessionCancelCategory cancelCategory;
+
+	/** The canceller's own words; only the program's coordinators and admins read them. */
+	@Column(name = "cancel_note", length = 500)
+	private String cancelNote;
+
+	@Column(name = "cancelled_late", nullable = false)
+	private boolean cancelledLate;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)

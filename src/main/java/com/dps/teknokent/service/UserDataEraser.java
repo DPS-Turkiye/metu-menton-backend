@@ -629,6 +629,8 @@ class UserDataEraser {
 		update("delete from PeerWeeklyReport r where r.mentorId = :id", "id", id);
 		update("delete from PeerActivity a where a.mentorId = :id", "id", id);
 		update("update PeerActivity a set a.menteeId = null where a.menteeId = :id", "id", id);
+		// A cancel note is the person's own words; the cancel itself stays on the meeting.
+		update("update Meeting m set m.cancelNote = null where m.cancelledBy.id = :id", "id", id);
 		update("update PeerMeetingReport r set r.reviewedBy = null where r.reviewedBy = :id", "id", id);
 		update("update PeerDailyReport r set r.reviewedBy = null where r.reviewedBy = :id", "id", id);
 		update("update PeerWeeklyReport r set r.reviewedBy = null where r.reviewedBy = :id", "id", id);
