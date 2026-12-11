@@ -121,7 +121,7 @@ class MessageMailIntegrationTest {
 		assertThat(subject.getValue()).contains("Deniz Ak");
 		assertThat(body.getValue())
 				.contains("Deniz Ak")
-				.contains("https://hocam.example.invalid/student/peer-mentoring?side=mentor")
+				.contains("https://hocam.example.invalid/student/peer-mentoring?as=MENTOR")
 				.doesNotContain(secretBody);
 
 		// Reading re-opens mail for the next message.

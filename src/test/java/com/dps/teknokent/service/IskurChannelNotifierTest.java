@@ -134,8 +134,21 @@ class IskurChannelNotifierTest {
 
 		verify(notifications).create(ayse, NotificationCategory.MESSAGE, "Önemli duyuru", "İş sağlığı eğitimi",
 				"/student/messages?channel=" + announcements.getId());
-		verify(messageMailService).sendNewMessage(ayse, "Burak Tan",
-				"/student/messages?channel=" + announcements.getId());
+		// The bell ignores quiet hours for an important post; the e-mail does not.
+		verify(messageMailService, never()).sendNewMessage(any(), any(), anyString());
+	}
+
+	@Test
+	void anImportantPostMailsDuringTheWorkingDayButNotWhoMutedTheKind() {
+		when(mutes.findByProgramIdAndKind(programId, IskurChannelKind.TEAM))
+				.thenReturn(List.of(new IskurChannelMute(programId, ceren.getId(), IskurChannelKind.TEAM)));
+
+		notifier(THURSDAY_MORNING.plusSeconds(5)).messagePosted(posted(team, true));
+
+		verify(notifications, times(2)).create(any(), eq(NotificationCategory.MESSAGE), eq("Önemli duyuru"),
+				anyString(), eq("/student/messages?channel=" + team.getId()));
+		verify(messageMailService).sendNewMessage(ayse, "Burak Tan", "/student/messages?channel=" + team.getId());
+		verify(messageMailService, never()).sendNewMessage(eq(ceren), any(), anyString());
 	}
 
 	@Test

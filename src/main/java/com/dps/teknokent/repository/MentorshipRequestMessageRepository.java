@@ -18,6 +18,6 @@ public interface MentorshipRequestMessageRepository extends JpaRepository<Mentor
 
 	boolean existsByRequestIdAndAuthorIdAndCreatedAtAfter(UUID requestId, UUID authorId, Instant after);
 
-	boolean existsByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(UUID requestId, UUID authorId,
-			MentorshipRequestMessageType messageType, Instant after);
+	List<MentorshipRequestMessage> findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(UUID requestId,
+			UUID authorId, MentorshipRequestMessageType messageType, Instant after);
 }

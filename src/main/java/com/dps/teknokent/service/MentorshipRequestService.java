@@ -345,6 +345,8 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException("A message can only be sent on an open mentorship request");
 		}
 		boolean isReplyingToInfoRequest = request.getStatus() == MentorshipRequestStatus.MORE_INFO_REQUESTED;
+		// On Hocam desktop /read is not called on mentorship requests, so mentorReadAt advances when the mentor
+		// replies; this limits request e-mails to at most one per 24h until the mentor replies.
 		Instant cutoff = MessageMailService.unreadCutoff(request.getMentorReadAt(), Instant.now());
 		boolean alreadyMailedBatch = mentorshipRequestMessageRepository
 				.existsByRequestIdAndAuthorIdAndCreatedAtAfter(request.getId(), request.getRequester().getId(), cutoff);
@@ -379,10 +381,15 @@ public class MentorshipRequestService {
 		if (!allowsMessaging(request.getStatus())) {
 			throw new InvalidRequestException("Messages can only be sent on an open mentorship request");
 		}
+		// Counter-proposals saved by decide() use MENTOR_MESSAGE with proposedSlots:... and send no message e-mail, so
+		// ignore them here so a follow-up mentor message is still mailed. On Hocam desktop menteeReadAt advances when
+		// the mentee replies, limiting e-mails to at most one per 24h until then.
 		Instant cutoff = MessageMailService.unreadCutoff(request.getMenteeReadAt(), Instant.now());
 		boolean alreadyMailedBatch = mentorshipRequestMessageRepository
-				.existsByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(request.getId(),
-						request.getMentor().getId(), MentorshipRequestMessageType.MENTOR_MESSAGE, cutoff);
+				.findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(request.getId(),
+						request.getMentor().getId(), MentorshipRequestMessageType.MENTOR_MESSAGE, cutoff)
+				.stream()
+				.anyMatch(existing -> ProposedSlots.parse(existing.getBody()).isEmpty());
 		saveMessage(request, request.getMentor(), MentorshipRequestMessageType.MENTOR_MESSAGE,
 				TextUtils.trim(postMessage.message()));
 		notificationService.create(
@@ -400,7 +407,7 @@ public class MentorshipRequestService {
 
 	private static String mentorMessageHref(MentorshipRequest request) {
 		return PeerTopicCategory.fromCode(request.getSupportArea()) != null
-				? "/student/peer-mentoring?side=mentor"
+				? "/student/peer-mentoring?as=MENTOR"
 				: "/mentor-dashboard";
 	}
 

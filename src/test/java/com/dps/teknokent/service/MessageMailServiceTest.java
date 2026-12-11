@@ -8,11 +8,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -87,7 +89,7 @@ class MessageMailServiceTest {
 		service.sendNewMessage(recipient, null, "/student/messages");
 
 		ArgumentCaptor<String> enSubject = ArgumentCaptor.forClass(String.class);
-		verify(mailService, org.mockito.Mockito.times(2))
+		verify(mailService, times(2))
 				.sendAfterCommit(eq("deniz@example.invalid"), enSubject.capture(), anyString());
 		assertThat(enSubject.getValue()).contains("Someone");
 	}
@@ -96,16 +98,88 @@ class MessageMailServiceTest {
 	void stripsLineBreaksAndControlCharactersFromSenderAndRecipientNames() {
 		recipient.setFullName("Deniz\r\nKaya");
 
-		service.sendNewMessage(recipient, "Elif\r\nBcc: evil@example.invalid\u0007", "/student/messages");
+		service.sendNewMessage(recipient, "Elif\r\nBcc: gizli alıcı\u0007", "/student/messages");
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
 		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
 		assertThat(subject.getValue()).doesNotContain("\r", "\n", "\u0007");
-		assertThat(subject.getValue()).contains("Elif Bcc: evil@example.invalid");
+		assertThat(subject.getValue()).contains("Elif Bcc: gizli alıcı");
 		assertThat(body.getValue())
 				.contains("Merhaba Deniz Kaya,")
-				.contains("Elif Bcc: evil@example.invalid size yeni bir mesaj gönderdi.");
+				.contains("Elif Bcc: gizli alıcı size yeni bir mesaj gönderdi.");
+	}
+
+	@Test
+	void stripsBidiAndZeroWidthCharactersFromTheSenderName() {
+		String rightToLeftOverride = Character.toString(0x202E);
+		String zeroWidthSpace = Character.toString(0x200B);
+		String isolate = Character.toString(0x2066);
+		String popIsolate = Character.toString(0x2069);
+		String rightToLeftMark = Character.toString(0x200F);
+
+		service.sendNewMessage(recipient, rightToLeftOverride + "Elif" + zeroWidthSpace + " " + isolate + "Şahin"
+				+ popIsolate + rightToLeftMark, "/student/messages");
+
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+		assertThat(subject.getValue())
+				.contains("Elif Şahin")
+				.doesNotContain(rightToLeftOverride, zeroWidthSpace, isolate, popIsolate, rightToLeftMark);
+	}
+
+	@Test
+	void clipsALongSenderNameAndALongRecipientName() {
+		recipient.setFullName("D".repeat(255));
+
+		service.sendNewMessage(recipient, "E".repeat(255), "/student/messages");
+
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+		String clippedSender = "E".repeat(MessageMailService.MAX_NAME_LENGTH - 1) + "…";
+		assertThat(subject.getValue()).contains(clippedSender).doesNotContain(clippedSender + "E");
+		assertThat(body.getValue())
+				.contains("D".repeat(MessageMailService.MAX_NAME_LENGTH - 1) + "…,")
+				.doesNotContain("D".repeat(MessageMailService.MAX_NAME_LENGTH));
+	}
+
+	@Test
+	void replacesASenderNameThatLooksLikeALinkWithTheUnknownSender() {
+		String[] phishing = {
+				"Hesabınızı doğrulayın: https://evil.example.invalid/giris",
+				"HTTP://EVIL.EXAMPLE.INVALID",
+				"www.evil-site.example adresine gidin",
+				"Destek evil-login.com",
+				"odtu.edu.tr.evil.xyz/login",
+				"evil" + Character.toString(0x200B) + ".com giriş",
+				"Elif\r\nBcc: evil@example.invalid" };
+		for (String name : phishing) {
+			service.sendNewMessage(recipient, name, "/student/messages");
+		}
+
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+		verify(mailService, times(phishing.length))
+				.sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+		assertThat(subject.getAllValues()).allSatisfy(value -> assertThat(value)
+				.contains("Bir kullanıcı")
+				.doesNotContainIgnoringCase("evil"));
+		assertThat(body.getAllValues()).allSatisfy(value -> assertThat(value).doesNotContainIgnoringCase("evil"));
+	}
+
+	@Test
+	void keepsOrdinaryNamesWithDotsAndTitles() {
+		String[] names = { "Dr. Kemal Arslan", "Prof.Dr. Elif Şahin", "M. Ali Öz", "Ayşe N.Kaya", "J.R. Tan" };
+		for (String name : names) {
+			service.sendNewMessage(recipient, name, "/student/messages");
+		}
+
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		verify(mailService, times(names.length))
+				.sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+		assertThat(subject.getAllValues()).zipSatisfy(List.of(names),
+				(value, name) -> assertThat(value).contains(name));
 	}
 
 	@Test

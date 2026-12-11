@@ -25,9 +25,21 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class MessageMailService {
 
-	/** Once a reader has been mailed for an unread batch, do not mail again until they read or a day passes. */
+	/**
+	 * Once a reader has been mailed for an unread batch, do not mail again until their read mark advances or a day
+	 * passes. Coordinator chats and İŞKUR channels advance the read mark on open; on Hocam desktop mentorship
+	 * requests advance it when the recipient replies (and on {@code /read} where called), so request threads
+	 * effectively send at most one e-mail per 24 hours until the recipient replies.
+	 */
 	static final Duration BATCH_WINDOW = Duration.ofHours(24);
+	static final int MAX_NAME_LENGTH = 60;
+	private static final Pattern FORMAT_CHARS = Pattern.compile("\\p{Cf}+");
 	private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\s\\p{Cntrl}]+");
+	/** A scheme, a {@code www.} host, or a bare host a mail client would turn into a link. */
+	private static final Pattern URL_LIKE = Pattern.compile("(?i)(https?://|\\bwww\\."
+			+ "|\\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.(?:[a-z]{2,}/"
+			+ "|(?:com|net|org|edu|gov|io|co|me|tr|xyz|app|dev|link|ly|gg|info|biz|site|online|click|top|invalid)"
+			+ "(?:\\b|/|\\?|#|:)))");
 
 	private final MailService mailService;
 	private final NotificationPreferenceService notificationPreferenceService;
@@ -53,11 +65,11 @@ public class MessageMailService {
 			if (!notificationPreferenceService.allows(recipient.getId(), NotificationCategory.MESSAGE)) {
 				return;
 			}
-			String sender = sanitizeOneLine(senderName);
+			String sender = sanitizeSenderName(senderName);
 			if (sender == null) {
 				sender = Texts.get(recipient, "mail.newMessage.unknownSender");
 			}
-			String recipientName = sanitizeOneLine(recipient.getFullName());
+			String recipientName = sanitizeName(recipient.getFullName());
 			String subject = Texts.get(recipient, "mail.newMessage.subject", sender);
 			String body = Texts.get(recipient, "mail.newMessage.body", recipientName == null ? "" : recipientName,
 					sender, mailService.link(safePath(path)));
@@ -67,12 +79,29 @@ public class MessageMailService {
 		}
 	}
 
-	/** Collapses line breaks and control characters so profile names cannot forge mail headers or inject body lines. */
-	private static @Nullable String sanitizeOneLine(@Nullable String value) {
+	/**
+	 * Strips bidi/format chars, collapses line breaks and control chars, rejects URL-like phishing text, and clips to
+	 * {@link #MAX_NAME_LENGTH} so a display name cannot forge headers or craft phishing links in system e-mails.
+	 */
+	private static @Nullable String sanitizeSenderName(@Nullable String value) {
+		String cleaned = cleanOneLine(value);
+		if (cleaned == null || URL_LIKE.matcher(cleaned).find()) {
+			return null;
+		}
+		return TextUtils.clip(cleaned, MAX_NAME_LENGTH);
+	}
+
+	private static @Nullable String sanitizeName(@Nullable String value) {
+		String cleaned = cleanOneLine(value);
+		return cleaned == null ? null : TextUtils.clip(cleaned, MAX_NAME_LENGTH);
+	}
+
+	private static @Nullable String cleanOneLine(@Nullable String value) {
 		if (value == null) {
 			return null;
 		}
-		return TextUtils.normalizeOptional(CONTROL_OR_SPACE.matcher(value).replaceAll(" "));
+		String withoutFormat = FORMAT_CHARS.matcher(value).replaceAll("");
+		return TextUtils.normalizeOptional(CONTROL_OR_SPACE.matcher(withoutFormat).replaceAll(" "));
 	}
 
 	private static String safePath(@Nullable String path) {

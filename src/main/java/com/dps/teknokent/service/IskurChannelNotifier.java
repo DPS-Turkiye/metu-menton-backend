@@ -6,9 +6,11 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -123,15 +125,18 @@ public class IskurChannelNotifier {
 		Map<UUID, IskurChannelRead> readsByUser = new HashMap<>();
 		repositories.reads().findByChannelId(channel.getId())
 				.forEach(read -> readsByUser.put(read.getUserId(), read));
+		boolean workingDay = duringTheWorkingDay();
+		Set<UUID> muted = channel.getKind().mutable()
+				? new HashSet<>(repositories.mutes()
+						.findByProgramIdAndKind(channel.getProgramId(), channel.getKind()).stream()
+						.map(IskurChannelMute::getUserId)
+						.toList())
+				: Set.of();
 		if (!message.isImportant()) {
-			if (!duringTheWorkingDay()) {
+			if (!workingDay) {
 				return;
 			}
-			if (channel.getKind().mutable()) {
-				repositories.mutes().findByProgramIdAndKind(channel.getProgramId(), channel.getKind()).stream()
-						.map(IskurChannelMute::getUserId)
-						.forEach(hrefs::remove);
-			}
+			muted.forEach(hrefs::remove);
 			hrefs.keySet().removeIf(userId -> {
 				IskurChannelRead read = readsByUser.get(userId);
 				return read != null && !read.readSinceLastNotified();
@@ -159,7 +164,11 @@ public class IskurChannelNotifier {
 								channelName(channel, placeName, sender, recipient)),
 						Texts.get(recipient, "notification.iskurMessage.body", sender.getFullName()), href);
 			}
-			messageMailService.sendNewMessage(recipient, sender.getFullName(), href);
+			// Even for important posts (whose in-app bell bypasses quiet hours and mutes), keep e-mails inside working
+			// hours and off muted channel kinds so one post does not blast inboxes overnight.
+			if (workingDay && !muted.contains(recipient.getId())) {
+				messageMailService.sendNewMessage(recipient, sender.getFullName(), href);
+			}
 			IskurChannelRead read = readsByUser.computeIfAbsent(recipient.getId(),
 					userId -> new IskurChannelRead(channel.getId(), userId));
 			// The message's own time, the same clock read marks use: reading this message re-opens notifications.

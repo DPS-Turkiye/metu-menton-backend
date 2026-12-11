@@ -668,7 +668,7 @@ class MentorshipRequestServiceTest {
 		mentorshipRequestService.reply(requestId, new ReplyToMentorshipRequest(requesterId, "İkinci mesaj"));
 
 		verify(messageMailService, times(1)).sendNewMessage(mentor, "Ayşe Demir",
-				"/student/peer-mentoring?side=mentor");
+				"/student/peer-mentoring?as=MENTOR");
 	}
 
 	@Test
@@ -754,14 +754,47 @@ class MentorshipRequestServiceTest {
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
 		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
-		when(mentorshipRequestMessageRepository.existsByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(
+		when(mentorshipRequestMessageRepository.findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(
 				eq(requestId), eq(mentorId), eq(MentorshipRequestMessageType.MENTOR_MESSAGE), any()))
-				.thenReturn(false, true);
+				.thenReturn(List.of())
+				.thenReturn(List.of(MentorshipRequestMessage.create(request, mentor,
+						MentorshipRequestMessageType.MENTOR_MESSAGE, "Merhaba")));
 
 		mentorshipRequestService.postMentorMessage(requestId, new PostMentorMessageRequest(mentorId, "Merhaba"));
 		mentorshipRequestService.postMentorMessage(requestId, new PostMentorMessageRequest(mentorId, "Tekrar merhaba"));
 
 		verify(messageMailService, times(1)).sendNewMessage(requester, "Dr. Kemal Arslan",
+				"/student/peer-mentoring?tab=mine");
+	}
+
+	@Test
+	void postMentorMessage_mailsTheMenteeAfterACounterProposalThatSentNoMail() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000411");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(UUID.fromString("00000000-0000-0000-0000-000000000101"), "requester@tekno.com",
+				"Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.COUNTER_PROPOSED);
+		request.setSupportArea("CAREER_INTERNSHIP");
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
+				.thenReturn(List.of());
+		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
+		// decide() stores the counter-proposal as a MENTOR_MESSAGE and mails nobody.
+		when(mentorshipRequestMessageRepository.findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(
+				eq(requestId), eq(mentorId), eq(MentorshipRequestMessageType.MENTOR_MESSAGE), any()))
+				.thenReturn(List.of(MentorshipRequestMessage.create(request, mentor,
+						MentorshipRequestMessageType.MENTOR_MESSAGE,
+						"Şu saatler uygun\nproposedSlots:2027-01-12T10:00,2027-01-13T14:00")));
+
+		mentorshipRequestService.postMentorMessage(requestId,
+				new PostMentorMessageRequest(mentorId, "Önerdiğim saatlere bakabilir misin?"));
+
+		verify(messageMailService).sendNewMessage(requester, "Dr. Kemal Arslan",
 				"/student/peer-mentoring?tab=mine");
 	}
 
