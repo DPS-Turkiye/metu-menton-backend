@@ -2,6 +2,7 @@ package com.dps.teknokent.service;
 
 import java.text.Collator;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Comparator;
@@ -12,7 +13,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.time.Duration;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
