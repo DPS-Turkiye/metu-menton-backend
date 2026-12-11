@@ -11,15 +11,19 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingRatingsResponse;
+import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.security.CurrentActor;
+import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 import com.dps.teknokent.util.Downloads;
+import com.dps.teknokent.util.PeerSessionsExport;
 import com.dps.teknokent.util.SessionsExport;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,6 +36,7 @@ import lombok.RequiredArgsConstructor;
 public class ProgramReportController {
 
 	private final ProgramReportService programReportService;
+	private final ProgramPeerSessionService programPeerSessionService;
 
 	@GetMapping("/report")
 	public AdminOverviewResponse report(
@@ -90,5 +95,41 @@ public class ProgramReportController {
 		ProgramSessionsResponse report = programReportService.sessions(CurrentActor.resolve(actorId), id, from, to);
 		return Downloads.attachment(SessionsExport.write(report, format), SessionsExport.filename(report, format),
 				SessionsExport.contentType(format));
+	}
+
+	/**
+	 * One row per peer session, latest first; {@code from} and {@code to} as for {@code /sessions}, the other filters
+	 * optional. At most 100 rows a page.
+	 */
+	@GetMapping("/peer-sessions")
+	public ProgramPeerSessionsResponse peerSessions(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(required = false) UUID mentorId,
+			@RequestParam(required = false) UUID menteeId,
+			@RequestParam(required = false) PeerSessionState status,
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "20") int size,
+			@RequestParam(required = false) UUID actorId) {
+		return programPeerSessionService.sessions(CurrentActor.resolve(actorId), id,
+				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, status), page, size);
+	}
+
+	/** Every row {@code /peer-sessions} would list with these filters, as one file. */
+	@GetMapping("/peer-sessions/export")
+	public ResponseEntity<byte[]> exportPeerSessions(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(required = false) UUID mentorId,
+			@RequestParam(required = false) UUID menteeId,
+			@RequestParam(required = false) PeerSessionState status,
+			@RequestParam(defaultValue = "XLSX") SessionsExport.Format format,
+			@RequestParam(required = false) UUID actorId) {
+		ProgramPeerSessionsResponse report = programPeerSessionService.allSessions(CurrentActor.resolve(actorId), id,
+				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, status));
+		return Downloads.attachment(PeerSessionsExport.write(report, format),
+				PeerSessionsExport.filename(report, format), SessionsExport.contentType(format));
 	}
 }

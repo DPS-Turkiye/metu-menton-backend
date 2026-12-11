@@ -1,10 +1,16 @@
 package com.dps.teknokent.controller;
 
 import static com.dps.teknokent.security.TestSessions.signedInAs;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,8 +28,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
+import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerSessionCancelCategory;
+import com.dps.teknokent.domain.PeerSessionState;
+import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
+import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
+import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 
 @WebMvcTest(ProgramReportController.class)
@@ -39,6 +51,9 @@ class ProgramReportControllerTest {
 
 	@MockitoBean
 	private ProgramReportService programReportService;
+
+	@MockitoBean
+	private ProgramPeerSessionService programPeerSessionService;
 
 	@Test
 	void theCancelledSessionsOfAProgramGoToTheSignedInCallerForTheDaysAsked() throws Exception {
@@ -63,5 +78,57 @@ class ProgramReportControllerTest {
 				.andExpect(jsonPath("$.sessions[0].note").value("Vize"))
 				.andExpect(jsonPath("$.sessions[0].late").value(true));
 		verify(programReportService).cancelledSessions(ACTOR, PROGRAM, from, to);
+	}
+
+	@Test
+	void thePeerSessionsGoToTheSignedInCallerWithEveryFilterAndThePage() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/peer-sessions";
+		UUID mentor = UUID.fromString("00000000-0000-0000-0000-0000000000b1");
+		UUID mentee = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		LocalDate to = LocalDate.of(2026, 12, 31);
+		ProgramPeerSessionService.Filter filter = new ProgramPeerSessionService.Filter(from, to, mentor, mentee,
+				PeerSessionState.NO_SHOW);
+		when(programPeerSessionService.sessions(ACTOR, PROGRAM, filter, 2, 10))
+				.thenReturn(new ProgramPeerSessionsResponse(PROGRAM, from, to, PageResponse.of(List.of(
+						new ProgramPeerSessionsResponse.Row(UUID.fromString("00000000-0000-0000-0000-0000000000f2"),
+								Instant.parse("2026-12-10T11:00:00Z"), 45, PeerMeetingFormat.ONLINE,
+								PeerTopicCategory.CAREER_INTERNSHIP,
+								new ProgramPeerSessionsResponse.Person(mentor, "Zeynep Demir"),
+								new ProgramPeerSessionsResponse.Person(mentee, "Mehmet Kaya"),
+								PeerSessionState.NO_SHOW, null)),
+						2, 10, 21), List.of(), List.of()));
+
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31")
+				.param("mentorId", mentor.toString()).param("menteeId", mentee.toString())
+				.param("status", "NO_SHOW").param("page", "2").param("size", "10"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.sessions.content[0].state").value("NO_SHOW"))
+				.andExpect(jsonPath("$.sessions.content[0].mentee.name").value("Mehmet Kaya"))
+				.andExpect(jsonPath("$.sessions.totalPages").value(3));
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("status", "SOMETHING"))
+				.andExpect(status().isBadRequest());
+		verify(programPeerSessionService).sessions(ACTOR, PROGRAM, filter, 2, 10);
+	}
+
+	@Test
+	void thePeerSessionsExportIsAFileOfEveryMatchingRow() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/peer-sessions/export";
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		LocalDate to = LocalDate.of(2026, 12, 31);
+		when(programPeerSessionService.allSessions(eq(ACTOR), eq(PROGRAM),
+				eq(new ProgramPeerSessionService.Filter(from, to, null, null, null))))
+				.thenReturn(new ProgramPeerSessionsResponse(PROGRAM, from, to, PageResponse.of(List.of(), 0, 1, 0),
+						List.of(),
+						List.of()));
+
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31")
+				.param("format", "CSV"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Content-Disposition",
+						containsString("akran-gorusmeleri-2026-12-01-2026-12-31.csv")));
+		verifyNoInteractions(programReportService);
+		verify(programPeerSessionService, never()).sessions(eq(ACTOR),
+				eq(PROGRAM), any(), anyInt(), anyInt());
 	}
 }

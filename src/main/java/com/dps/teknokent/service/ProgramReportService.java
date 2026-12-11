@@ -257,11 +257,11 @@ public class ProgramReportService {
 				meeting.isCancelledLate());
 	}
 
-	private static LocalDate firstDay(@Nullable LocalDate from) {
+	static LocalDate firstDay(@Nullable LocalDate from) {
 		return from != null ? from : LocalDate.now(MeetingSlotTimes.APP_ZONE).withDayOfMonth(1);
 	}
 
-	private static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
+	static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
 		LocalDate last = to != null ? to
 				: LocalDate.now(MeetingSlotTimes.APP_ZONE).with(TemporalAdjusters.lastDayOfMonth());
 		if (last.isBefore(first)) {
@@ -359,8 +359,29 @@ public class ProgramReportService {
 		return Math.round(value * 10) / 10.0;
 	}
 
+	/**
+	 * The program's peer sessions starting in [first, last] (days in the app's time zone), whatever their status,
+	 * latest
+	 * first: the teams' meetings held in this program (see {@link #heldHere}) that were booked on a peer request.
+	 */
+	List<Meeting> peerSessionsIn(Program program, LocalDate first, LocalDate last) {
+		Set<UUID> teams = teamsOf(program);
+		Set<UUID> everTeams = withFormerTeams(program, teams);
+		if (everTeams.isEmpty()) {
+			return List.of();
+		}
+		return heldHere(program, teams, everTeams, meetingRepository
+				.findByOrganizationIdInAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+						everTeams,
+						first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
+						last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()))
+				.stream()
+				.filter(ProgramReportService::isPeerSession)
+				.toList();
+	}
+
 	/** A peer-mentoring screen: a semester coordinator who does not run Akran Mentörlüğü gets a 403. */
-	private Program peerProgram(UUID actorId, UUID programId) {
+	Program peerProgram(UUID actorId, UUID programId) {
 		Program program = programService.requireManagedProgram(actorId, programId);
 		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
 		return program;
