@@ -132,7 +132,8 @@ public class ProgramReportService {
 		Instant since = from == null ? Instant.EPOCH : from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
 		Instant now = Instant.now();
 		List<Meeting> started = meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(everTeams).stream()
-				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED
+				// A no-show did not take place: it is neither rated nor counted, as in the program's session list.
+				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED && meeting.getNoShowAt() == null
 						&& meeting.getScheduledAt() != null
 						&& !meeting.getScheduledAt().isBefore(since)
 						&& !meeting.getScheduledAt().isAfter(now))
