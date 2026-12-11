@@ -129,6 +129,18 @@ class MessageMailServiceTest {
 	}
 
 	@Test
+	void turnsUnicodeLineAndParagraphSeparatorsIntoSpaces() {
+		String name = "Elif" + Character.toString(0x2028) + "Şahin" + Character.toString(0x2029) + "Öz"
+				+ Character.toString(0x0085) + "Kaya" + Character.toString(0x00A0) + "Tan";
+
+		service.sendNewMessage(recipient, name, "/student/messages");
+
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+		assertThat(subject.getValue()).contains("Elif Şahin Öz Kaya Tan");
+	}
+
+	@Test
 	void clipsALongSenderNameAndALongRecipientName() {
 		recipient.setFullName("D".repeat(255));
 
@@ -153,7 +165,18 @@ class MessageMailServiceTest {
 				"Destek evil-login.com",
 				"odtu.edu.tr.evil.xyz/login",
 				"evil" + Character.toString(0x200B) + ".com giriş",
-				"Elif\r\nBcc: evil@example.invalid" };
+				"Elif\r\nBcc: evil@example.invalid",
+				"evil.ru",
+				"Giriş evil.de",
+				"evil.ai destek",
+				"evil.shop",
+				"x@evil.ru",
+				"1.2.3.4/login",
+				"Sunucu 1.2.3.4",
+				"evil．com",
+				"ＥＶＩＬ．ＣＯＭ",
+				"Ödeme evil-ödeme.com.tr",
+				"Elif / evil" };
 		for (String name : phishing) {
 			service.sendNewMessage(recipient, name, "/student/messages");
 		}
@@ -170,7 +193,8 @@ class MessageMailServiceTest {
 
 	@Test
 	void keepsOrdinaryNamesWithDotsAndTitles() {
-		String[] names = { "Dr. Kemal Arslan", "Prof.Dr. Elif Şahin", "M. Ali Öz", "Ayşe N.Kaya", "J.R. Tan" };
+		String[] names = { "Dr. Kemal Arslan", "Prof.Dr. Elif Şahin", "Prof.Dr.Elif Şahin", "Doç.Dr. Can Er",
+				"Öğr.Gör. Ece Tan", "M. Ali Öz", "Ayşe N.Kaya", "J.R. Tan", "Dr.Ali Veli", "Ali-Can Öz" };
 		for (String name : names) {
 			service.sendNewMessage(recipient, name, "/student/messages");
 		}

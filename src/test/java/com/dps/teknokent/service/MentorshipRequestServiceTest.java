@@ -799,6 +799,28 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void postMentorMessage_rejectsProposedTimesSoTheyCannotBypassTheMailLimit() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000412");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(UUID.fromString("00000000-0000-0000-0000-000000000101"), "requester@tekno.com",
+				"Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.ACCEPTED);
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+
+		assertThatThrownBy(() -> mentorshipRequestService.postMentorMessage(requestId,
+				new PostMentorMessageRequest(mentorId, "Merhaba\n  proposedSlots:2027-01-12T10:00")))
+				.isInstanceOf(InvalidRequestException.class);
+
+		verify(mentorshipRequestMessageRepository, never()).saveAndFlush(any());
+		verify(messageMailService, never()).sendNewMessage(any(), any(), any());
+	}
+
+	@Test
 	void postMentorMessage_rejectsWhenMentorIsNotAssignedToRequest() {
 		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000401");
 		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");

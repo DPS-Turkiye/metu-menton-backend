@@ -1,5 +1,6 @@
 package com.dps.teknokent.service;
 
+import java.text.Normalizer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.regex.Pattern;
@@ -27,19 +28,29 @@ public class MessageMailService {
 
 	/**
 	 * Once a reader has been mailed for an unread batch, do not mail again until their read mark advances or a day
-	 * passes. Coordinator chats and İŞKUR channels advance the read mark on open; on Hocam desktop mentorship
-	 * requests advance it when the recipient replies (and on {@code /read} where called), so request threads
-	 * effectively send at most one e-mail per 24 hours until the recipient replies.
+	 * passes. Coordinator chats advance the read mark on open; on Hocam desktop mentorship requests advance it only
+	 * when the recipient replies (and on {@code /read} where called), so request threads effectively send at most one
+	 * e-mail per 24 hours until the recipient replies. İŞKUR channels do not use this window at all: they follow
+	 * {@link IskurChannelNotifier}'s own rule, one notification until the person opens the channel, with no daily
+	 * re-opening.
 	 */
 	static final Duration BATCH_WINDOW = Duration.ofHours(24);
 	static final int MAX_NAME_LENGTH = 60;
 	private static final Pattern FORMAT_CHARS = Pattern.compile("\\p{Cf}+");
-	private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\s\\p{Cntrl}]+");
-	/** A scheme, a {@code www.} host, or a bare host a mail client would turn into a link. */
-	private static final Pattern URL_LIKE = Pattern.compile("(?i)(https?://|\\bwww\\."
-			+ "|\\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.(?:[a-z]{2,}/"
-			+ "|(?:com|net|org|edu|gov|io|co|me|tr|xyz|app|dev|link|ly|gg|info|biz|site|online|click|top|invalid)"
-			+ "(?:\\b|/|\\?|#|:)))");
+	/** White space of every kind: also NEL, the line and paragraph separators and the no-break spaces. */
+	private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\s\\p{Cc}\\p{Z}]+");
+	private static final String WORD_CHAR = "[\\p{L}\\p{N}]";
+	/**
+	 * Text a mail client could turn into a link: an address or path ({@code @}, {@code /}), a {@code www.} host, an IP
+	 * address, or a bare host. A bare host ends in any two-letter ending (country codes) or a common longer one; "dr"
+	 * is left out so "Prof.Dr." stays a name. Matched after NFKC, so full-width dots count as dots.
+	 */
+	private static final Pattern LINK_LIKE = Pattern.compile("[@/]|www[.。]|\\d{1,3}(?:[.。]\\d{1,3}){3}"
+			+ "|(?<!" + WORD_CHAR + ")" + WORD_CHAR + "(?:" + WORD_CHAR + "|-)*[.。]"
+			+ "(?:(?!dr(?!" + WORD_CHAR + "))[a-z]{2}|com|net|org|edu|gov|mil|int|info|biz|name|pro|xyz|app|dev|link"
+			+ "|live|shop|store|site|online|click|top|tech|club|blog|page|web|cloud|icu|vip|work|zip|mov|invalid)"
+			+ "(?!" + WORD_CHAR + ")",
+			Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
 	private final MailService mailService;
 	private final NotificationPreferenceService notificationPreferenceService;
@@ -80,12 +91,13 @@ public class MessageMailService {
 	}
 
 	/**
-	 * Strips bidi/format chars, collapses line breaks and control chars, rejects URL-like phishing text, and clips to
-	 * {@link #MAX_NAME_LENGTH} so a display name cannot forge headers or craft phishing links in system e-mails.
+	 * A display name is free text, so before it goes into a system e-mail it is normalised (NFKC), stripped of
+	 * bidi/format characters, collapsed to one line, clipped to {@link #MAX_NAME_LENGTH}, and dropped when it looks
+	 * like a link, so it can neither forge headers nor carry a phishing address.
 	 */
 	private static @Nullable String sanitizeSenderName(@Nullable String value) {
 		String cleaned = cleanOneLine(value);
-		if (cleaned == null || URL_LIKE.matcher(cleaned).find()) {
+		if (cleaned == null || LINK_LIKE.matcher(cleaned).find()) {
 			return null;
 		}
 		return TextUtils.clip(cleaned, MAX_NAME_LENGTH);
@@ -100,7 +112,8 @@ public class MessageMailService {
 		if (value == null) {
 			return null;
 		}
-		String withoutFormat = FORMAT_CHARS.matcher(value).replaceAll("");
+		String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
+		String withoutFormat = FORMAT_CHARS.matcher(normalized).replaceAll("");
 		return TextUtils.normalizeOptional(CONTROL_OR_SPACE.matcher(withoutFormat).replaceAll(" "));
 	}
 

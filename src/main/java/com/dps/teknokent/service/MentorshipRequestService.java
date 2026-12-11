@@ -381,6 +381,11 @@ public class MentorshipRequestService {
 		if (!allowsMessaging(request.getStatus())) {
 			throw new InvalidRequestException("Messages can only be sent on an open mentorship request");
 		}
+		// Proposed times belong to decide(). Refusing them here also keeps the e-mail limit below honest: a message
+		// carrying a proposedSlots line would otherwise never count as mailed.
+		if (!ProposedSlots.parse(postMessage.message()).isEmpty()) {
+			throw new InvalidRequestException(Texts.forRequest("error.proposedSlotsOnlyInDecision"));
+		}
 		// Counter-proposals saved by decide() use MENTOR_MESSAGE with proposedSlots:... and send no message e-mail, so
 		// ignore them here so a follow-up mentor message is still mailed. On Hocam desktop menteeReadAt advances when
 		// the mentee replies, limiting e-mails to at most one per 24h until then.
