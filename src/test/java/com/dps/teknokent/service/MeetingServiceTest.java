@@ -287,6 +287,52 @@ class MeetingServiceTest {
 		assertThat(noShow.getHeldConfirmedAt()).isNull();
 	}
 
+	@Test
+	void confirmingOneTeamInASharedRoomLeavesATeamMarkedAsANoShowAlone() {
+		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
+		Meeting teamA = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		teamA.setNoShowAt(at);
+		Meeting teamB = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		when(meetingRepository.findById(teamB.getId())).thenReturn(Optional.of(teamB));
+		when(meetingRepository.findByMentorIdAndScheduledAt(mentorId, at)).thenReturn(List.of(teamA, teamB));
+
+		meetingService.confirmHeld(teamB.getId(), mentorId, true);
+
+		assertThat(teamB.getHeldConfirmedAt()).isNotNull();
+		assertThat(teamA.getHeldConfirmedAt()).isNull();
+		assertThat(teamA.getNoShowAt()).isEqualTo(at);
+	}
+
+	@Test
+	void onlyASessionThatTookPlaceCanBeRated() {
+		AppUser author = mentor(mentorId);
+		Meeting cancelled = feedbackTarget(author, Instant.now().minus(1, ChronoUnit.HOURS));
+		cancelled.setStatus(MeetingStatus.CANCELLED);
+		Meeting noShow = feedbackTarget(author, Instant.now().minus(1, ChronoUnit.HOURS));
+		noShow.setNoShowAt(Instant.now());
+		Meeting ahead = feedbackTarget(author, Instant.now().plus(1, ChronoUnit.HOURS));
+		when(domainLookupService.requireUser(mentorId)).thenReturn(author);
+		SubmitMeetingFeedbackRequest request = new SubmitMeetingFeedbackRequest(List.of(5), List.of());
+
+		for (Meeting meeting : List.of(cancelled, noShow, ahead)) {
+			when(domainLookupService.requireMeeting(meeting.getId())).thenReturn(meeting);
+			when(meetingFeedbackRepository.findByMeetingIdAndAuthorId(meeting.getId(), mentorId))
+					.thenReturn(Optional.empty());
+			assertThatThrownBy(() -> meetingService.submitFeedback(meeting.getId(), mentorId, request))
+					.isInstanceOf(InvalidRequestException.class);
+		}
+		verify(meetingFeedbackRepository, never()).saveAndFlush(any(MeetingFeedback.class));
+	}
+
+	private static Meeting feedbackTarget(AppUser mentor, Instant at) {
+		Meeting meeting = new Meeting();
+		meeting.setId(UUID.randomUUID());
+		meeting.setMentor(mentor);
+		meeting.setScheduledAt(at);
+		meeting.setStatus(MeetingStatus.SCHEDULED);
+		return meeting;
+	}
+
 	private Organization organization() {
 		Organization organization = new Organization();
 		organization.setId(organizationId);

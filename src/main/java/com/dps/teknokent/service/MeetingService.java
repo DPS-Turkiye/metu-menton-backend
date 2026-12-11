@@ -583,6 +583,11 @@ public class MeetingService {
 		if (meetingFeedbackRepository.findByMeetingIdAndAuthorId(meetingId, authorId).isPresent()) {
 			throw new ConflictException("Feedback already submitted for this meeting.");
 		}
+		// Only a session that took place is rated: it counts in the mentor's average and the program's report.
+		if (meeting.getStatus() == MeetingStatus.CANCELLED || meeting.getNoShowAt() != null
+				|| (meeting.getScheduledAt() != null && meeting.getScheduledAt().isAfter(Instant.now()))) {
+			throw new InvalidRequestException(Texts.forRequest("error.meetingFeedbackNotHeld"));
+		}
 
 		MeetingFeedback feedback = new MeetingFeedback();
 		feedback.setMeeting(meeting);
@@ -629,7 +634,10 @@ public class MeetingService {
 		for (Meeting mate : room) {
 			if (!held) {
 				mate.setHeldConfirmedAt(null);
-			} else if (mate.getHeldConfirmedAt() == null && mate.getStatus() != MeetingStatus.CANCELLED) {
+			} else if (mate.getHeldConfirmedAt() == null && mate.getStatus() != MeetingStatus.CANCELLED
+			// A team the mentor marked as a no-show in a shared room stays one; held and no-show exclude
+			// each other in the database.
+					&& mate.getNoShowAt() == null) {
 				mate.setHeldConfirmedAt(now);
 			}
 		}

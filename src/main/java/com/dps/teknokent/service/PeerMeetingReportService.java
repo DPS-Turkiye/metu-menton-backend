@@ -100,6 +100,9 @@ public class PeerMeetingReportService {
 	public PeerMeetingReportResponse submit(UUID actorId, UUID meetingId) {
 		AppUser mentor = access.requireMentor(actorId);
 		Meeting meeting = access.requireHeldMeeting(mentor, meetingId);
+		if (meeting.getNoShowAt() != null) {
+			throw new ConflictException(Texts.forRequest("error.peerReportNoShow"));
+		}
 		PeerMeetingReport report = reportOf(meeting)
 				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.peerReportNotStarted")));
 		PeerReportAccess.requireEditable(report.getStatus());
