@@ -584,6 +584,12 @@ public class MeetingService {
 		AppUser author = domainLookupService.requireUser(authorId);
 		requireMeetingParticipant(meeting, author);
 
+		// A peer mentor is a student too, so only who asked for the session tells its rating apart from theirs; the
+		// reports and the no-show check count a peer session's student feedback as its mentee's.
+		if (isPeerSession(meeting.getMentorshipRequest())
+				&& !meeting.getMentorshipRequest().getRequester().getId().equals(authorId)) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionRatedByMentee"));
+		}
 		if (meetingFeedbackRepository.findByMeetingIdAndAuthorId(meetingId, authorId).isPresent()) {
 			throw new ConflictException("Feedback already submitted for this meeting.");
 		}
