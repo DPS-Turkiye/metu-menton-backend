@@ -41,6 +41,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
@@ -65,6 +66,7 @@ public class MeetingService {
 	private final MentorMeetingTargets mentorMeetingTargets;
 	private final StartupAccessService startupAccessService;
 	private final MeetingAssistantShareService shareService;
+	private final PeerMeetingReportRepository peerMeetingReportRepository;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -78,7 +80,8 @@ public class MeetingService {
 			ApplicationEventPublisher eventPublisher,
 			MentorMeetingTargets mentorMeetingTargets,
 			StartupAccessService startupAccessService,
-			MeetingAssistantShareService shareService) {
+			MeetingAssistantShareService shareService,
+			PeerMeetingReportRepository peerMeetingReportRepository) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -91,6 +94,7 @@ public class MeetingService {
 		this.mentorMeetingTargets = mentorMeetingTargets;
 		this.startupAccessService = startupAccessService;
 		this.shareService = shareService;
+		this.peerMeetingReportRepository = peerMeetingReportRepository;
 	}
 
 	/**
@@ -583,9 +587,10 @@ public class MeetingService {
 		if (meetingFeedbackRepository.findByMeetingIdAndAuthorId(meetingId, authorId).isPresent()) {
 			throw new ConflictException("Feedback already submitted for this meeting.");
 		}
-		// Only a session that took place is rated: it counts in the mentor's average and the program's report.
-		if (meeting.getStatus() == MeetingStatus.CANCELLED || meeting.getNoShowAt() != null
-				|| (meeting.getScheduledAt() != null && meeting.getScheduledAt().isAfter(Instant.now()))) {
+		// Only a peer session that took place is rated: it counts in the mentor's average and the program's report.
+		// Startup meetings keep their flow, which can complete a meeting early and go straight to its feedback.
+		if (isPeerSession(meeting.getMentorshipRequest()) && (meeting.getStatus() == MeetingStatus.CANCELLED
+				|| meeting.getNoShowAt() != null || meeting.getScheduledAt().isAfter(Instant.now()))) {
 			throw new InvalidRequestException(Texts.forRequest("error.meetingFeedbackNotHeld"));
 		}
 
@@ -624,7 +629,7 @@ public class MeetingService {
 			throw new InvalidRequestException("A meeting can be confirmed as held only after it starts.");
 		}
 		if (held && meeting.getNoShowAt() != null) {
-			throw new ConflictException("The meeting is marked as a no-show; undo that first.");
+			throw new ConflictException(Texts.forRequest("error.meetingMarkedNoShow"));
 		}
 		// A guest mentor's copy of the session is in the room too, and it is that mentor's to confirm.
 		List<Meeting> room = roommates(meeting).stream()
@@ -655,27 +660,41 @@ public class MeetingService {
 	/**
 	 * The mentor's "Gelmedi" on a meeting that has started, or its undo. Unlike {@link #confirmHeld} it marks only
 	 * this meeting: a no-show is one mentee's, not the whole room's. A held meeting must be undone first, so a quick
-	 * second click never turns one into the other.
+	 * second click never turns one into the other. Only a peer session has it, and not once the mentee rated it: their
+	 * rating says they came, and the mark would hide it from the mentor's average. Nor once its report is sent.
 	 */
 	@Transactional
 	public MeetingResponse markNoShow(UUID meetingId, UUID mentorId, boolean noShow) {
 		Meeting meeting = requireMeeting(meetingId);
 		if (meeting.getMentor() == null || !meeting.getMentor().getId().equals(mentorId)) {
-			throw new InvalidRequestException("Only the meeting's mentor can mark a no-show.");
+			throw new InvalidRequestException(Texts.forRequest("error.meetingNoShowMentorOnly"));
+		}
+		if (!isPeerSession(meeting.getMentorshipRequest())) {
+			throw new InvalidRequestException(Texts.forRequest("error.meetingNoShowPeerOnly"));
 		}
 		if (!noShow) {
 			meeting.setNoShowAt(null);
 			return MeetingResponse.fromEntity(meetingRepository.save(meeting));
 		}
 		if (meeting.getStatus() == MeetingStatus.CANCELLED) {
-			throw new InvalidRequestException("A cancelled meeting cannot be marked as a no-show.");
+			throw new InvalidRequestException(Texts.forRequest("error.meetingNoShowCancelled"));
 		}
 		Instant now = Instant.now();
 		if (meeting.getScheduledAt().isAfter(now)) {
-			throw new InvalidRequestException("A meeting can be marked as a no-show only after it starts.");
+			throw new InvalidRequestException(Texts.forRequest("error.meetingNoShowNotStarted"));
 		}
 		if (meeting.getHeldConfirmedAt() != null) {
-			throw new ConflictException("The meeting is confirmed as held; undo that first.");
+			throw new ConflictException(Texts.forRequest("error.meetingConfirmedHeld"));
+		}
+		if (!meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(meeting.getId()), UserRole.MENTEE)
+				.isEmpty()) {
+			throw new ConflictException(Texts.forRequest("error.meetingNoShowRated"));
+		}
+		// A sent report already counted the session in the mentor's hours; it stays counted unless sent back.
+		if (peerMeetingReportRepository
+				.findByMeetingIdAndMenteeId(meeting.getId(), meeting.getMentorshipRequest().getRequester().getId())
+				.filter(report -> !report.getStatus().editable()).isPresent()) {
+			throw new ConflictException(Texts.forRequest("error.meetingNoShowReportSent"));
 		}
 		if (meeting.getNoShowAt() == null) {
 			meeting.setNoShowAt(now);

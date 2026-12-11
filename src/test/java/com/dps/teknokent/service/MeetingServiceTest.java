@@ -34,6 +34,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
 import com.dps.teknokent.dto.requests.InviteMeetingGuestRequest;
@@ -46,6 +47,7 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
@@ -53,6 +55,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 
 @ExtendWith(MockitoExtension.class)
 class MeetingServiceTest {
@@ -80,6 +83,8 @@ class MeetingServiceTest {
 	private StartupAccessService startupAccessService;
 	@Mock
 	private MeetingAssistantShareService shareService;
+	@Mock
+	private PeerMeetingReportRepository peerMeetingReportRepository;
 
 	private MeetingService meetingService;
 
@@ -102,7 +107,8 @@ class MeetingServiceTest {
 				eventPublisher,
 				mentorMeetingTargets,
 				startupAccessService,
-				shareService);
+				shareService,
+				peerMeetingReportRepository);
 		lenient().when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(any()))
 				.thenReturn(List.of());
 	}
@@ -123,6 +129,16 @@ class MeetingServiceTest {
 		meeting.setDurationMinutes(60);
 		meeting.setMeetLink(meetLink);
 		meeting.setStatus(status);
+		return meeting;
+	}
+
+	/** A peer mentoring session, the only kind a mentor can mark as a no-show. */
+	private Meeting peerSession(Instant at, MeetingStatus status) {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
+		peer.setRequester(mentor(UUID.randomUUID()));
+		Meeting meeting = heldCandidate(mentorId, at, null, status);
+		meeting.setMentorshipRequest(peer);
 		return meeting;
 	}
 
@@ -224,7 +240,7 @@ class MeetingServiceTest {
 	@Test
 	void markNoShowMarksOnlyThisMeetingAndKeepsTheFirstTime() {
 		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
-		Meeting meeting = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		Meeting meeting = peerSession(at, MeetingStatus.SCHEDULED);
 		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
 		when(meetingRepository.save(meeting)).thenReturn(meeting);
 
@@ -238,8 +254,7 @@ class MeetingServiceTest {
 
 	@Test
 	void undoingANoShowClearsIt() {
-		Meeting meeting = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.DAYS), null,
-				MeetingStatus.SCHEDULED);
+		Meeting meeting = peerSession(Instant.now().minus(1, ChronoUnit.DAYS), MeetingStatus.SCHEDULED);
 		meeting.setNoShowAt(Instant.now());
 		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
 		when(meetingRepository.save(meeting)).thenReturn(meeting);
@@ -249,11 +264,9 @@ class MeetingServiceTest {
 
 	@Test
 	void markNoShowRefusesAnotherMentorAFutureMeetingAndACancelledOne() {
-		Meeting past = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.HOURS), null, MeetingStatus.SCHEDULED);
-		Meeting future = heldCandidate(mentorId, Instant.now().plus(1, ChronoUnit.HOURS), null,
-				MeetingStatus.SCHEDULED);
-		Meeting cancelled = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.HOURS), null,
-				MeetingStatus.CANCELLED);
+		Meeting past = peerSession(Instant.now().minus(1, ChronoUnit.HOURS), MeetingStatus.SCHEDULED);
+		Meeting future = peerSession(Instant.now().plus(1, ChronoUnit.HOURS), MeetingStatus.SCHEDULED);
+		Meeting cancelled = peerSession(Instant.now().minus(1, ChronoUnit.HOURS), MeetingStatus.CANCELLED);
 		when(meetingRepository.findById(past.getId())).thenReturn(Optional.of(past));
 		when(meetingRepository.findById(future.getId())).thenReturn(Optional.of(future));
 		when(meetingRepository.findById(cancelled.getId())).thenReturn(Optional.of(cancelled));
@@ -272,9 +285,9 @@ class MeetingServiceTest {
 	@Test
 	void aMeetingIsNeverBothHeldAndANoShow() {
 		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
-		Meeting held = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		Meeting held = peerSession(at, MeetingStatus.SCHEDULED);
 		held.setHeldConfirmedAt(at);
-		Meeting noShow = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		Meeting noShow = peerSession(at, MeetingStatus.SCHEDULED);
 		noShow.setNoShowAt(at);
 		when(meetingRepository.findById(held.getId())).thenReturn(Optional.of(held));
 		when(meetingRepository.findById(noShow.getId())).thenReturn(Optional.of(noShow));
@@ -285,6 +298,44 @@ class MeetingServiceTest {
 				.isInstanceOf(ConflictException.class);
 		assertThat(held.getNoShowAt()).isNull();
 		assertThat(noShow.getHeldConfirmedAt()).isNull();
+	}
+
+	@Test
+	void onlyAPeerSessionCanBeMarkedAsANoShow() {
+		Meeting startup = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.HOURS), null,
+				MeetingStatus.SCHEDULED);
+		when(meetingRepository.findById(startup.getId())).thenReturn(Optional.of(startup));
+
+		assertThatThrownBy(() -> meetingService.markNoShow(startup.getId(), mentorId, true))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(startup.getNoShowAt()).isNull();
+	}
+
+	@Test
+	void aSessionTheMenteeRatedCannotBeMarkedAsANoShow() {
+		Meeting rated = peerSession(Instant.now().minus(1, ChronoUnit.HOURS), MeetingStatus.SCHEDULED);
+		when(meetingRepository.findById(rated.getId())).thenReturn(Optional.of(rated));
+		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(rated.getId()), UserRole.MENTEE))
+				.thenReturn(List.of(new MeetingFeedback()));
+
+		assertThatThrownBy(() -> meetingService.markNoShow(rated.getId(), mentorId, true))
+				.isInstanceOf(ConflictException.class);
+		assertThat(rated.getNoShowAt()).isNull();
+		verify(meetingRepository, never()).save(any(Meeting.class));
+	}
+
+	@Test
+	void aSessionWhoseReportWasSentCannotBeMarkedAsANoShow() {
+		Meeting reported = peerSession(Instant.now().minus(1, ChronoUnit.HOURS), MeetingStatus.SCHEDULED);
+		PeerMeetingReport sent = new PeerMeetingReport();
+		sent.setStatus(PeerReportStatus.IN_REVIEW);
+		when(meetingRepository.findById(reported.getId())).thenReturn(Optional.of(reported));
+		when(peerMeetingReportRepository.findByMeetingIdAndMenteeId(reported.getId(),
+				reported.getMentorshipRequest().getRequester().getId())).thenReturn(Optional.of(sent));
+
+		assertThatThrownBy(() -> meetingService.markNoShow(reported.getId(), mentorId, true))
+				.isInstanceOf(ConflictException.class);
+		assertThat(reported.getNoShowAt()).isNull();
 	}
 
 	@Test
@@ -324,8 +375,30 @@ class MeetingServiceTest {
 		verify(meetingFeedbackRepository, never()).saveAndFlush(any(MeetingFeedback.class));
 	}
 
-	private static Meeting feedbackTarget(AppUser mentor, Instant at) {
+	@Test
+	void aStartupMeetingCompletedEarlyCanStillBeRated() {
+		AppUser author = mentor(mentorId);
+		Meeting early = heldCandidate(mentorId, Instant.now().plus(1, ChronoUnit.HOURS), null,
+				MeetingStatus.COMPLETED);
+		early.setMentor(author);
+		when(domainLookupService.requireUser(mentorId)).thenReturn(author);
+		when(domainLookupService.requireMeeting(early.getId())).thenReturn(early);
+		when(meetingFeedbackRepository.findByMeetingIdAndAuthorId(early.getId(), mentorId))
+				.thenReturn(Optional.empty());
+		when(meetingFeedbackRepository.saveAndFlush(any(MeetingFeedback.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+
+		meetingService.submitFeedback(early.getId(), mentorId,
+				new SubmitMeetingFeedbackRequest(List.of(5), List.of()));
+
+		verify(meetingFeedbackRepository).saveAndFlush(any(MeetingFeedback.class));
+	}
+
+	private Meeting feedbackTarget(AppUser mentor, Instant at) {
+		MentorshipRequest peer = acceptedRequest();
+		peer.setSupportArea("CAREER_INTERNSHIP");
 		Meeting meeting = new Meeting();
+		meeting.setMentorshipRequest(peer);
 		meeting.setId(UUID.randomUUID());
 		meeting.setMentor(mentor);
 		meeting.setScheduledAt(at);

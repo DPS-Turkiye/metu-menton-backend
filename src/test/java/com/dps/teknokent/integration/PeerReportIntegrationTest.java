@@ -350,8 +350,35 @@ class PeerReportIntegrationTest {
 		// Its page stays open, so the mentor can undo the mark there.
 		mockMvc.perform(get(MEETING, held.getId()).with(as(mentor))).andExpect(status().isOk());
 		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).with(as(mentor))).andExpect(status().isConflict());
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isConflict());
 		saveDay(mentor, TODAY).andExpect(status().isOk());
 		mockMvc.perform(post(DAY_SUBMIT, TODAY).with(as(mentor))).andExpect(status().isOk());
+	}
+
+	@Test
+	void aNoShowCannotBeRatedAndARatedSessionCannotBeMarkedAsANoShow() throws Exception {
+		// As in the app, the mentee's own organization is the one the request was made for.
+		AppUser student = userRepository.findById(mentee.getId()).orElseThrow();
+		student.setOrganization(held.getOrganization());
+		userRepository.saveAndFlush(student);
+		mockMvc.perform(post("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isOk());
+		rate(held).andExpect(status().isBadRequest());
+
+		mockMvc.perform(delete("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isOk());
+		rate(held).andExpect(status().isCreated());
+		// The rating says the mentee came; a mark now would also hide it from the mentor's average.
+		mockMvc.perform(post("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isConflict());
+	}
+
+	private ResultActions rate(Meeting meeting) throws Exception {
+		AppUser student = userRepository.findById(mentee.getId()).orElseThrow();
+		return mockMvc.perform(post("/api/meetings/{id}/feedback", meeting.getId()).with(as(student))
+				.contentType(MediaType.APPLICATION_JSON).content("""
+						{"ratings":[4],"benefits":[]}
+						"""));
 	}
 
 	@Test

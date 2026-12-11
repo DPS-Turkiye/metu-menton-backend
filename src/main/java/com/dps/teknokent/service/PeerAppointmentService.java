@@ -70,13 +70,12 @@ public class PeerAppointmentService {
 		List<Meeting> meetings = meetingRepository.findByMentorshipRequestIdIn(requests.keySet());
 		Set<UUID> booked = meetings.stream().map(meeting -> meeting.getMentorshipRequest().getId())
 				.collect(Collectors.toSet());
-		Map<UUID, MeetingAssistantShare> shares = shareRepository
-				.findByMeetingIdIn(meetings.stream().map(Meeting::getId).toList()).stream()
+		List<UUID> meetingIds = meetings.stream().map(Meeting::getId).toList();
+		Map<UUID, MeetingAssistantShare> shares = shareRepository.findByMeetingIdIn(meetingIds).stream()
 				.collect(Collectors.toMap(share -> share.getMeeting().getId(), share -> share));
-		Set<UUID> rated = meetings.isEmpty() ? Set.of()
-				: meetingFeedbackRepository
-						.findByMeetingIdInAndAuthorId(meetings.stream().map(Meeting::getId).toList(), student.getId())
-						.stream().map(feedback -> feedback.getMeeting().getId()).collect(Collectors.toSet());
+		Set<UUID> rated = meetingIds.isEmpty() ? Set.of()
+				: meetingFeedbackRepository.findByMeetingIdInAndAuthorId(meetingIds, student.getId()).stream()
+						.map(feedback -> feedback.getMeeting().getId()).collect(Collectors.toSet());
 		Instant now = Instant.now();
 		Stream<AppointmentResponse> held = requests.values().stream()
 				.filter(request -> request.getRequester().getId().equals(student.getId()))
