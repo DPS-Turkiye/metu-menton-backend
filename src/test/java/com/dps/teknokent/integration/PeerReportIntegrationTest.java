@@ -336,6 +336,25 @@ class PeerReportIntegrationTest {
 	}
 
 	@Test
+	void aNoShowIsNotWorkedTimeNeedsNoReportAndCannotBeSentOne() throws Exception {
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
+		mockMvc.perform(post("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(get(DAY, TODAY).with(as(mentor)))
+				.andExpect(jsonPath("$.meetings.length()").value(0))
+				.andExpect(jsonPath("$.missingMeetingReports").value(0))
+				.andExpect(jsonPath("$.recordedMinutes").value(0));
+		mockMvc.perform(get(MEETINGS).param("from", TODAY).param("to", TODAY).with(as(mentor)))
+				.andExpect(jsonPath("$.length()").value(0));
+		// Its page stays open, so the mentor can undo the mark there.
+		mockMvc.perform(get(MEETING, held.getId()).with(as(mentor))).andExpect(status().isOk());
+		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).with(as(mentor))).andExpect(status().isConflict());
+		saveDay(mentor, TODAY).andExpect(status().isOk());
+		mockMvc.perform(post(DAY_SUBMIT, TODAY).with(as(mentor))).andExpect(status().isOk());
+	}
+
+	@Test
 	void theDailyReportWaitsForTheDaysMeetingReports() throws Exception {
 		mockMvc.perform(get(DAY, TODAY).with(as(mentor)))
 				.andExpect(status().isOk())

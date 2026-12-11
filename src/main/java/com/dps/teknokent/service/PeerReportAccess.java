@@ -99,7 +99,10 @@ class PeerReportAccess {
 		return user.lastRevoked(UserRole.MENTOR).orElse(null);
 	}
 
-	/** One of the mentor's own peer meetings that has started; cancelled, foreign and future meetings are not found. */
+	/**
+	 * One of the mentor's own peer meetings that has started; cancelled, foreign and future meetings are not found. A
+	 * no-show is found, so its report page can still undo the mark.
+	 */
 	Meeting requireHeldMeeting(AppUser mentor, UUID meetingId) {
 		return meetingRepository.findById(meetingId)
 				.filter(meeting -> isOwnPeerMeeting(mentor, meeting))
@@ -107,7 +110,10 @@ class PeerReportAccess {
 				.orElseThrow(() -> new ResourceNotFoundException("Peer meeting not found: " + meetingId));
 	}
 
-	/** The mentor's peer meetings starting in [from, to) that have already started, oldest first. */
+	/**
+	 * The mentor's peer meetings starting in [from, to) that have already started, oldest first. A session the mentor
+	 * marked as a no-show never took place: it is not worked time, needs no report and does not end a gap.
+	 */
 	List<Meeting> heldMeetings(AppUser mentor, Instant from, Instant to) {
 		Instant reach = until(mentor);
 		Instant until = to.isBefore(reach) ? to : reach;
@@ -119,6 +125,7 @@ class PeerReportAccess {
 						mentor.getId(), from, until)
 				.stream()
 				.filter(meeting -> isOwnPeerMeeting(mentor, meeting))
+				.filter(meeting -> meeting.getNoShowAt() == null)
 				.toList();
 	}
 

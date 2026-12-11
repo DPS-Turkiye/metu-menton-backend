@@ -44,6 +44,20 @@ class MentorRatingServiceTest {
 	}
 
 	@Test
+	void countsAPeerSessionInTheAverageButGivesItNoRowThatWouldNameItsOneMentee() {
+		UUID startupRequest = UUID.randomUUID();
+		when(feedbackRepository.ratingsByMentorship(mentorId)).thenReturn(List.of(
+				row(startupRequest, 4.0, 1), row(UUID.randomUUID(), "CAREER_INTERNSHIP", 2.0, 1)));
+
+		MentorRatingResponse rating = service.rating(mentorId);
+
+		assertThat(rating.average()).isEqualTo(3.0);
+		assertThat(rating.feedbackCount()).isEqualTo(2);
+		assertThat(rating.mentorships()).extracting(MentorRatingResponse.Mentorship::mentorshipRequestId)
+				.containsExactly(startupRequest);
+	}
+
+	@Test
 	void hasNoAverageBeforeTheFirstFeedback() {
 		when(feedbackRepository.ratingsByMentorship(mentorId)).thenReturn(List.of());
 
@@ -54,10 +68,19 @@ class MentorRatingServiceTest {
 	}
 
 	private static MentorshipRating row(UUID requestId, double average, long feedback) {
+		return row(requestId, "Yatırım", average, feedback);
+	}
+
+	private static MentorshipRating row(UUID requestId, String supportArea, double average, long feedback) {
 		return new MentorshipRating() {
 			@Override
 			public UUID getRequestId() {
 				return requestId;
+			}
+
+			@Override
+			public String getSupportArea() {
+				return supportArea;
 			}
 
 			@Override

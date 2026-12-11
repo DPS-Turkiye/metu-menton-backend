@@ -8,7 +8,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Both feedback forms store the qualities a person picks as fixed Turkish texts in {@code benefits}, then any
- * free-text note as one more entry. The texts mirror the frontend's {@code MEETING_FEEDBACK_BENEFITS} (mentee form)
+ * free-text note as one more entry. The texts mirror the frontend's {@code MEETING_FEEDBACK_BENEFITS} and
+ * {@code PEER_SESSION_BENEFIT_TEXT} (mentee forms)
  * and {@code MENTOR_EVALUATION_QUALITIES} (mentor form); they have only ever been added to, never reworded. Anything
  * that is not one of the author's form's texts is the note, the rule the mentee form uses when it reloads an answer.
  */
@@ -20,7 +21,12 @@ public final class MeetingFeedbackAnswers {
 			"Varsayımlarımı sorgulamak",
 			"Somut aksiyonlar belirlemek",
 			"Yeni bir bakış açısı kazanmak",
-			"Kaynak / bağlantı önerileri");
+			"Kaynak / bağlantı önerileri",
+			// The peer session form's (#144): the frontend's PEER_SESSION_BENEFIT_TEXT.
+			"Ne yapacağım netleşti",
+			"Kaynak ya da bağlantı önerisi aldım",
+			"Yeni bir bakış açısı kazandım",
+			"Motivasyonum arttı");
 
 	static final Set<String> MENTOR_QUALITIES = Set.of(
 			"Hazırlıklı",
