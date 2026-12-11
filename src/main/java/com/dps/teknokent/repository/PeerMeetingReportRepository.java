@@ -6,6 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.entity.PeerMeetingReport;
@@ -21,7 +23,24 @@ public interface PeerMeetingReportRepository extends JpaRepository<PeerMeetingRe
 
 	List<PeerMeetingReport> findByStatusInOrderBySubmittedAtAsc(Collection<PeerReportStatus> statuses);
 
-	long countByProgramIdAndStatusIn(UUID programId, Collection<PeerReportStatus> statuses);
+	/**
+	 * The reports in {@code statuses} that still need sending. A no-show's report needs none and can't be sent, so
+	 * it is left out; it is kept, though, so undoing the mark brings the draft back.
+	 */
+	@Query("""
+			select count(r) from PeerMeetingReport r
+			where r.programId = :programId and r.status in :statuses
+			and not exists (select 1 from Meeting m where m.id = r.meetingId and m.noShowAt is not null)
+			""")
+	long countUnsentByProgramId(@Param("programId") UUID programId,
+			@Param("statuses") Collection<PeerReportStatus> statuses);
 
-	long countByProgramIdAndMentorIdAndStatusIn(UUID programId, UUID mentorId, Collection<PeerReportStatus> statuses);
+	/** {@link #countUnsentByProgramId} for one mentor. */
+	@Query("""
+			select count(r) from PeerMeetingReport r
+			where r.programId = :programId and r.mentorId = :mentorId and r.status in :statuses
+			and not exists (select 1 from Meeting m where m.id = r.meetingId and m.noShowAt is not null)
+			""")
+	long countUnsentByProgramIdAndMentorId(@Param("programId") UUID programId, @Param("mentorId") UUID mentorId,
+			@Param("statuses") Collection<PeerReportStatus> statuses);
 }

@@ -32,8 +32,10 @@ import com.dps.teknokent.dto.responses.AppointmentResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingAssistantShare;
+import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.repository.MeetingAssistantShareRepository;
+import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -47,6 +49,7 @@ class PeerAppointmentServiceTest {
 	private final MentorSlotHolds holds = mock(MentorSlotHolds.class);
 	private final MeetingAssistantShareRepository shares = mock(MeetingAssistantShareRepository.class);
 	private final PeerRecordingService recordings = mock(PeerRecordingService.class);
+	private final MeetingFeedbackRepository feedback = mock(MeetingFeedbackRepository.class);
 	private PeerAppointmentService service;
 
 	private AppUser ayse;
@@ -55,7 +58,8 @@ class PeerAppointmentServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds, shares, recordings);
+		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds, shares, recordings,
+				feedback);
 		ayse = user("Ayşe Yılmaz");
 		zeynep = user("Zeynep Demir");
 		mehmet = user("Mehmet Kaya");
@@ -120,6 +124,28 @@ class PeerAppointmentServiceTest {
 	}
 
 	@Test
+	void aSessionCarriesWhetherItWasHeldOrANoShowAndWhetherTheViewerRatedIt() {
+		Instant heldAt = Instant.parse("2026-11-12T12:00:00Z");
+		Instant noShowAt = Instant.parse("2026-11-19T12:00:00Z");
+		MentorshipRequest asMentee = request(zeynep, mehmet, "CAREER_INTERNSHIP", "CV'me bakar mısın?");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(asMentee));
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		Meeting held = meeting(asMentee, Instant.parse("2026-11-12T11:00:00Z"), 45, MeetingStatus.SCHEDULED);
+		held.setHeldConfirmedAt(heldAt);
+		Meeting missed = meeting(asMentee, Instant.parse("2026-11-19T11:00:00Z"), 45, MeetingStatus.SCHEDULED);
+		missed.setNoShowAt(noShowAt);
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of(held, missed));
+		MeetingFeedback rating = new MeetingFeedback();
+		rating.setMeeting(held);
+		when(feedback.findByMeetingIdInAndAuthorId(List.of(held.getId(), missed.getId()), zeynep.getId()))
+				.thenReturn(List.of(rating));
+
+		assertThat(service.appointments(zeynep.getId())).extracting(AppointmentResponse::outcome).containsExactly(
+				new AppointmentResponse.Outcome(heldAt, null, true),
+				new AppointmentResponse.Outcome(null, noShowAt, false));
+	}
+
+	@Test
 	void aSessionCarriesTheFormatTheStudentPickedAndAFaceToFaceOneItsPlace() {
 		Instant later = Instant.parse("2026-11-20T09:00:00Z");
 		Instant sooner = Instant.parse("2026-11-12T11:00:00Z");
@@ -180,6 +206,7 @@ class PeerAppointmentServiceTest {
 		assertThat(request.onlineUrl()).isNull();
 		assertThat(request.format()).isEqualTo(PeerMeetingFormat.ONLINE);
 		assertThat(request.place()).isNull();
+		assertThat(request.outcome()).isNull();
 	}
 
 	@Test

@@ -98,6 +98,17 @@ public class MeetingController {
 		return meetingService.confirmHeld(id, CurrentActor.resolve(mentorId), false);
 	}
 
+	/** The mentor marks that the mentee did not come; the mentor is the signed-in caller. */
+	@PostMapping("/{id}/no-show")
+	public MeetingResponse markNoShow(@PathVariable UUID id, @RequestParam(required = false) UUID mentorId) {
+		return meetingService.markNoShow(id, CurrentActor.resolve(mentorId), true);
+	}
+
+	@DeleteMapping("/{id}/no-show")
+	public MeetingResponse undoNoShow(@PathVariable UUID id, @RequestParam(required = false) UUID mentorId) {
+		return meetingService.markNoShow(id, CurrentActor.resolve(mentorId), false);
+	}
+
 	/**
 	 * The caller is always the signed-in account; {@code actorId} is ignored.
 	 */
