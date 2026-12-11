@@ -78,6 +78,8 @@ class CoordinatorConversationServiceTest {
 	@Mock
 	private NotificationService notificationService;
 	@Mock
+	private MessageMailService messageMailService;
+	@Mock
 	private ProgramFeatureAccess featureAccess;
 	@InjectMocks
 	private CoordinatorConversationService service;
@@ -600,6 +602,44 @@ class CoordinatorConversationServiceTest {
 		assertThat(saved.getValue().getConversationId()).isEqualTo(CONVERSATION_ID);
 		assertThat(saved.getValue().getSenderId()).isEqualTo(COORDINATOR_ID);
 		assertThat(saved.getValue().getBody()).isEqualTo(body);
+	}
+
+	@Test
+	void sendingInCoordinatorConversationMailsOtherSideOncePerUnreadBatch() {
+		AppUser coordinator = user(COORDINATOR_ID, UserRole.COORDINATOR, null);
+		AppUser founder = user(FOUNDER_ID, UserRole.MENTEE, TERRA_ID);
+		founder.setFullName("Deniz Ak");
+		CoordinatorConversation conversation = teamConversation();
+		when(domainLookupService.requireUser(FOUNDER_ID)).thenReturn(founder);
+		when(conversationRepository.findById(CONVERSATION_ID)).thenReturn(Optional.of(conversation));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
+		when(appUserRepository.findAllById(any())).thenReturn(List.of(coordinator));
+		when(messageRepository.existsByConversationIdAndSenderIdIsNotNullAndCreatedAtAfter(
+				eq(CONVERSATION_ID), any())).thenReturn(false, true);
+
+		service.send(FOUNDER_ID, CONVERSATION_ID, new SendCoordinatorMessageRequest(null, "İlk mesaj"));
+		service.send(FOUNDER_ID, CONVERSATION_ID, new SendCoordinatorMessageRequest(null, "İkinci mesaj"));
+
+		verify(messageMailService, times(1)).sendNewMessage(coordinator, "Deniz Ak",
+				"/coordinator/messages?conversation=" + CONVERSATION_ID);
+	}
+
+	@Test
+	void coordinatorMessageMailsMentorWithSenderName() {
+		AppUser coordinator = user(COORDINATOR_ID, UserRole.COORDINATOR, null);
+		AppUser mentor = user(MENTOR_ID, UserRole.MENTOR, null);
+		CoordinatorConversation conversation = mentorConversation();
+		when(domainLookupService.requireUser(COORDINATOR_ID)).thenReturn(coordinator);
+		when(conversationRepository.findById(conversation.getId())).thenReturn(Optional.of(conversation));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
+		when(appUserRepository.findById(MENTOR_ID)).thenReturn(Optional.of(mentor));
+		when(messageRepository.existsByConversationIdAndSenderIdIsNotNullAndCreatedAtAfter(
+				eq(conversation.getId()), any())).thenReturn(false);
+
+		service.send(COORDINATOR_ID, conversation.getId(), new SendCoordinatorMessageRequest(null, "Merhaba"));
+
+		verify(messageMailService).sendNewMessage(mentor, "Elif Demir",
+				"/mentor-dashboard/messages?conversation=" + conversation.getId());
 	}
 
 	private void stubNames() {

@@ -14,4 +14,6 @@ public interface CoordinatorMessageRepository extends JpaRepository<CoordinatorM
 	long countByConversationId(UUID conversationId);
 
 	long countByConversationIdAndCreatedAtAfter(UUID conversationId, Instant after);
+
+	boolean existsByConversationIdAndSenderIdIsNotNullAndCreatedAtAfter(UUID conversationId, Instant after);
 }

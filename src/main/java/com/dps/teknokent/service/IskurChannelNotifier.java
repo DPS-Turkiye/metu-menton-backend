@@ -6,9 +6,11 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -65,6 +67,7 @@ public class IskurChannelNotifier {
 
 	private final Repositories repositories;
 	private final NotificationService notifications;
+	private final MessageMailService messageMailService;
 	private final PlatformTransactionManager transactionManager;
 	private final Clock clock;
 
@@ -80,15 +83,17 @@ public class IskurChannelNotifier {
 			IskurChannelMemberRepository members, IskurChannelReadRepository reads, IskurChannelMuteRepository mutes,
 			IskurUnitRepository units, IskurTeamRepository teams, ProgramRepository programs,
 			ProgramCoordinatorRepository programCoordinators, AppUserRepository users,
-			NotificationService notifications, PlatformTransactionManager transactionManager) {
+			NotificationService notifications, MessageMailService messageMailService,
+			PlatformTransactionManager transactionManager) {
 		this(new Repositories(messages, channels, members, reads, mutes, units, teams, programs, programCoordinators,
-				users), notifications, transactionManager, Clock.systemUTC());
+				users), notifications, messageMailService, transactionManager, Clock.systemUTC());
 	}
 
 	IskurChannelNotifier(Repositories repositories, NotificationService notifications,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			MessageMailService messageMailService, PlatformTransactionManager transactionManager, Clock clock) {
 		this.repositories = repositories;
 		this.notifications = notifications;
+		this.messageMailService = messageMailService;
 		this.transactionManager = transactionManager;
 		this.clock = clock;
 	}
@@ -120,15 +125,18 @@ public class IskurChannelNotifier {
 		Map<UUID, IskurChannelRead> readsByUser = new HashMap<>();
 		repositories.reads().findByChannelId(channel.getId())
 				.forEach(read -> readsByUser.put(read.getUserId(), read));
+		boolean workingDay = duringTheWorkingDay();
+		Set<UUID> muted = channel.getKind().mutable()
+				? new HashSet<>(repositories.mutes()
+						.findByProgramIdAndKind(channel.getProgramId(), channel.getKind()).stream()
+						.map(IskurChannelMute::getUserId)
+						.toList())
+				: Set.of();
 		if (!message.isImportant()) {
-			if (!duringTheWorkingDay()) {
+			if (!workingDay) {
 				return;
 			}
-			if (channel.getKind().mutable()) {
-				repositories.mutes().findByProgramIdAndKind(channel.getProgramId(), channel.getKind()).stream()
-						.map(IskurChannelMute::getUserId)
-						.forEach(hrefs::remove);
-			}
+			muted.forEach(hrefs::remove);
 			hrefs.keySet().removeIf(userId -> {
 				IskurChannelRead read = readsByUser.get(userId);
 				return read != null && !read.readSinceLastNotified();
@@ -155,6 +163,11 @@ public class IskurChannelNotifier {
 						Texts.get(recipient, "notification.iskurMessage.title",
 								channelName(channel, placeName, sender, recipient)),
 						Texts.get(recipient, "notification.iskurMessage.body", sender.getFullName()), href);
+			}
+			// Even for important posts (whose in-app bell bypasses quiet hours and mutes), keep e-mails inside working
+			// hours and off muted channel kinds so one post does not blast inboxes overnight.
+			if (workingDay && !muted.contains(recipient.getId())) {
+				messageMailService.sendNewMessage(recipient, sender.getFullName(), href);
 			}
 			IskurChannelRead read = readsByUser.computeIfAbsent(recipient.getId(),
 					userId -> new IskurChannelRead(channel.getId(), userId));
