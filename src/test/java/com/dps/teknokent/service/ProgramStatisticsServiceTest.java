@@ -156,6 +156,7 @@ class ProgramStatisticsServiceTest {
 		activeDept.setSyncedAt(NOW);
 
 		MentorshipRequest acceptedReq = request(activeStudent, orgActive, peerMentor, MentorshipRequestStatus.ACCEPTED);
+		MentorshipRequest endedReq = request(activeStudent, orgActive, peerMentor, MentorshipRequestStatus.CANCELLED);
 		MentorshipRequest declinedReq = request(activeStudent, orgActive, peerMentor, MentorshipRequestStatus.DECLINED);
 		MentorshipRequest openReq = request(activeStudent, orgActive, peerMentor,
 				MentorshipRequestStatus.COUNTER_PROPOSED);
@@ -191,7 +192,7 @@ class ProgramStatisticsServiceTest {
 		when(mentorProfileRepository.findAllById(any())).thenReturn(List.of(mentorProfile));
 		when(institutionPersonRepository.findByUserIdIn(any())).thenReturn(List.of(activeDept));
 		when(mentorshipRequestRepository.findByProgramId(program.getId()))
-				.thenReturn(List.of(acceptedReq, declinedReq, openReq, withdrawnReq));
+				.thenReturn(List.of(acceptedReq, endedReq, declinedReq, openReq, withdrawnReq));
 		when(mentorshipRepository.findByProgramId(program.getId()))
 				.thenReturn(List.of(sameOrgMentorship, secondOrgMentorship));
 		when(programReportService.teamsOf(program)).thenReturn(teams);
@@ -204,8 +205,8 @@ class ProgramStatisticsServiceTest {
 		assertThat(response.summary().totalParticipants()).isEqualTo(3);
 		assertThat(response.summary().studentCount()).isEqualTo(2);
 		assertThat(response.summary().peerMentorCount()).isEqualTo(1);
-		assertThat(response.summary().requestsSent()).isEqualTo(4);
-		assertThat(response.summary().requestsAccepted()).isEqualTo(1);
+		assertThat(response.summary().requestsSent()).isEqualTo(5);
+		assertThat(response.summary().requestsAccepted()).isEqualTo(2);
 		assertThat(response.summary().requestsDeclined()).isEqualTo(1);
 		assertThat(response.summary().requestsOpen()).isEqualTo(1);
 		assertThat(response.summary().sessionsScheduled()).isEqualTo(1);
@@ -219,7 +220,8 @@ class ProgramStatisticsServiceTest {
 		var activeRow = response.participants().get(0);
 		assertThat(activeRow.role()).isEqualTo(ProgramParticipantRole.STUDENT);
 		assertThat(activeRow.department()).isEqualTo("Physics");
-		assertThat(activeRow.requests()).isEqualTo(new RequestCounts(4, 1, 1, 1));
+		// ACCEPTED + CANCELLED count in accepted; WITHDRAWN counts only in sent.
+		assertThat(activeRow.requests()).isEqualTo(new RequestCounts(5, 2, 1, 1));
 		assertThat(activeRow.sessions()).isEqualTo(new SessionCounts(1, 2, 1, 75));
 		assertThat(activeRow.lastSessionAt()).isEqualTo(latest);
 		assertThat(activeRow.mentorLoad()).isNull();
@@ -347,14 +349,18 @@ class ProgramStatisticsServiceTest {
 		completedUnconfirmed.setDurationMinutes(30);
 		completedUnconfirmed.setStatus(MeetingStatus.COMPLETED);
 
-		// Cancelled even with heldConfirmedAt set: counts as cancelled, not held.
+		// Cancelled even with heldConfirmedAt set: counts as cancelled, not held. Each cancelled meeting counts,
+		// as /cancelled-sessions lists them, so a cancelled group slot is one per team.
 		Meeting cancelledAfterConfirm = cancelledMeeting(mentor, orgA, null, slot3, 60);
 		cancelledAfterConfirm.setHeldConfirmedAt(slot3.plus(Duration.ofHours(1)));
+		Meeting cancelledGroupMate = cancelledMeeting(mentor, orgB, null, slot3, 60);
 
 		var result = ProgramStatisticsService.summarizeSessions(
-				List.of(confirmedScheduled, unconfirmedGroupMate, completedUnconfirmed, cancelledAfterConfirm), true);
+				List.of(confirmedScheduled, unconfirmedGroupMate, completedUnconfirmed, cancelledAfterConfirm,
+						cancelledGroupMate),
+				true);
 
-		assertThat(result.counts()).isEqualTo(new SessionCounts(0, 1, 1, 45));
+		assertThat(result.counts()).isEqualTo(new SessionCounts(0, 1, 2, 45));
 		assertThat(result.lastHeldAt()).isEqualTo(slot1);
 	}
 

@@ -139,8 +139,11 @@ class ProgramStatisticsIntegrationTest {
 
 		MentorshipRequest accepted = saveRequest(programA, activeStudent, activeOrg, peerMentor,
 				MentorshipRequestStatus.ACCEPTED);
+		// Ended peer mentoring (CANCELLED) stays counted in accepted + sent, but does not count in activeMentees.
+		saveRequest(programA, activeStudent, activeOrg, peerMentor, MentorshipRequestStatus.CANCELLED);
 		saveRequest(programA, activeStudent, activeOrg, peerMentor, MentorshipRequestStatus.DECLINED);
 		saveRequest(programA, activeStudent, activeOrg, peerMentor, MentorshipRequestStatus.PENDING);
+		saveRequest(programA, activeStudent, activeOrg, peerMentor, MentorshipRequestStatus.WITHDRAWN);
 
 		heldAt = LocalDate.of(2026, 12, 8).atTime(13, 0).atZone(MeetingSlotTimes.APP_ZONE).toInstant();
 		saveMeeting(activeOrg, peerMentor, accepted, heldAt, 45, MeetingStatus.COMPLETED,
@@ -164,8 +167,8 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.summary.totalParticipants").value(3))
 				.andExpect(jsonPath("$.summary.studentCount").value(2))
 				.andExpect(jsonPath("$.summary.peerMentorCount").value(1))
-				.andExpect(jsonPath("$.summary.requestsSent").value(3))
-				.andExpect(jsonPath("$.summary.requestsAccepted").value(1))
+				.andExpect(jsonPath("$.summary.requestsSent").value(5))
+				.andExpect(jsonPath("$.summary.requestsAccepted").value(2))
 				.andExpect(jsonPath("$.summary.requestsDeclined").value(1))
 				.andExpect(jsonPath("$.summary.requestsOpen").value(1))
 				.andExpect(jsonPath("$.summary.sessionsScheduled").value(1))
@@ -182,8 +185,8 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.participants[0].mentorLoad.menteeCapacity").value(5))
 				.andExpect(jsonPath("$.participants[0].mentorLoad.openIncomingRequests").value(1))
 				.andExpect(jsonPath("$.participants[1].fullName").value("Student Active"))
-				.andExpect(jsonPath("$.participants[1].requests.sent").value(3))
-				.andExpect(jsonPath("$.participants[1].requests.accepted").value(1))
+				.andExpect(jsonPath("$.participants[1].requests.sent").value(5))
+				.andExpect(jsonPath("$.participants[1].requests.accepted").value(2))
 				.andExpect(jsonPath("$.participants[1].requests.declined").value(1))
 				.andExpect(jsonPath("$.participants[1].requests.open").value(1))
 				.andExpect(jsonPath("$.participants[1].sessions.scheduled").value(1))

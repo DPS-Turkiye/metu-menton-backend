@@ -348,8 +348,10 @@ public class ProgramStatisticsService {
 
 	/**
 	 * Aggregates scheduled, held and cancelled sessions plus held minutes and latest held session.
-	 * Held slots deduplicate by start time (and mentor for program-wide totals) with {@code Math::max} duration,
-	 * matching {@code ProgramReportService.rows} so totals never contradict {@code /sessions}.
+	 * Held and scheduled slots deduplicate by start time (and mentor for program-wide totals) with {@code Math::max}
+	 * duration, matching {@code ProgramReportService.rows} so totals never contradict {@code /sessions}. Cancelled
+	 * sessions count one per meeting, as {@code /cancelled-sessions} lists them, so a slot that is cancelled, booked
+	 * again and cancelled again counts twice.
 	 */
 	static SessionAggregation summarizeSessions(List<Meeting> meetings, boolean programWide) {
 		Map<Object, Integer> heldSlots = new HashMap<>();
@@ -413,6 +415,11 @@ public class ProgramStatisticsService {
 	private record MentorSlot(UUID mentorId, Instant scheduledAt) {
 	}
 
+	/**
+	 * Tallies a participant's sent requests. {@code CANCELLED} can only be reached from {@code ACCEPTED}
+	 * ({@code PeerCancellationService.cancelMentoring}), so an accepted-then-ended mentoring stays counted in
+	 * {@code accepted} as well as {@code sent}; {@code WITHDRAWN} sits only in {@code sent}.
+	 */
 	private static final class RequestAccumulator {
 		private int sent;
 		private int accepted;
@@ -421,7 +428,7 @@ public class ProgramStatisticsService {
 
 		void add(MentorshipRequestStatus status) {
 			sent++;
-			if (status == MentorshipRequestStatus.ACCEPTED) {
+			if (status == MentorshipRequestStatus.ACCEPTED || status == MentorshipRequestStatus.CANCELLED) {
 				accepted++;
 			} else if (status == MentorshipRequestStatus.DECLINED) {
 				declined++;

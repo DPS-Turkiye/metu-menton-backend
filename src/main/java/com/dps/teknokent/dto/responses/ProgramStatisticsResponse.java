@@ -45,13 +45,18 @@ public record ProgramStatisticsResponse(
 			@Nullable MentorLoad mentorLoad) {
 	}
 
-	/** Mentorship requests sent by the participant inside this program. */
+	/**
+	 * Mentorship requests sent by the participant inside this program. {@code accepted} includes {@code CANCELLED}
+	 * requests (an accepted peer mentoring that ended later), whereas {@code WITHDRAWN} requests count only in
+	 * {@code sent}.
+	 */
 	public record RequestCounts(int sent, int accepted, int declined, int open) {
 	}
 
 	/**
-	 * Sessions the participant took part in inside this program; {@code held} and {@code minutes} use the same
-	 * mentor-confirmed slot rules as {@code /sessions}.
+	 * Sessions the participant took part in inside this program; {@code scheduled}, {@code held} and {@code minutes}
+	 * use the same mentor-confirmed slot rules as {@code /sessions}, and {@code cancelled} counts one per cancelled
+	 * meeting, as {@code /cancelled-sessions} lists them.
 	 */
 	public record SessionCounts(int scheduled, int held, int cancelled, int minutes) {
 	}
