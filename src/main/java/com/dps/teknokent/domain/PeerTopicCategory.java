@@ -22,6 +22,11 @@ public enum PeerTopicCategory {
 		this.turkishLabel = turkishLabel;
 	}
 
+	/** The board's Turkish name, as staff read it in exported files. */
+	public String turkishLabel() {
+		return turkishLabel;
+	}
+
 	/**
 	 * The category a stored text names, by code or by the board's Turkish label (a mentor profile's topics are free
 	 * text until the peer-mentor wizard stores codes); null for anything else.
