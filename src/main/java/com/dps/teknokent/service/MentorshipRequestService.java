@@ -89,6 +89,7 @@ public class MentorshipRequestService {
 	private final ProgramRepository programRepository;
 	private final NotificationService notificationService;
 	private final MailService mailService;
+	private final MessageMailService messageMailService;
 	private final DocumentRequestService documentRequestService;
 	private final StartupAccessService startupAccessService;
 	private final MentorSlotHolds mentorSlotHolds;
@@ -344,6 +345,9 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException("A message can only be sent on an open mentorship request");
 		}
 		boolean isReplyingToInfoRequest = request.getStatus() == MentorshipRequestStatus.MORE_INFO_REQUESTED;
+		Instant cutoff = MessageMailService.unreadCutoff(request.getMentorReadAt(), Instant.now());
+		boolean alreadyMailedBatch = mentorshipRequestMessageRepository
+				.existsByRequestIdAndAuthorIdAndCreatedAtAfter(request.getId(), request.getRequester().getId(), cutoff);
 		saveMessage(request, request.getRequester(),
 				isReplyingToInfoRequest ? MentorshipRequestMessageType.MENTEE_REPLY
 						: MentorshipRequestMessageType.MENTEE_MESSAGE,
@@ -359,6 +363,10 @@ public class MentorshipRequestService {
 								: "notification.startupMessage.title"),
 				Texts.get(request.getMentor(), "notification.sentMessage.body", request.getRequester().getFullName()),
 				"/mentor-dashboard");
+		if (!alreadyMailedBatch) {
+			messageMailService.sendNewMessage(request.getMentor(), request.getRequester().getFullName(),
+					mentorMessageHref(request));
+		}
 		return toResponse(mentorshipRequestRepository.saveAndFlush(request));
 	}
 
@@ -371,6 +379,10 @@ public class MentorshipRequestService {
 		if (!allowsMessaging(request.getStatus())) {
 			throw new InvalidRequestException("Messages can only be sent on an open mentorship request");
 		}
+		Instant cutoff = MessageMailService.unreadCutoff(request.getMenteeReadAt(), Instant.now());
+		boolean alreadyMailedBatch = mentorshipRequestMessageRepository
+				.existsByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(request.getId(),
+						request.getMentor().getId(), MentorshipRequestMessageType.MENTOR_MESSAGE, cutoff);
 		saveMessage(request, request.getMentor(), MentorshipRequestMessageType.MENTOR_MESSAGE,
 				TextUtils.trim(postMessage.message()));
 		notificationService.create(
@@ -379,7 +391,23 @@ public class MentorshipRequestService {
 				Texts.get(request.getRequester(), "notification.mentorMessage.title"),
 				Texts.get(request.getRequester(), "notification.sentMessage.body", request.getMentor().getFullName()),
 				"/mentor-request/status?request=" + request.getId());
+		if (!alreadyMailedBatch) {
+			messageMailService.sendNewMessage(request.getRequester(), request.getMentor().getFullName(),
+					menteeMessageHref(request));
+		}
 		return toResponse(request);
+	}
+
+	private static String mentorMessageHref(MentorshipRequest request) {
+		return PeerTopicCategory.fromCode(request.getSupportArea()) != null
+				? "/student/peer-mentoring?side=mentor"
+				: "/mentor-dashboard";
+	}
+
+	private static String menteeMessageHref(MentorshipRequest request) {
+		return PeerTopicCategory.fromCode(request.getSupportArea()) != null
+				? "/student/peer-mentoring?tab=mine"
+				: "/mentor-request/status?request=" + request.getId();
 	}
 
 	@Transactional

@@ -65,6 +65,7 @@ public class IskurChannelNotifier {
 
 	private final Repositories repositories;
 	private final NotificationService notifications;
+	private final MessageMailService messageMailService;
 	private final PlatformTransactionManager transactionManager;
 	private final Clock clock;
 
@@ -80,15 +81,17 @@ public class IskurChannelNotifier {
 			IskurChannelMemberRepository members, IskurChannelReadRepository reads, IskurChannelMuteRepository mutes,
 			IskurUnitRepository units, IskurTeamRepository teams, ProgramRepository programs,
 			ProgramCoordinatorRepository programCoordinators, AppUserRepository users,
-			NotificationService notifications, PlatformTransactionManager transactionManager) {
+			NotificationService notifications, MessageMailService messageMailService,
+			PlatformTransactionManager transactionManager) {
 		this(new Repositories(messages, channels, members, reads, mutes, units, teams, programs, programCoordinators,
-				users), notifications, transactionManager, Clock.systemUTC());
+				users), notifications, messageMailService, transactionManager, Clock.systemUTC());
 	}
 
 	IskurChannelNotifier(Repositories repositories, NotificationService notifications,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			MessageMailService messageMailService, PlatformTransactionManager transactionManager, Clock clock) {
 		this.repositories = repositories;
 		this.notifications = notifications;
+		this.messageMailService = messageMailService;
 		this.transactionManager = transactionManager;
 		this.clock = clock;
 	}
@@ -156,6 +159,7 @@ public class IskurChannelNotifier {
 								channelName(channel, placeName, sender, recipient)),
 						Texts.get(recipient, "notification.iskurMessage.body", sender.getFullName()), href);
 			}
+			messageMailService.sendNewMessage(recipient, sender.getFullName(), href);
 			IskurChannelRead read = readsByUser.computeIfAbsent(recipient.getId(),
 					userId -> new IskurChannelRead(channel.getId(), userId));
 			// The message's own time, the same clock read marks use: reading this message re-opens notifications.
