@@ -376,6 +376,19 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void onlyTheStudentWhoAskedForAPeerSessionCanRateIt() {
+		AppUser peerMentor = mentor(mentorId);
+		Meeting session = feedbackTarget(mentor(UUID.randomUUID()), Instant.now().minus(1, ChronoUnit.HOURS));
+		when(domainLookupService.requireUser(mentorId)).thenReturn(peerMentor);
+		when(domainLookupService.requireMeeting(session.getId())).thenReturn(session);
+
+		assertThatThrownBy(() -> meetingService.submitFeedback(session.getId(), mentorId,
+				new SubmitMeetingFeedbackRequest(List.of(5), List.of())))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(meetingFeedbackRepository, never()).saveAndFlush(any(MeetingFeedback.class));
+	}
+
+	@Test
 	void aStartupMeetingCompletedEarlyCanStillBeRated() {
 		AppUser author = mentor(mentorId);
 		Meeting early = heldCandidate(mentorId, Instant.now().plus(1, ChronoUnit.HOURS), null,
@@ -394,13 +407,15 @@ class MeetingServiceTest {
 		verify(meetingFeedbackRepository).saveAndFlush(any(MeetingFeedback.class));
 	}
 
-	private Meeting feedbackTarget(AppUser mentor, Instant at) {
+	/** A peer session that {@code author} asked for, so they are the one who may rate it. */
+	private Meeting feedbackTarget(AppUser author, Instant at) {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");
+		peer.setRequester(author);
 		Meeting meeting = new Meeting();
 		meeting.setMentorshipRequest(peer);
 		meeting.setId(UUID.randomUUID());
-		meeting.setMentor(mentor);
+		meeting.setMentor(mentor(mentorId));
 		meeting.setScheduledAt(at);
 		meeting.setStatus(MeetingStatus.SCHEDULED);
 		return meeting;
