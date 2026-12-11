@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -107,6 +108,10 @@ public interface MentorshipRepository extends JpaRepository<Mentorship, UUID> {
 	}
 
 	long countByMentorIdAndStatusIn(UUID mentorId, Collection<MentorshipStatus> statuses);
+
+	/** Mentorships in one program with mentor and organization loaded, for peer-mentor load statistics. */
+	@EntityGraph(attributePaths = { "mentor", "organization" })
+	List<Mentorship> findByProgramId(UUID programId);
 
 	/** Mentorships of a program in the given states; a semester's open work (ProgramWorkBlockers). */
 	long countByProgramIdAndStatusIn(UUID programId, Collection<MentorshipStatus> statuses);

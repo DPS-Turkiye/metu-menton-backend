@@ -51,6 +51,7 @@ import com.dps.teknokent.repository.MentorshipRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
+import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
 
@@ -144,7 +145,7 @@ public class ProgramReportService {
 	 * The program's teams plus the ones that made a mentorship in it and have since left: an admin moved them to
 	 * another program, or a coordinator removed them. Their meetings from this program still count here.
 	 */
-	private Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
+	Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
 		Set<UUID> all = new HashSet<>(teams);
 		mentorshipRepository.findTeamsWithMentorshipIn(List.of(program.getId()))
 				.forEach(team -> all.add(team.getOrganizationId()));
@@ -155,7 +156,7 @@ public class ProgramReportService {
 	 * Of these teams' meetings, the ones held in this program. A team can be in several programs and can change
 	 * programs, so a meeting of another program's mentorship is left out (see {@link ProgramActivity#countsIn}).
 	 */
-	private List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
+	List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
 		if (meetings.isEmpty()) {
 			return List.of();
 		}
@@ -303,7 +304,7 @@ public class ProgramReportService {
 	 * The program's startups, and the personal teams of its students: a peer-mentoring student files sessions under a
 	 * hidden team of one that never joins the program as a startup, but their sessions count with their own program.
 	 */
-	private Set<UUID> teamsOf(Program program) {
+	Set<UUID> teamsOf(Program program) {
 		Set<UUID> teams = new HashSet<>();
 		for (ProgramStartup startup : programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())) {
 			teams.add(startup.getOrganizationId());
@@ -360,8 +361,24 @@ public class ProgramReportService {
 	}
 
 	/** A peer-mentoring screen: a semester coordinator who does not run Akran Mentörlüğü gets a 403. */
-	private Program peerProgram(UUID actorId, UUID programId) {
+	Program peerProgram(UUID actorId, UUID programId) {
 		Program program = programService.requireManagedProgram(actorId, programId);
+		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
+		return program;
+	}
+
+	/** Same gate as {@link #peerProgram}, turning a cross-program refusal into 403 while keeping feature-off 400. */
+	Program requireStatisticsReader(UUID actorId, UUID programId) {
+		Program program;
+		try {
+			program = programService.requireManagedProgram(actorId, programId);
+		} catch (InvalidRequestException refused) {
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+					Texts.forRequest("error.programStatisticsForbidden"));
+		}
+		if (!program.has(ProgramFeature.PEER_MENTORING)) {
+			throw new InvalidRequestException(Texts.forRequest("error.programFeatureOff"));
+		}
 		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
 		return program;
 	}
