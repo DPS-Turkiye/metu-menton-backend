@@ -618,6 +618,9 @@ public class MeetingService {
 		if (held && meeting.getScheduledAt().isAfter(now)) {
 			throw new InvalidRequestException("A meeting can be confirmed as held only after it starts.");
 		}
+		if (held && meeting.getNoShowAt() != null) {
+			throw new ConflictException("The meeting is marked as a no-show; undo that first.");
+		}
 		// A guest mentor's copy of the session is in the room too, and it is that mentor's to confirm.
 		List<Meeting> room = roommates(meeting).stream()
 				.filter(mate -> mate.getMentor() != null && mate.getMentor().getId().equals(mentorId))
@@ -639,6 +642,37 @@ public class MeetingService {
 			eventPublisher.publishEvent(new AchievementsMayChangeEvent(affected));
 		}
 		return MeetingResponse.fromEntity(meeting);
+	}
+
+	/**
+	 * The mentor's "Gelmedi" on a meeting that has started, or its undo. Unlike {@link #confirmHeld} it marks only
+	 * this meeting: a no-show is one mentee's, not the whole room's. A held meeting must be undone first, so a quick
+	 * second click never turns one into the other.
+	 */
+	@Transactional
+	public MeetingResponse markNoShow(UUID meetingId, UUID mentorId, boolean noShow) {
+		Meeting meeting = requireMeeting(meetingId);
+		if (meeting.getMentor() == null || !meeting.getMentor().getId().equals(mentorId)) {
+			throw new InvalidRequestException("Only the meeting's mentor can mark a no-show.");
+		}
+		if (!noShow) {
+			meeting.setNoShowAt(null);
+			return MeetingResponse.fromEntity(meetingRepository.save(meeting));
+		}
+		if (meeting.getStatus() == MeetingStatus.CANCELLED) {
+			throw new InvalidRequestException("A cancelled meeting cannot be marked as a no-show.");
+		}
+		Instant now = Instant.now();
+		if (meeting.getScheduledAt().isAfter(now)) {
+			throw new InvalidRequestException("A meeting can be marked as a no-show only after it starts.");
+		}
+		if (meeting.getHeldConfirmedAt() != null) {
+			throw new ConflictException("The meeting is confirmed as held; undo that first.");
+		}
+		if (meeting.getNoShowAt() == null) {
+			meeting.setNoShowAt(now);
+		}
+		return MeetingResponse.fromEntity(meetingRepository.save(meeting));
 	}
 
 	@Transactional(readOnly = true)

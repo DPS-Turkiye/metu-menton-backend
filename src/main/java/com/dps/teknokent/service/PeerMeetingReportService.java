@@ -380,7 +380,9 @@ public class PeerMeetingReportService {
 				report.getCoordinatorSupportNeeded(),
 				report.getSubmittedAt(),
 				report.getRevisionNote(),
-				report.getUpdatedAt());
+				report.getUpdatedAt(),
+				meeting.getHeldConfirmedAt(),
+				meeting.getNoShowAt());
 	}
 
 	/**

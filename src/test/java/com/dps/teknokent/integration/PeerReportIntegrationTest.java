@@ -214,6 +214,27 @@ class PeerReportIntegrationTest {
 	}
 
 	@Test
+	void theMentorMarksAMeetingAsANoShowOrHeldButNeverBothAndTheReportShowsWhich() throws Exception {
+		String noShow = "/api/meetings/{id}/no-show";
+		String heldMark = "/api/meetings/{id}/held";
+		mockMvc.perform(post(noShow, held.getId()).with(as(mentee))).andExpect(status().isBadRequest());
+
+		mockMvc.perform(post(noShow, held.getId()).with(as(mentor))).andExpect(status().isOk());
+		mockMvc.perform(post(heldMark, held.getId()).with(as(mentor))).andExpect(status().isConflict());
+		mockMvc.perform(get(MEETING, held.getId()).with(as(mentor)))
+				.andExpect(jsonPath("$.noShowAt").exists())
+				.andExpect(jsonPath("$.heldConfirmedAt").doesNotExist());
+
+		mockMvc.perform(delete(noShow, held.getId()).with(as(mentor))).andExpect(status().isOk());
+		mockMvc.perform(post(heldMark, held.getId()).with(as(mentor))).andExpect(status().isOk());
+		mockMvc.perform(get(MEETING, held.getId()).with(as(mentor)))
+				.andExpect(jsonPath("$.noShowAt").doesNotExist())
+				.andExpect(jsonPath("$.heldConfirmedAt").exists());
+		assertThat(meetingRepository.findById(held.getId())).get()
+				.extracting(Meeting::getNoShowAt).isNull();
+	}
+
+	@Test
 	void theMentorSavesSendsAndThenOnlyTicksActions() throws Exception {
 		String saved = saveReport(mentor, held, "{\"topics\":[\"CV_PREPARATION\"],\"followUpNeeded\":false}")
 				.andExpect(status().isOk())

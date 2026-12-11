@@ -221,6 +221,72 @@ class MeetingServiceTest {
 		verify(meetingRepository, never()).saveAll(any());
 	}
 
+	@Test
+	void markNoShowMarksOnlyThisMeetingAndKeepsTheFirstTime() {
+		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
+		Meeting meeting = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+		when(meetingRepository.save(meeting)).thenReturn(meeting);
+
+		Instant first = meetingService.markNoShow(meeting.getId(), mentorId, true).noShowAt();
+		Instant second = meetingService.markNoShow(meeting.getId(), mentorId, true).noShowAt();
+
+		assertThat(first).isNotNull();
+		assertThat(second).isEqualTo(first);
+		verify(meetingRepository, never()).findByMentorIdAndScheduledAt(any(), any());
+	}
+
+	@Test
+	void undoingANoShowClearsIt() {
+		Meeting meeting = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.DAYS), null,
+				MeetingStatus.SCHEDULED);
+		meeting.setNoShowAt(Instant.now());
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+		when(meetingRepository.save(meeting)).thenReturn(meeting);
+
+		assertThat(meetingService.markNoShow(meeting.getId(), mentorId, false).noShowAt()).isNull();
+	}
+
+	@Test
+	void markNoShowRefusesAnotherMentorAFutureMeetingAndACancelledOne() {
+		Meeting past = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.HOURS), null, MeetingStatus.SCHEDULED);
+		Meeting future = heldCandidate(mentorId, Instant.now().plus(1, ChronoUnit.HOURS), null,
+				MeetingStatus.SCHEDULED);
+		Meeting cancelled = heldCandidate(mentorId, Instant.now().minus(1, ChronoUnit.HOURS), null,
+				MeetingStatus.CANCELLED);
+		when(meetingRepository.findById(past.getId())).thenReturn(Optional.of(past));
+		when(meetingRepository.findById(future.getId())).thenReturn(Optional.of(future));
+		when(meetingRepository.findById(cancelled.getId())).thenReturn(Optional.of(cancelled));
+
+		assertThatThrownBy(() -> meetingService.markNoShow(past.getId(), otherMentorId, true))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThatThrownBy(() -> meetingService.markNoShow(past.getId(), otherMentorId, false))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThatThrownBy(() -> meetingService.markNoShow(future.getId(), mentorId, true))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThatThrownBy(() -> meetingService.markNoShow(cancelled.getId(), mentorId, true))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(meetingRepository, never()).save(any(Meeting.class));
+	}
+
+	@Test
+	void aMeetingIsNeverBothHeldAndANoShow() {
+		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
+		Meeting held = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		held.setHeldConfirmedAt(at);
+		Meeting noShow = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);
+		noShow.setNoShowAt(at);
+		when(meetingRepository.findById(held.getId())).thenReturn(Optional.of(held));
+		when(meetingRepository.findById(noShow.getId())).thenReturn(Optional.of(noShow));
+
+		assertThatThrownBy(() -> meetingService.markNoShow(held.getId(), mentorId, true))
+				.isInstanceOf(ConflictException.class);
+		assertThatThrownBy(() -> meetingService.confirmHeld(noShow.getId(), mentorId, true))
+				.isInstanceOf(ConflictException.class);
+		assertThat(held.getNoShowAt()).isNull();
+		assertThat(noShow.getHeldConfirmedAt()).isNull();
+	}
+
 	private Organization organization() {
 		Organization organization = new Organization();
 		organization.setId(organizationId);
