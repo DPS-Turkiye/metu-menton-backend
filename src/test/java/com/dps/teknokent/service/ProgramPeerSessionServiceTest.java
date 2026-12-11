@@ -56,15 +56,20 @@ class ProgramPeerSessionServiceTest {
 	}
 
 	@Test
-	void aCancelledSessionStaysCancelledWhateverWasMarkedAndOneAheadIsPlanned() {
+	void aCancelledSessionStaysCancelledAndOneAheadOrStillGoingOnIsPlannedUntilItEnds() {
 		Meeting cancelledButHeld = meeting(NOW.minusSeconds(3600), MeetingStatus.CANCELLED);
 		cancelledButHeld.setHeldConfirmedAt(NOW);
 		Meeting ahead = meeting(NOW.plusSeconds(60), MeetingStatus.SCHEDULED);
-		Meeting startedNow = meeting(NOW, MeetingStatus.SCHEDULED);
+		Meeting goingOn = meeting(NOW.minusSeconds(60), MeetingStatus.SCHEDULED);
+		Meeting heldWhileGoingOn = meeting(NOW.minusSeconds(60), MeetingStatus.SCHEDULED);
+		heldWhileGoingOn.setHeldConfirmedAt(NOW);
+		Meeting endedNow = meeting(NOW.minusSeconds(45 * 60), MeetingStatus.SCHEDULED);
 
 		assertThat(ProgramPeerSessionService.stateOf(cancelledButHeld, NOW)).isEqualTo(PeerSessionState.CANCELLED);
 		assertThat(ProgramPeerSessionService.stateOf(ahead, NOW)).isEqualTo(PeerSessionState.PLANNED);
-		assertThat(ProgramPeerSessionService.stateOf(startedNow, NOW)).isEqualTo(PeerSessionState.UNMARKED);
+		assertThat(ProgramPeerSessionService.stateOf(goingOn, NOW)).isEqualTo(PeerSessionState.PLANNED);
+		assertThat(ProgramPeerSessionService.stateOf(heldWhileGoingOn, NOW)).isEqualTo(PeerSessionState.HELD);
+		assertThat(ProgramPeerSessionService.stateOf(endedNow, NOW)).isEqualTo(PeerSessionState.UNMARKED);
 	}
 
 	@Test

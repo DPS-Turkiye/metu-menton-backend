@@ -148,7 +148,7 @@ class ProgramPeerSessionsIntegrationTest {
 
 	@Test
 	void theFiltersAndThePageNarrowTheRows() throws Exception {
-		mockMvc.perform(range(get(LIST, program.getId())).param("status", "NO_SHOW").with(as(coordinator)))
+		mockMvc.perform(range(get(LIST, program.getId())).param("state", "NO_SHOW").with(as(coordinator)))
 				.andExpect(jsonPath("$.sessions.totalElements").value(1))
 				.andExpect(jsonPath("$.sessions.content[0].meetingId").value(noShow.getId().toString()));
 		mockMvc.perform(range(get(LIST, program.getId())).param("menteeId", UUID.randomUUID().toString())

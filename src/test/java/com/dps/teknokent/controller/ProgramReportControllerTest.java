@@ -101,12 +101,12 @@ class ProgramReportControllerTest {
 
 		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31")
 				.param("mentorId", mentor.toString()).param("menteeId", mentee.toString())
-				.param("status", "NO_SHOW").param("page", "2").param("size", "10"))
+				.param("state", "NO_SHOW").param("page", "2").param("size", "10"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.sessions.content[0].state").value("NO_SHOW"))
 				.andExpect(jsonPath("$.sessions.content[0].mentee.name").value("Mehmet Kaya"))
 				.andExpect(jsonPath("$.sessions.totalPages").value(3));
-		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("status", "SOMETHING"))
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("state", "SOMETHING"))
 				.andExpect(status().isBadRequest());
 		verify(programPeerSessionService).sessions(ACTOR, PROGRAM, filter, 2, 10);
 	}

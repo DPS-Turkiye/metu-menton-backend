@@ -108,12 +108,12 @@ public class ProgramReportController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
 			@RequestParam(required = false) UUID mentorId,
 			@RequestParam(required = false) UUID menteeId,
-			@RequestParam(required = false) PeerSessionState status,
+			@RequestParam(required = false) PeerSessionState state,
 			@RequestParam(defaultValue = "0") int page,
 			@RequestParam(defaultValue = "20") int size,
 			@RequestParam(required = false) UUID actorId) {
 		return programPeerSessionService.sessions(CurrentActor.resolve(actorId), id,
-				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, status), page, size);
+				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, state), page, size);
 	}
 
 	/** Every row {@code /peer-sessions} would list with these filters, as one file. */
@@ -124,11 +124,11 @@ public class ProgramReportController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
 			@RequestParam(required = false) UUID mentorId,
 			@RequestParam(required = false) UUID menteeId,
-			@RequestParam(required = false) PeerSessionState status,
+			@RequestParam(required = false) PeerSessionState state,
 			@RequestParam(defaultValue = "XLSX") SessionsExport.Format format,
 			@RequestParam(required = false) UUID actorId) {
 		ProgramPeerSessionsResponse report = programPeerSessionService.allSessions(CurrentActor.resolve(actorId), id,
-				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, status));
+				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, state));
 		return Downloads.attachment(PeerSessionsExport.write(report, format),
 				PeerSessionsExport.filename(report, format), SessionsExport.contentType(format));
 	}

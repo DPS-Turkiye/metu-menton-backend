@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.time.Duration;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -77,29 +79,29 @@ public class ProgramPeerSessionService {
 	public ProgramPeerSessionsResponse sessions(UUID actorId, UUID programId, Filter filter, int page, int size) {
 		int safePage = Math.clamp(page, 0, MAX_PAGE);
 		int safeSize = Math.clamp(size, 1, MAX_PAGE_SIZE);
-		Program program = programReportService.peerProgram(actorId, programId);
-		LocalDate first = ProgramReportService.firstDay(filter.from());
-		LocalDate last = lastDay(first, filter.to());
-		List<Meeting> inRange = programReportService.peerSessionsIn(program, first, last);
-		List<ProgramPeerSessionsResponse.Row> rows = rows(inRange, filter);
-		int start = (int) Math.min((long) safePage * safeSize, rows.size());
-		int end = Math.min(start + safeSize, rows.size());
-		return new ProgramPeerSessionsResponse(program.getId(), first, last,
-				PageResponse.of(rows.subList(start, end), safePage, safeSize, rows.size()), mentorsOf(inRange),
-				menteesOf(inRange));
+		return list(actorId, programId, filter, rows -> {
+			int start = (int) Math.min((long) safePage * safeSize, rows.size());
+			int end = Math.min(start + safeSize, rows.size());
+			return PageResponse.of(rows.subList(start, end), safePage, safeSize, rows.size());
+		});
 	}
 
 	/** Every row the filter matches, unpaged, for the export. */
 	@Transactional(readOnly = true)
 	public ProgramPeerSessionsResponse allSessions(UUID actorId, UUID programId, Filter filter) {
+		return list(actorId, programId, filter,
+				rows -> PageResponse.of(rows, 0, Math.max(rows.size(), 1), rows.size()));
+	}
+
+	/** The list and its choices for the filter's days; only how its rows are paged differs between screen and file. */
+	private ProgramPeerSessionsResponse list(UUID actorId, UUID programId, Filter filter,
+			Function<List<ProgramPeerSessionsResponse.Row>, PageResponse<ProgramPeerSessionsResponse.Row>> paging) {
 		Program program = programReportService.peerProgram(actorId, programId);
 		LocalDate first = ProgramReportService.firstDay(filter.from());
 		LocalDate last = lastDay(first, filter.to());
 		List<Meeting> inRange = programReportService.peerSessionsIn(program, first, last);
-		List<ProgramPeerSessionsResponse.Row> rows = rows(inRange, filter);
-		return new ProgramPeerSessionsResponse(program.getId(), first, last,
-				PageResponse.of(rows, 0, Math.max(rows.size(), 1), rows.size()), mentorsOf(inRange),
-				menteesOf(inRange));
+		return new ProgramPeerSessionsResponse(program.getId(), first, last, paging.apply(rows(inRange, filter)),
+				mentorsOf(inRange), menteesOf(inRange));
 	}
 
 	/**
@@ -158,7 +160,10 @@ public class ProgramPeerSessionService {
 		if (meeting.getNoShowAt() != null) {
 			return PeerSessionState.NO_SHOW;
 		}
-		return meeting.getScheduledAt().isAfter(now) ? PeerSessionState.PLANNED : PeerSessionState.UNMARKED;
+		// Still going on is still planned: it waits for a mark only once it has ended.
+		Instant end = meeting.getScheduledAt().plus(Duration.ofMinutes(Objects.requireNonNullElse(
+				meeting.getDurationMinutes(), 0)));
+		return end.isAfter(now) ? PeerSessionState.PLANNED : PeerSessionState.UNMARKED;
 	}
 
 	/**
