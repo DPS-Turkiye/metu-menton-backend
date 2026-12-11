@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -38,6 +39,9 @@ import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.PermissionSource;
+import com.dps.teknokent.domain.ProgramBlocker;
+import com.dps.teknokent.domain.ProgramBlockerKind;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
@@ -61,6 +65,7 @@ import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.PeerReportCalendar;
+import com.dps.teknokent.service.ProgramWorkBlockers;
 import com.jayway.jsonpath.JsonPath;
 
 /**
@@ -104,6 +109,8 @@ class PeerReportIntegrationTest {
 			 "productivity":4,"nextTime":"Süreyi daha iyi planlamalıyım.","coordinatorSupportNeeded":false}
 			""";
 
+	@Autowired
+	private ProgramWorkBlockers programWorkBlockers;
 	@Autowired
 	private MockMvc mockMvc;
 	@Autowired
@@ -353,6 +360,40 @@ class PeerReportIntegrationTest {
 		saveReport(mentor, held, FULL_REPORT).andExpect(status().isConflict());
 		saveDay(mentor, TODAY).andExpect(status().isOk());
 		mockMvc.perform(post(DAY_SUBMIT, TODAY).with(as(mentor))).andExpect(status().isOk());
+	}
+
+	@Test
+	void aNoShowsDraftNoLongerHoldsTheProgramOrTheMentorAndComesBackOnUndo() throws Exception {
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
+		Program program = held.getMentorshipRequest().getProgram();
+		long withDraft = unsentReports(program, mentor);
+		long switchOffWithDraft = unsentReports(program);
+
+		mockMvc.perform(post("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isOk());
+		assertThat(unsentReports(program, mentor)).isEqualTo(withDraft - 1);
+		assertThat(unsentReports(program)).isEqualTo(switchOffWithDraft - 1);
+
+		// The draft is kept, so undoing the mark brings it back.
+		mockMvc.perform(delete("/api/meetings/{id}/no-show", held.getId()).with(as(mentor)))
+				.andExpect(status().isOk());
+		assertThat(unsentReports(program, mentor)).isEqualTo(withDraft);
+		mockMvc.perform(get(MEETING, held.getId()).with(as(mentor)))
+				.andExpect(jsonPath("$.status").value("DRAFT"));
+	}
+
+	private long unsentReports(Program program, AppUser person) {
+		return blockerCount(
+				programWorkBlockers.forPerson(program, userRepository.findById(person.getId()).orElseThrow()));
+	}
+
+	private long unsentReports(Program program) {
+		return blockerCount(programWorkBlockers.forSwitchOff(program, EnumSet.of(ProgramFeature.PEER_MENTORING)));
+	}
+
+	private static long blockerCount(List<ProgramBlocker> blockers) {
+		return blockers.stream().filter(blocker -> blocker.kind() == ProgramBlockerKind.UNSENT_REPORT)
+				.mapToLong(ProgramBlocker::count).sum();
 	}
 
 	@Test

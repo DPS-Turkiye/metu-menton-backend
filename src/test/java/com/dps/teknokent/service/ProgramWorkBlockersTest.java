@@ -50,7 +50,7 @@ class ProgramWorkBlockersTest {
 		when(requests.countByProgramIdAndStatusIn(semester.getId(), PeerMentoringService.OPEN)).thenReturn(1L);
 		when(daily.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS)).thenReturn(1L);
 		when(weekly.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS)).thenReturn(2L);
-		when(meetingReports.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS))
+		when(meetingReports.countUnsentByProgramId(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS))
 				.thenReturn(0L);
 
 		assertThat(blockers.forSwitchOff(semester, EnumSet.of(ProgramFeature.PEER_MENTORING))).containsExactly(
