@@ -1,6 +1,7 @@
 package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -26,6 +27,7 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 
 class ProgramPeerSessionServiceTest {
@@ -105,6 +107,41 @@ class ProgramPeerSessionServiceTest {
 		assertThat(huge.sessions().content()).hasSize(3);
 		assertThat(beyond.sessions().content()).isEmpty();
 		assertThat(beyond.sessions().totalElements()).isEqualTo(3);
+	}
+
+	@Test
+	void sessionsAtOneTimeKeepTheirOrderAcrossPages() {
+		Meeting later = meeting(NOW.minusSeconds(60), MeetingStatus.SCHEDULED);
+		Meeting first = meeting(NOW.minusSeconds(3600), MeetingStatus.SCHEDULED);
+		Meeting second = meeting(NOW.minusSeconds(3600), MeetingStatus.SCHEDULED);
+		first.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+		second.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+		when(report.peerSessionsIn(program, FROM, TO)).thenReturn(List.of(second, later, first));
+
+		List<UUID> pageOne = service.sessions(actor, program.getId(), ALL, 0, 2).sessions().content().stream()
+				.map(ProgramPeerSessionsResponse.Row::meetingId).toList();
+		List<UUID> pageTwo = service.sessions(actor, program.getId(), ALL, 1, 2).sessions().content().stream()
+				.map(ProgramPeerSessionsResponse.Row::meetingId).toList();
+
+		assertThat(pageOne).containsExactly(later.getId(), first.getId());
+		assertThat(pageTwo).containsExactly(second.getId());
+	}
+
+	@Test
+	void aRangeOfMoreThanAYearIsRefusedBeforeAnythingIsLoaded() {
+		ProgramPeerSessionService.Filter longer = new ProgramPeerSessionService.Filter(FROM,
+				FROM.plusYears(1).plusDays(1),
+				null, null, null);
+		ProgramPeerSessionService.Filter oneYear = new ProgramPeerSessionService.Filter(FROM, FROM.plusYears(1), null,
+				null, null);
+
+		assertThatThrownBy(() -> service.sessions(actor, program.getId(), longer, 0, 20))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThatThrownBy(() -> service.allSessions(actor, program.getId(), longer))
+				.isInstanceOf(InvalidRequestException.class);
+		verify(report, never()).peerSessionsIn(any(), any(), any());
+		service.sessions(actor, program.getId(), oneYear, 0, 20);
+		verify(report).peerSessionsIn(program, FROM, FROM.plusYears(1));
 	}
 
 	@Test

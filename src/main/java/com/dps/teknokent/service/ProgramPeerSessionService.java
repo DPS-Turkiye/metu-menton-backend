@@ -30,7 +30,9 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
+import com.dps.teknokent.util.Texts;
 
 /**
  * Görüşmeler (#144 B): one row per peer session of a program, for its coordinators and admins, with the filters and
@@ -77,7 +79,7 @@ public class ProgramPeerSessionService {
 		int safeSize = Math.clamp(size, 1, MAX_PAGE_SIZE);
 		Program program = programReportService.peerProgram(actorId, programId);
 		LocalDate first = ProgramReportService.firstDay(filter.from());
-		LocalDate last = ProgramReportService.lastDay(first, filter.to());
+		LocalDate last = lastDay(first, filter.to());
 		List<Meeting> inRange = programReportService.peerSessionsIn(program, first, last);
 		List<ProgramPeerSessionsResponse.Row> rows = rows(inRange, filter);
 		int start = (int) Math.min((long) safePage * safeSize, rows.size());
@@ -92,7 +94,7 @@ public class ProgramPeerSessionService {
 	public ProgramPeerSessionsResponse allSessions(UUID actorId, UUID programId, Filter filter) {
 		Program program = programReportService.peerProgram(actorId, programId);
 		LocalDate first = ProgramReportService.firstDay(filter.from());
-		LocalDate last = ProgramReportService.lastDay(first, filter.to());
+		LocalDate last = lastDay(first, filter.to());
 		List<Meeting> inRange = programReportService.peerSessionsIn(program, first, last);
 		List<ProgramPeerSessionsResponse.Row> rows = rows(inRange, filter);
 		return new ProgramPeerSessionsResponse(program.getId(), first, last,
@@ -100,8 +102,22 @@ public class ProgramPeerSessionService {
 				menteesOf(inRange));
 	}
 
+	/**
+	 * The report's last day, at most a year after the first: every page and the export load the whole range, so an
+	 * open-ended one would grow with the program's history.
+	 */
+	private static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
+		LocalDate last = ProgramReportService.lastDay(first, to);
+		if (last.isAfter(first.plusYears(1))) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerSessionsRangeTooLong"));
+		}
+		return last;
+	}
+
 	private List<ProgramPeerSessionsResponse.Row> rows(List<Meeting> inRange, Filter filter) {
 		List<Meeting> meetings = inRange.stream()
+				// Newest first, and the id settles a tie, so two sessions at one time keep their order across pages.
+				.sorted(Comparator.comparing(Meeting::getScheduledAt).reversed().thenComparing(Meeting::getId))
 				.filter(meeting -> filter.mentorId() == null || (meeting.getMentor() != null
 						&& meeting.getMentor().getId().equals(filter.mentorId())))
 				.filter(meeting -> filter.menteeId() == null
