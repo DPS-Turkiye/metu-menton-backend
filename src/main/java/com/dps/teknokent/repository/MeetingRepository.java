@@ -106,6 +106,10 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@EntityGraph(attributePaths = "mentorshipRequest")
 	List<Meeting> findByOrganizationIdInOrderByScheduledAtDesc(Collection<UUID> organizationIds);
 
+	/** All meetings of these teams with mentor, requester and organization loaded, for per-participant statistics. */
+	@EntityGraph(attributePaths = { "mentorshipRequest", "mentorshipRequest.requester", "mentor", "organization" })
+	List<Meeting> findWithParticipantsByOrganizationIdIn(Collection<UUID> organizationIds);
+
 	/** Meetings the mentor confirmed as held, starting in [from, until). */
 	@EntityGraph(attributePaths = "mentorshipRequest")
 	List<Meeting> findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(

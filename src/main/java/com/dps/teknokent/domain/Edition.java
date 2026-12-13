@@ -59,6 +59,7 @@ public enum Edition {
 					"/api/coordinator/programs/*/office-hours/**",
 					"/api/coordinator/programs/*/peer-categories/**",
 					"/api/coordinator/programs/*/peer-sessions/**",
+					"/api/coordinator/programs/*/statistics/**",
 					"/api/coordinator/programs/*/training/**",
 					"/api/users/*/badges/**"));
 
