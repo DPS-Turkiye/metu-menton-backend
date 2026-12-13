@@ -80,6 +80,7 @@ class MeetingControllerTest {
 				MeetingStatus.SCHEDULED,
 				false,
 				null,
+				null,
 				null)));
 
 		mockMvc.perform(
@@ -112,6 +113,7 @@ class MeetingControllerTest {
 				MeetingStatus.SCHEDULED,
 				false,
 				null,
+				null,
 				null)));
 
 		mockMvc.perform(get("/api/meetings")
@@ -142,6 +144,7 @@ class MeetingControllerTest {
 				"https://meet.google.com/mno-pqr-stu",
 				MeetingStatus.SCHEDULED,
 				false,
+				null,
 				null,
 				null)));
 
@@ -174,6 +177,7 @@ class MeetingControllerTest {
 				"https://meet.google.com/alpha-beta-gamma",
 				MeetingStatus.SCHEDULED,
 				false,
+				null,
 				null,
 				null));
 
@@ -275,6 +279,20 @@ class MeetingControllerTest {
 
 		verify(meetingService).confirmHeld(meetingId, mentorId, true);
 		verify(meetingService).confirmHeld(meetingId, mentorId, false);
+	}
+
+	@Test
+	void marksAndUndoesANoShowForTheSignedInMentor() throws Exception {
+		UUID meetingId = UUID.randomUUID();
+		UUID mentorId = UUID.randomUUID();
+
+		mockMvc.perform(post("/api/meetings/" + meetingId + "/no-show").with(signedInAs(mentorId)))
+				.andExpect(status().isOk());
+		mockMvc.perform(delete("/api/meetings/" + meetingId + "/no-show").with(signedInAs(mentorId)))
+				.andExpect(status().isOk());
+
+		verify(meetingService).markNoShow(meetingId, mentorId, true);
+		verify(meetingService).markNoShow(meetingId, mentorId, false);
 	}
 
 	@Test

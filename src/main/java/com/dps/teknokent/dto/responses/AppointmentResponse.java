@@ -33,12 +33,21 @@ public record AppointmentResponse(
 		@Nullable Time alternative,
 		@Nullable String rejectReason,
 		/* Null where the session can't be recorded and nothing recorded is stored. */
-		@Nullable Recording recording) {
+		@Nullable Recording recording,
+		/* Null for a sent request that is not a session yet. */
+		@Nullable Outcome outcome) {
 
 	public record Counterpart(UUID userId, String fullName, @Nullable String title, @Nullable String department) {
 	}
 
 	public record Time(Instant startsAt, Instant endsAt) {
+	}
+
+	/**
+	 * How a session went, as far as anyone said. {@code heldAt}: the mentor's "Görüşme yapıldı". {@code noShowAt}: the
+	 * mentor's "Gelmedi". The two are never both set. {@code rated}: the viewer has rated the session (once only).
+	 */
+	public record Outcome(@Nullable Instant heldAt, @Nullable Instant noShowAt, boolean rated) {
 	}
 
 	/**

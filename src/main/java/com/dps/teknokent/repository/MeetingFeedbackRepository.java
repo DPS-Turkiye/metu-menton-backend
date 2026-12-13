@@ -24,16 +24,21 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 		@Nullable
 		UUID getRequestId();
 
+		/** The request's support area; a peer category's text marks a peer request. */
+		@Nullable
+		String getSupportArea();
+
 		Double getAverage();
 
 		Long getFeedbackCount();
 	}
 
 	@Query("""
-			select m.mentorshipRequest.id as requestId, avg(r) as average, count(distinct f.id) as feedbackCount
-			from MeetingFeedback f join f.meeting m join f.ratings r
+			select req.id as requestId, req.supportArea as supportArea, avg(r) as average,
+			       count(distinct f.id) as feedbackCount
+			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
 			where m.mentor.id = :mentorId and f.author.role = com.dps.teknokent.domain.UserRole.MENTEE
-			group by m.mentorshipRequest.id
+			group by req.id, req.supportArea
 			""")
 	List<MentorshipRating> ratingsByMentorship(@Param("mentorId") UUID mentorId);
 

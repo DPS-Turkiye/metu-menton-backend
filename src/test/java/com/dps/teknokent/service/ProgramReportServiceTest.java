@@ -110,10 +110,12 @@ class ProgramReportServiceTest {
 		Meeting cancelled = meeting(MeetingStatus.CANCELLED, Instant.now().minus(Duration.ofDays(1)), team);
 		Meeting beforeTheWindow = meeting(MeetingStatus.COMPLETED, Instant.now().minus(Duration.ofDays(30)), team);
 		Meeting notYet = meeting(MeetingStatus.SCHEDULED, Instant.now().plus(Duration.ofDays(1)), team);
+		Meeting noShow = meeting(MeetingStatus.SCHEDULED, Instant.now().minus(Duration.ofDays(3)), team);
+		noShow.setNoShowAt(Instant.now().minus(Duration.ofDays(3)));
 		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
 		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of(startup));
 		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(team.getId())))
-				.thenReturn(List.of(notYet, cancelled, held, beforeTheWindow));
+				.thenReturn(List.of(notYet, cancelled, held, noShow, beforeTheWindow));
 		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(held.getId()), UserRole.MENTEE))
 				.thenReturn(List.of(feedback(held, 4, 4, 4, 4)));
 

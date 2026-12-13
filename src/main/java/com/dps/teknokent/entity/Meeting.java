@@ -240,6 +240,10 @@ public class Meeting {
 	@Column(name = "held_confirmed_at")
 	private Instant heldConfirmedAt;
 
+	/** The mentor's "Gelmedi": the mentee did not come. Never set together with {@link #heldConfirmedAt}. */
+	@Column(name = "no_show_at")
+	private Instant noShowAt;
+
 	/** When the meeting was called off; null unless a person cancelled it (an erased account's meetings have none). */
 	@Column(name = "cancelled_at")
 	private Instant cancelledAt;
