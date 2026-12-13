@@ -17,7 +17,11 @@ public record ProgramStatisticsResponse(
 		Summary summary,
 		List<ParticipantRow> participants) {
 
-	/** Program-wide totals; session counts deduplicate each session once across mentor and mentee. */
+	/**
+	 * Program-wide totals. The people are today's participants; the requests and sessions are everything that
+	 * happened in the program, those of people who have since left included, so they can be more than the rows add
+	 * up to. Session counts take each session once across mentor and mentee.
+	 */
 	public record Summary(
 			int totalParticipants,
 			int studentCount,
@@ -54,9 +58,9 @@ public record ProgramStatisticsResponse(
 	}
 
 	/**
-	 * Sessions the participant took part in inside this program; {@code scheduled}, {@code held} and {@code minutes}
-	 * use the same mentor-confirmed slot rules as {@code /sessions}, and {@code cancelled} counts one per cancelled
-	 * meeting, as {@code /cancelled-sessions} lists them.
+	 * Sessions the participant took part in inside this program; {@code held} and {@code minutes} use the same
+	 * mentor-confirmed slot rules as {@code /sessions}, {@code scheduled} counts only sessions still to come, and
+	 * {@code cancelled} counts one per cancelled meeting, as {@code /cancelled-sessions} lists them.
 	 */
 	public record SessionCounts(int scheduled, int held, int cancelled, int minutes) {
 	}

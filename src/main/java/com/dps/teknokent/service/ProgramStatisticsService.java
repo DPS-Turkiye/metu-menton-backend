@@ -123,7 +123,7 @@ public class ProgramStatisticsService {
 	 */
 	@Transactional(readOnly = true)
 	public ProgramStatisticsResponse statistics(UUID actorId, UUID programId) {
-		Program program = programReportService.requireStatisticsReader(actorId, programId);
+		Program program = programReportService.requireNamedReportReader(actorId, programId);
 		Set<UUID> acceptedMentorIds = acceptedMentorIds(program.getId());
 		Map<UUID, AppUser> participants = enrolledParticipants(program.getId(), acceptedMentorIds);
 		if (participants.isEmpty()) {
@@ -133,115 +133,122 @@ public class ProgramStatisticsService {
 					List.of());
 		}
 
-		Set<UUID> peerMentorIds = participants.values().stream()
+		Map<UUID, MentorProfile> mentorProfiles = mentorProfilesOf(participants.values().stream()
 				.filter(user -> isPeerMentor(user, acceptedMentorIds))
 				.map(AppUser::getId)
-				.collect(Collectors.toCollection(LinkedHashSet::new));
-		Map<UUID, MentorProfile> mentorProfiles = peerMentorIds.isEmpty()
+				.collect(Collectors.toCollection(LinkedHashSet::new)));
+		Map<UUID, String> departments = departmentsOf(participants.keySet(), mentorProfiles);
+		RequestActivity requests = requestActivity(program.getId(), participants.keySet());
+		List<Meeting> programMeetings = meetingsOf(program);
+		Map<UUID, List<Meeting>> meetingsByParticipant = attributeMeetings(programMeetings, participants);
+		Instant now = clock.instant();
+
+		Collator turkishOrder = (Collator) TURKISH.clone();
+		List<ParticipantRow> rows = participants.values().stream()
+				.map(person -> row(person, isPeerMentor(person, acceptedMentorIds), departments.get(person.getId()),
+						mentorProfiles.get(person.getId()), requests,
+						summarizeSessions(meetingsByParticipant.getOrDefault(person.getId(), List.of()), false, now)))
+				.sorted(Comparator.comparing(ParticipantRow::fullName, Comparator.nullsLast(turkishOrder))
+						.thenComparing(ParticipantRow::userId))
+				.toList();
+		return new ProgramStatisticsResponse(program.getId(),
+				summaryOf(rows, requests.total().toCounts(), summarizeSessions(programMeetings, true, now).counts()),
+				rows);
+	}
+
+	private Map<UUID, MentorProfile> mentorProfilesOf(Set<UUID> peerMentorIds) {
+		return peerMentorIds.isEmpty()
 				? Map.of()
 				: mentorProfileRepository.findAllById(peerMentorIds).stream()
 						.collect(Collectors.toMap(MentorProfile::getId, Function.identity()));
-		Map<UUID, String> departments = departmentsOf(participants.keySet(), mentorProfiles);
+	}
 
-		Map<UUID, Set<UUID>> ongoingMenteesByMentor = new HashMap<>();
-		Map<UUID, Set<UUID>> endedMenteesByMentor = new HashMap<>();
-		for (Mentorship mentorship : mentorshipRepository.findByProgramId(program.getId())) {
-			UUID mentorId = mentorship.getMentor().getId();
-			UUID orgId = mentorship.getOrganization().getId();
-			if (ONGOING_MENTORSHIP.contains(mentorship.getStatus())) {
-				ongoingMenteesByMentor.computeIfAbsent(mentorId, id -> new HashSet<>()).add(orgId);
-			} else {
-				endedMenteesByMentor.computeIfAbsent(mentorId, id -> new HashSet<>()).add(orgId);
-			}
-		}
-
-		List<MentorshipRequest> requests = mentorshipRequestRepository.findByProgramId(program.getId());
-		Map<UUID, RequestAccumulator> requestsByRequester = new HashMap<>();
+	/**
+	 * The program's requests: all of them in {@code total}, so the summary covers the same people as its session
+	 * totals, those who have left included; per requester and per mentor only those of today's participants.
+	 */
+	private RequestActivity requestActivity(UUID programId, Set<UUID> participantIds) {
+		MentorTeams teams = mentorTeams(programId);
+		RequestAccumulator total = new RequestAccumulator();
+		Map<UUID, RequestAccumulator> byRequester = new HashMap<>();
 		Map<UUID, Set<UUID>> activeMenteesByMentor = new HashMap<>();
-		ongoingMenteesByMentor.forEach((mentorId, orgs) -> activeMenteesByMentor.put(mentorId, new HashSet<>(orgs)));
+		teams.ongoing().forEach((mentorId, orgs) -> activeMenteesByMentor.put(mentorId, new HashSet<>(orgs)));
 		Map<UUID, Integer> openIncomingByMentor = new HashMap<>();
-		for (MentorshipRequest request : requests) {
+		for (MentorshipRequest request : mentorshipRequestRepository.findByProgramId(programId)) {
+			total.add(request.getStatus());
 			UUID requesterId = request.getRequester().getId();
-			if (!participants.containsKey(requesterId)) {
+			if (!participantIds.contains(requesterId)) {
 				continue;
 			}
-			requestsByRequester.computeIfAbsent(requesterId, id -> new RequestAccumulator()).add(request.getStatus());
+			byRequester.computeIfAbsent(requesterId, id -> new RequestAccumulator()).add(request.getStatus());
 
 			UUID mentorId = request.getMentor().getId();
-			UUID orgId = request.getOrganization().getId();
 			if (request.getStatus() == MentorshipRequestStatus.ACCEPTED) {
-				Set<UUID> ongoing = ongoingMenteesByMentor.getOrDefault(mentorId, Set.of());
-				Set<UUID> ended = endedMenteesByMentor.getOrDefault(mentorId, Set.of());
-				if (ongoing.contains(orgId) || !ended.contains(orgId)) {
-					activeMenteesByMentor.computeIfAbsent(mentorId, id -> new HashSet<>()).add(orgId);
+				if (teams.stillWith(mentorId, request.getOrganization().getId())) {
+					activeMenteesByMentor.computeIfAbsent(mentorId, id -> new HashSet<>())
+							.add(request.getOrganization().getId());
 				}
 			} else if (request.getStatus().isOpen()) {
 				openIncomingByMentor.merge(mentorId, 1, Integer::sum);
 			}
 		}
+		return new RequestActivity(total, byRequester, activeMenteesByMentor, openIncomingByMentor);
+	}
 
-		List<Meeting> programMeetings = meetingsOf(program);
-		Map<UUID, List<Meeting>> meetingsByParticipant = attributeMeetings(programMeetings, participants);
-
-		List<ParticipantRow> rows = new ArrayList<>(participants.size());
-		int studentCount = 0;
-		int peerMentorCount = 0;
-		int totalSent = 0;
-		int totalAccepted = 0;
-		int totalDeclined = 0;
-		int totalOpen = 0;
-
-		for (AppUser person : participants.values()) {
-			UUID userId = person.getId();
-			boolean peerMentor = peerMentorIds.contains(userId);
-			if (peerMentor) {
-				peerMentorCount++;
-			} else {
-				studentCount++;
-			}
-			RequestAccumulator req = requestsByRequester.get(userId);
-			RequestCounts requestCounts = req == null ? new RequestCounts(0, 0, 0, 0) : req.toCounts();
-			totalSent += requestCounts.sent();
-			totalAccepted += requestCounts.accepted();
-			totalDeclined += requestCounts.declined();
-			totalOpen += requestCounts.open();
-
-			SessionAggregation sessionAgg = summarizeSessions(
-					meetingsByParticipant.getOrDefault(userId, List.of()), false);
-			MentorLoad mentorLoad = peerMentor
-					? buildMentorLoad(userId, mentorProfiles.get(userId), activeMenteesByMentor, openIncomingByMentor)
-					: null;
-
-			rows.add(new ParticipantRow(
-					userId,
-					person.getFullName(),
-					person.getEmail(),
-					departments.get(userId),
-					peerMentor ? ProgramParticipantRole.PEER_MENTOR : ProgramParticipantRole.STUDENT,
-					requestCounts,
-					sessionAgg.counts(),
-					sessionAgg.lastHeldAt(),
-					mentorLoad));
+	/** Each mentor's teams in the program's mentorships, split into the ongoing ones and the ended ones. */
+	private MentorTeams mentorTeams(UUID programId) {
+		Map<UUID, Set<UUID>> ongoing = new HashMap<>();
+		Map<UUID, Set<UUID>> ended = new HashMap<>();
+		for (Mentorship mentorship : mentorshipRepository.findByProgramId(programId)) {
+			Map<UUID, Set<UUID>> side = ONGOING_MENTORSHIP.contains(mentorship.getStatus()) ? ongoing : ended;
+			side.computeIfAbsent(mentorship.getMentor().getId(), id -> new HashSet<>())
+					.add(mentorship.getOrganization().getId());
 		}
+		return new MentorTeams(ongoing, ended);
+	}
 
-		Collator turkishOrder = (Collator) TURKISH.clone();
-		rows.sort(Comparator.comparing(ParticipantRow::fullName, Comparator.nullsLast(turkishOrder))
-				.thenComparing(ParticipantRow::userId));
+	private static ParticipantRow row(
+			AppUser person,
+			boolean peerMentor,
+			@Nullable String department,
+			@Nullable MentorProfile profile,
+			RequestActivity requests,
+			SessionAggregation sessions) {
+		UUID userId = person.getId();
+		RequestAccumulator sent = requests.byRequester().get(userId);
+		return new ParticipantRow(
+				userId,
+				person.getFullName(),
+				person.getEmail(),
+				department,
+				peerMentor ? ProgramParticipantRole.PEER_MENTOR : ProgramParticipantRole.STUDENT,
+				sent == null ? new RequestCounts(0, 0, 0, 0) : sent.toCounts(),
+				sessions.counts(),
+				sessions.lastHeldAt(),
+				peerMentor ? buildMentorLoad(userId, profile, requests) : null);
+	}
 
-		SessionAggregation programSessionSummary = summarizeSessions(programMeetings, true);
-		Summary summary = new Summary(
+	/**
+	 * People are today's participants; requests and sessions are everything that happened in the program, those of
+	 * people who have since left included, so they can be more than the rows add up to.
+	 */
+	private static Summary summaryOf(List<ParticipantRow> rows, RequestCounts programRequests,
+			SessionCounts programSessions) {
+		int peerMentors = (int) rows.stream()
+				.filter(row -> row.role() == ProgramParticipantRole.PEER_MENTOR)
+				.count();
+		return new Summary(
 				rows.size(),
-				studentCount,
-				peerMentorCount,
-				totalSent,
-				totalAccepted,
-				totalDeclined,
-				totalOpen,
-				programSessionSummary.counts().scheduled(),
-				programSessionSummary.counts().held(),
-				programSessionSummary.counts().cancelled(),
-				programSessionSummary.counts().minutes());
-		return new ProgramStatisticsResponse(program.getId(), summary, rows);
+				rows.size() - peerMentors,
+				peerMentors,
+				programRequests.sent(),
+				programRequests.accepted(),
+				programRequests.declined(),
+				programRequests.open(),
+				programSessions.scheduled(),
+				programSessions.held(),
+				programSessions.cancelled(),
+				programSessions.minutes());
 	}
 
 	private Set<UUID> acceptedMentorIds(UUID programId) {
@@ -275,7 +282,7 @@ public class ProgramStatisticsService {
 		Map<UUID, InstitutionPerson> latestRecords = new HashMap<>();
 		for (InstitutionPerson record : institutionPersonRepository.findByUserIdIn(userIds)) {
 			if (record.getUser() != null) {
-				latestRecords.merge(record.getUser().getId(), record, ProgramStatisticsService::newerRecord);
+				latestRecords.merge(record.getUser().getId(), record, InstitutionPerson::newer);
 			}
 		}
 		Map<UUID, String> departments = new HashMap<>();
@@ -292,14 +299,6 @@ public class ProgramStatisticsService {
 			}
 		}
 		return departments;
-	}
-
-	private static InstitutionPerson newerRecord(InstitutionPerson a, InstitutionPerson b) {
-		int bySync = a.getSyncedAt().compareTo(b.getSyncedAt());
-		if (bySync != 0) {
-			return bySync > 0 ? a : b;
-		}
-		return a.getId().compareTo(b.getId()) >= 0 ? a : b;
 	}
 
 	private List<Meeting> meetingsOf(Program program) {
@@ -351,9 +350,10 @@ public class ProgramStatisticsService {
 	 * Held and scheduled slots deduplicate by start time (and mentor for program-wide totals) with {@code Math::max}
 	 * duration, matching {@code ProgramReportService.rows} so totals never contradict {@code /sessions}. Cancelled
 	 * sessions count one per meeting, as {@code /cancelled-sessions} lists them, so a slot that is cancelled, booked
-	 * again and cancelled again counts twice.
+	 * again and cancelled again counts twice. Scheduled means still to come: a session whose time has passed and
+	 * that the mentor never confirmed is not counted anywhere.
 	 */
-	static SessionAggregation summarizeSessions(List<Meeting> meetings, boolean programWide) {
+	static SessionAggregation summarizeSessions(List<Meeting> meetings, boolean programWide, Instant now) {
 		Map<Object, Integer> heldSlots = new HashMap<>();
 		Set<Object> scheduledSlots = new HashSet<>();
 		int cancelled = 0;
@@ -372,7 +372,7 @@ public class ProgramStatisticsService {
 				if (at != null && (lastHeldAt == null || at.isAfter(lastHeldAt))) {
 					lastHeldAt = at;
 				}
-			} else if (meeting.getStatus() == MeetingStatus.SCHEDULED) {
+			} else if (isUpcoming(meeting, now)) {
 				scheduledSlots.add(slotKey);
 			}
 		}
@@ -382,6 +382,12 @@ public class ProgramStatisticsService {
 		return new SessionAggregation(
 				new SessionCounts(scheduledSlots.size(), heldSlots.size(), cancelled, totalMinutes),
 				lastHeldAt);
+	}
+
+	private static boolean isUpcoming(Meeting meeting, Instant now) {
+		return meeting.getStatus() == MeetingStatus.SCHEDULED
+				&& meeting.getScheduledAt() != null
+				&& meeting.getScheduledAt().isAfter(now);
 	}
 
 	private static Object slotKey(Meeting meeting, boolean programWide) {
@@ -396,15 +402,12 @@ public class ProgramStatisticsService {
 		return mentorId == null ? meeting.getId() : new MentorSlot(mentorId, at);
 	}
 
-	private static MentorLoad buildMentorLoad(
-			UUID mentorId,
-			@Nullable MentorProfile profile,
-			Map<UUID, Set<UUID>> activeMenteesByMentor,
-			Map<UUID, Integer> openIncomingByMentor) {
-		int activeMentees = activeMenteesByMentor.getOrDefault(mentorId, Set.of()).size();
+	private static MentorLoad buildMentorLoad(UUID mentorId, @Nullable MentorProfile profile,
+			RequestActivity requests) {
+		int activeMentees = requests.activeMenteesByMentor().getOrDefault(mentorId, Set.of()).size();
 		@Nullable
 		Integer capacity = profile == null ? null : profile.getMenteeCapacity();
-		int openIncoming = openIncomingByMentor.getOrDefault(mentorId, 0);
+		int openIncoming = requests.openIncomingByMentor().getOrDefault(mentorId, 0);
 		boolean accepting = profile == null || profile.isAcceptingRequests();
 		return new MentorLoad(activeMentees, capacity, openIncoming, accepting);
 	}
@@ -413,6 +416,22 @@ public class ProgramStatisticsService {
 	}
 
 	private record MentorSlot(UUID mentorId, Instant scheduledAt) {
+	}
+
+	private record RequestActivity(
+			RequestAccumulator total,
+			Map<UUID, RequestAccumulator> byRequester,
+			Map<UUID, Set<UUID>> activeMenteesByMentor,
+			Map<UUID, Integer> openIncomingByMentor) {
+	}
+
+	private record MentorTeams(Map<UUID, Set<UUID>> ongoing, Map<UUID, Set<UUID>> ended) {
+
+		/** An accepted request still counts for the mentor unless its only mentorship with that team has ended. */
+		boolean stillWith(UUID mentorId, UUID organizationId) {
+			return ongoing.getOrDefault(mentorId, Set.of()).contains(organizationId)
+					|| !ended.getOrDefault(mentorId, Set.of()).contains(organizationId);
+		}
 	}
 
 	/**

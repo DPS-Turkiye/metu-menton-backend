@@ -148,7 +148,10 @@ class ProgramStatisticsIntegrationTest {
 		heldAt = LocalDate.of(2026, 12, 8).atTime(13, 0).atZone(MeetingSlotTimes.APP_ZONE).toInstant();
 		saveMeeting(activeOrg, peerMentor, accepted, heldAt, 45, MeetingStatus.COMPLETED,
 				heldAt.plus(Duration.ofHours(1)), false);
-		saveMeeting(activeOrg, peerMentor, accepted, heldAt.plus(Duration.ofDays(5)), 30,
+		saveMeeting(activeOrg, peerMentor, accepted, Instant.now().plus(Duration.ofDays(7)), 30,
+				MeetingStatus.SCHEDULED, null, false);
+		// Its time has passed and the mentor never confirmed it: not planned any more, and not held.
+		saveMeeting(activeOrg, peerMentor, accepted, heldAt.minus(Duration.ofDays(1)), 30,
 				MeetingStatus.SCHEDULED, null, false);
 		saveMeeting(activeOrg, peerMentor, accepted, heldAt.minus(Duration.ofDays(2)), 45,
 				MeetingStatus.CANCELLED, null, true);
@@ -156,7 +159,16 @@ class ProgramStatisticsIntegrationTest {
 		// Program B student and activity must never leak into Program A.
 		Organization otherOrg = personalOrg("Other Student");
 		AppUser otherStudent = user("Other Student", UserRole.MENTEE, programB.getId(), otherOrg);
-		saveRequest(programB, otherStudent, otherOrg, peerMentor, MentorshipRequestStatus.ACCEPTED);
+		MentorshipRequest otherAccepted = saveRequest(programB, otherStudent, otherOrg, peerMentor,
+				MentorshipRequestStatus.ACCEPTED);
+		Instant otherHeldAt = heldAt.plus(Duration.ofDays(1));
+		saveMeeting(otherOrg, peerMentor, otherAccepted, otherHeldAt, 60, MeetingStatus.COMPLETED,
+				otherHeldAt.plus(Duration.ofHours(1)), false);
+
+		// A student who has left program A: no row, but the request stays in the program totals.
+		Organization leftOrg = personalOrg("Student Left");
+		AppUser leftStudent = user("Student Left", UserRole.MENTEE, null, leftOrg);
+		saveRequest(programA, leftStudent, leftOrg, peerMentor, MentorshipRequestStatus.DECLINED);
 	}
 
 	@Test
@@ -167,9 +179,10 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.summary.totalParticipants").value(3))
 				.andExpect(jsonPath("$.summary.studentCount").value(2))
 				.andExpect(jsonPath("$.summary.peerMentorCount").value(1))
-				.andExpect(jsonPath("$.summary.requestsSent").value(5))
+				// One more than the rows add up to: the declined request of the student who left.
+				.andExpect(jsonPath("$.summary.requestsSent").value(6))
 				.andExpect(jsonPath("$.summary.requestsAccepted").value(2))
-				.andExpect(jsonPath("$.summary.requestsDeclined").value(1))
+				.andExpect(jsonPath("$.summary.requestsDeclined").value(2))
 				.andExpect(jsonPath("$.summary.requestsOpen").value(1))
 				.andExpect(jsonPath("$.summary.sessionsScheduled").value(1))
 				.andExpect(jsonPath("$.summary.sessionsHeld").value(1))
@@ -201,12 +214,36 @@ class ProgramStatisticsIntegrationTest {
 	}
 
 	@Test
-	void coordinatorOfProgramAIsRefusedOnProgramBAndNonPeerCoordinatorAndStudentsAreRefused() throws Exception {
-		// Unauthenticated callers are rejected with 401 on both endpoints.
+	void anotherProgramsActivityWithTheSameMentorStaysOutOfThisProgram() throws Exception {
+		// Program B has a 60-minute held session with program A's mentor; A still shows only its own 45 minutes.
+		mockMvc.perform(get(STATS, programA.getId()).with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.summary.sessionsHeld").value(1))
+				.andExpect(jsonPath("$.summary.totalMinutes").value(45))
+				.andExpect(jsonPath("$.participants[0].fullName").value("Mentor One"))
+				.andExpect(jsonPath("$.participants[0].sessions.held").value(1))
+				.andExpect(jsonPath("$.participants[0].sessions.minutes").value(45))
+				.andExpect(jsonPath("$.participants[0].lastSessionAt").value(heldAt.toString()))
+				.andExpect(jsonPath("$.participants[0].mentorLoad.activeMentees").value(1));
+
+		mockMvc.perform(get(STATS, programB.getId()).with(signedInAs(admin)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.summary.totalParticipants").value(1))
+				.andExpect(jsonPath("$.summary.requestsSent").value(1))
+				.andExpect(jsonPath("$.summary.sessionsHeld").value(1))
+				.andExpect(jsonPath("$.summary.totalMinutes").value(60))
+				.andExpect(jsonPath("$.participants[0].fullName").value("Other Student"))
+				.andExpect(jsonPath("$.participants[0].sessions.held").value(1));
+	}
+
+	@Test
+	void signedOutCallersGet401OnBothEndpoints() throws Exception {
 		mockMvc.perform(get(STATS, programA.getId())).andExpect(status().isUnauthorized());
 		mockMvc.perform(get(EXPORT, programA.getId())).andExpect(status().isUnauthorized());
+	}
 
-		// Cross-program coordinator is rejected with 403 on both JSON and export, even with forged actorId.
+	@Test
+	void coordinatorOfAnotherProgramGets403EvenWithAForgedActorId() throws Exception {
 		mockMvc.perform(get(STATS, programB.getId()).with(signedInAs(coordA)))
 				.andExpect(status().isForbidden());
 		mockMvc.perform(get(STATS, programB.getId()).param("actorId", admin.getId().toString())
@@ -214,18 +251,30 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(status().isForbidden());
 		mockMvc.perform(get(EXPORT, programB.getId()).param("format", "CSV").with(signedInAs(coordA)))
 				.andExpect(status().isForbidden());
+	}
 
-		// Coordinators without PEER_MENTORING, students, and peer mentors are rejected with 403.
+	@Test
+	void coordinatorWithoutPeerMentoringGets403() throws Exception {
 		mockMvc.perform(get(STATS, programA.getId()).with(signedInAs(iskurOnlyCoord)))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void studentsAndPeerMentorsGet403() throws Exception {
 		mockMvc.perform(get(STATS, programA.getId()).with(signedInAs(activeStudent)))
 				.andExpect(status().isForbidden());
 		mockMvc.perform(get(STATS, programA.getId()).with(signedInAs(peerMentor)))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void unknownProgramGets404() throws Exception {
 		mockMvc.perform(get(STATS, UUID.randomUUID()).with(signedInAs(coordA)))
 				.andExpect(status().isNotFound());
+	}
 
-		// Semester with PEER_MENTORING switched off answers 400 (not misleading 403) even for an admin.
+	@Test
+	void semesterWithPeerMentoringSwitchedOffGets403EvenForAnAdmin() throws Exception {
 		Program officeHoursOnly = new Program();
 		officeHoursOnly.setId(UUID.randomUUID());
 		officeHoursOnly.setName("Office Hours Term");
@@ -237,7 +286,7 @@ class ProgramStatisticsIntegrationTest {
 		programRepository.saveAndFlush(officeHoursOnly);
 
 		mockMvc.perform(get(STATS, officeHoursOnly.getId()).with(signedInAs(admin)))
-				.andExpect(status().isBadRequest());
+				.andExpect(status().isForbidden());
 	}
 
 	@Test

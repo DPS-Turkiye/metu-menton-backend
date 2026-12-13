@@ -95,7 +95,7 @@ class ProgramStatisticsServiceTest {
 	void returnsEmptySummaryWhenProgramHasNoEnrolledParticipants() {
 		UUID actorId = UUID.randomUUID();
 		Program program = program();
-		when(programReportService.requireStatisticsReader(actorId, program.getId())).thenReturn(program);
+		when(programReportService.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
 		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of());
 		when(appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(
 				program.getId(), UserRole.MENTEE, UserAccountStatus.APPROVED)).thenReturn(List.of());
@@ -113,7 +113,7 @@ class ProgramStatisticsServiceTest {
 	void refusesCallersWithoutProgramAccessBeforeQueryingData() {
 		UUID actorId = UUID.randomUUID();
 		UUID programId = UUID.randomUUID();
-		when(programReportService.requireStatisticsReader(actorId, programId))
+		when(programReportService.requireNamedReportReader(actorId, programId))
 				.thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "Forbidden"));
 
 		assertThatThrownBy(() -> service.statistics(actorId, programId))
@@ -162,6 +162,10 @@ class ProgramStatisticsServiceTest {
 				MentorshipRequestStatus.COUNTER_PROPOSED);
 		MentorshipRequest withdrawnReq = request(activeStudent, orgActive, peerMentor,
 				MentorshipRequestStatus.WITHDRAWN);
+		// Someone who has left the program: no row, but the request stays in the program totals.
+		Organization orgLeft = personalOrg("Left Student");
+		AppUser leftStudent = student("Left Student", "left@example.invalid", null, orgLeft);
+		MentorshipRequest leftReq = request(leftStudent, orgLeft, peerMentor, MentorshipRequestStatus.DECLINED);
 
 		// Ongoing mentorship for same org (must not double-count activeMentees) + another org (makes activeMentees=2).
 		Mentorship sameOrgMentorship = mentorship(peerMentor, orgActive, program, MentorshipStatus.ACTIVE);
@@ -177,13 +181,16 @@ class ProgramStatisticsServiceTest {
 		Meeting heldGroup2 = heldMeeting(peerMentor, orgExtraMentee, null, earlier, 60);
 		Meeting heldLatest = heldMeeting(peerMentor, orgActive, acceptedReq, latest, 30);
 		Meeting scheduled = scheduledMeeting(peerMentor, orgActive, acceptedReq, upcoming, 45);
+		// Its time has passed and the mentor never confirmed it: no longer planned, and not held.
+		Meeting neverConfirmed = scheduledMeeting(peerMentor, orgActive, acceptedReq,
+				latest.minus(Duration.ofDays(2)), 45);
 		Meeting cancelled = cancelledMeeting(peerMentor, orgActive, acceptedReq,
 				earlier.minus(Duration.ofDays(1)), 45);
 
 		Set<UUID> teams = Set.of(orgIdle.getId(), orgActive.getId(), orgMentor.getId(), orgExtraMentee.getId());
-		List<Meeting> allMeetings = List.of(heldGroup1, heldGroup2, heldLatest, scheduled, cancelled);
+		List<Meeting> allMeetings = List.of(heldGroup1, heldGroup2, heldLatest, scheduled, neverConfirmed, cancelled);
 
-		when(programReportService.requireStatisticsReader(actorId, program.getId())).thenReturn(program);
+		when(programReportService.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
 		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId()))
 				.thenReturn(List.of(acceptedMentor));
 		when(appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(
@@ -192,7 +199,7 @@ class ProgramStatisticsServiceTest {
 		when(mentorProfileRepository.findAllById(any())).thenReturn(List.of(mentorProfile));
 		when(institutionPersonRepository.findByUserIdIn(any())).thenReturn(List.of(activeDept));
 		when(mentorshipRequestRepository.findByProgramId(program.getId()))
-				.thenReturn(List.of(acceptedReq, endedReq, declinedReq, openReq, withdrawnReq));
+				.thenReturn(List.of(acceptedReq, endedReq, declinedReq, openReq, withdrawnReq, leftReq));
 		when(mentorshipRepository.findByProgramId(program.getId()))
 				.thenReturn(List.of(sameOrgMentorship, secondOrgMentorship));
 		when(programReportService.teamsOf(program)).thenReturn(teams);
@@ -205,9 +212,9 @@ class ProgramStatisticsServiceTest {
 		assertThat(response.summary().totalParticipants()).isEqualTo(3);
 		assertThat(response.summary().studentCount()).isEqualTo(2);
 		assertThat(response.summary().peerMentorCount()).isEqualTo(1);
-		assertThat(response.summary().requestsSent()).isEqualTo(5);
+		assertThat(response.summary().requestsSent()).isEqualTo(6);
 		assertThat(response.summary().requestsAccepted()).isEqualTo(2);
-		assertThat(response.summary().requestsDeclined()).isEqualTo(1);
+		assertThat(response.summary().requestsDeclined()).isEqualTo(2);
 		assertThat(response.summary().requestsOpen()).isEqualTo(1);
 		assertThat(response.summary().sessionsScheduled()).isEqualTo(1);
 		assertThat(response.summary().sessionsHeld()).isEqualTo(2);
@@ -299,7 +306,7 @@ class ProgramStatisticsServiceTest {
 		newerDept.setDepartmentName("New Dept");
 		newerDept.setSyncedAt(NOW);
 
-		when(programReportService.requireStatisticsReader(actorId, program.getId())).thenReturn(program);
+		when(programReportService.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
 		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId()))
 				.thenReturn(List.of(acceptedExternal, acceptedPending));
 		when(appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(
@@ -334,6 +341,8 @@ class ProgramStatisticsServiceTest {
 		Instant slot1 = Instant.parse("2026-12-01T08:00:00Z");
 		Instant slot2 = Instant.parse("2026-12-02T08:00:00Z");
 		Instant slot3 = Instant.parse("2026-12-03T08:00:00Z");
+		Instant now = Instant.parse("2026-12-04T08:00:00Z");
+		Instant ahead = Instant.parse("2026-12-05T08:00:00Z");
 
 		// Mixed confirmation on same slot1: held wins, must not also count as scheduled.
 		Meeting confirmedScheduled = scheduledMeeting(mentor, orgA, null, slot1, 45);
@@ -355,12 +364,16 @@ class ProgramStatisticsServiceTest {
 		cancelledAfterConfirm.setHeldConfirmedAt(slot3.plus(Duration.ofHours(1)));
 		Meeting cancelledGroupMate = cancelledMeeting(mentor, orgB, null, slot3, 60);
 
+		// Scheduled means still to come: the one ahead counts, the one whose time passed unconfirmed does not.
+		Meeting stillToCome = scheduledMeeting(mentor, orgA, null, ahead, 30);
+		Meeting neverConfirmed = scheduledMeeting(mentor, orgA, null, slot2.plus(Duration.ofHours(3)), 30);
+
 		var result = ProgramStatisticsService.summarizeSessions(
 				List.of(confirmedScheduled, unconfirmedGroupMate, completedUnconfirmed, cancelledAfterConfirm,
-						cancelledGroupMate),
-				true);
+						cancelledGroupMate, stillToCome, neverConfirmed),
+				true, now);
 
-		assertThat(result.counts()).isEqualTo(new SessionCounts(0, 1, 2, 45));
+		assertThat(result.counts()).isEqualTo(new SessionCounts(1, 1, 2, 45));
 		assertThat(result.lastHeldAt()).isEqualTo(slot1);
 	}
 

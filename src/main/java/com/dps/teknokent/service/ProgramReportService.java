@@ -96,12 +96,12 @@ public class ProgramReportService {
 	/**
 	 * Who rated whom: every feedback, mentor's and mentees', on the meetings {@link #meetingRatings} counts, newest
 	 * meeting first. It carries names and free-text notes, so it is for the program's coordinators and admins only,
-	 * and anyone else is refused outright (403) rather than with the report's "can't change this program" 400.
+	 * and anyone else is refused outright (see {@link #requireNamedReportReader}).
 	 */
 	@Transactional(readOnly = true)
 	public PageResponse<ProgramMeetingFeedbackResponse> meetingFeedback(
 			UUID actorId, UUID programId, LocalDate from, int page, int size) {
-		Program program = requireFeedbackReader(actorId, programId);
+		Program program = requireNamedReportReader(actorId, programId);
 		int safePage = Math.clamp(page, 0, MAX_FEEDBACK_PAGE);
 		int safeSize = Math.clamp(size, 1, MAX_FEEDBACK_PAGE_SIZE);
 		List<UUID> held = heldMeetingIds(program, from);
@@ -114,12 +114,15 @@ public class ProgramReportService {
 		return PageResponse.from(rows.map(ProgramMeetingFeedbackResponse::from));
 	}
 
-	private Program requireFeedbackReader(UUID actorId, UUID programId) {
+	/**
+	 * The gate of the reports that carry people's names: {@link #peerProgram}, but anyone it turns away gets a 403
+	 * rather than the report's "can't change this program" 400.
+	 */
+	Program requireNamedReportReader(UUID actorId, UUID programId) {
 		try {
 			return peerProgram(actorId, programId);
 		} catch (InvalidRequestException refused) {
-			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-					"Only the program's coordinators and admins can read its meeting feedback.");
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programReportForbidden"));
 		}
 	}
 
@@ -361,24 +364,8 @@ public class ProgramReportService {
 	}
 
 	/** A peer-mentoring screen: a semester coordinator who does not run Akran Mentörlüğü gets a 403. */
-	Program peerProgram(UUID actorId, UUID programId) {
+	private Program peerProgram(UUID actorId, UUID programId) {
 		Program program = programService.requireManagedProgram(actorId, programId);
-		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
-		return program;
-	}
-
-	/** Same gate as {@link #peerProgram}, turning a cross-program refusal into 403 while keeping feature-off 400. */
-	Program requireStatisticsReader(UUID actorId, UUID programId) {
-		Program program;
-		try {
-			program = programService.requireManagedProgram(actorId, programId);
-		} catch (InvalidRequestException refused) {
-			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-					Texts.forRequest("error.programStatisticsForbidden"));
-		}
-		if (!program.has(ProgramFeature.PEER_MENTORING)) {
-			throw new InvalidRequestException(Texts.forRequest("error.programFeatureOff"));
-		}
 		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
 		return program;
 	}

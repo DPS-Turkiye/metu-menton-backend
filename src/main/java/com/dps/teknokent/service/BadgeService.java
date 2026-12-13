@@ -251,7 +251,7 @@ public class BadgeService {
 		Map<UUID, InstitutionPerson> records = new LinkedHashMap<>();
 		for (InstitutionPerson record : institutionPeople.findByUserIdIn(userIds)) {
 			if (record.getUser() != null) {
-				records.merge(record.getUser().getId(), record, BadgeService::newerRecord);
+				records.merge(record.getUser().getId(), record, InstitutionPerson::newer);
 			}
 		}
 		Map<UUID, MentorProfile> mentors = mentorProfiles.findAllById(userIds).stream()
@@ -274,15 +274,6 @@ public class BadgeService {
 					mentor == null ? null : mentor.getMenteeCapacity()));
 		}
 		return profiles;
-	}
-
-	/** The latest synced record; on a tie the higher id, so the same record wins on every call. */
-	private static InstitutionPerson newerRecord(InstitutionPerson a, InstitutionPerson b) {
-		int bySync = a.getSyncedAt().compareTo(b.getSyncedAt());
-		if (bySync != 0) {
-			return bySync > 0 ? a : b;
-		}
-		return a.getId().compareTo(b.getId()) >= 0 ? a : b;
 	}
 
 	/** The Prism training of each person on a program's roster who has a record of it; for staff only. */
