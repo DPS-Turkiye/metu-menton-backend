@@ -51,6 +51,7 @@ import com.dps.teknokent.repository.MentorshipRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
+import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
 
@@ -95,12 +96,12 @@ public class ProgramReportService {
 	/**
 	 * Who rated whom: every feedback, mentor's and mentees', on the meetings {@link #meetingRatings} counts, newest
 	 * meeting first. It carries names and free-text notes, so it is for the program's coordinators and admins only,
-	 * and anyone else is refused outright (403) rather than with the report's "can't change this program" 400.
+	 * and anyone else is refused outright (see {@link #requireNamedReportReader}).
 	 */
 	@Transactional(readOnly = true)
 	public PageResponse<ProgramMeetingFeedbackResponse> meetingFeedback(
 			UUID actorId, UUID programId, LocalDate from, int page, int size) {
-		Program program = requireFeedbackReader(actorId, programId);
+		Program program = requireNamedReportReader(actorId, programId);
 		int safePage = Math.clamp(page, 0, MAX_FEEDBACK_PAGE);
 		int safeSize = Math.clamp(size, 1, MAX_FEEDBACK_PAGE_SIZE);
 		List<UUID> held = heldMeetingIds(program, from);
@@ -113,12 +114,15 @@ public class ProgramReportService {
 		return PageResponse.from(rows.map(ProgramMeetingFeedbackResponse::from));
 	}
 
-	private Program requireFeedbackReader(UUID actorId, UUID programId) {
+	/**
+	 * The gate of the reports that carry people's names: {@link #peerProgram}, but anyone it turns away gets a 403
+	 * rather than the report's "can't change this program" 400.
+	 */
+	Program requireNamedReportReader(UUID actorId, UUID programId) {
 		try {
 			return peerProgram(actorId, programId);
 		} catch (InvalidRequestException refused) {
-			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-					"Only the program's coordinators and admins can read its meeting feedback.");
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programReportForbidden"));
 		}
 	}
 
@@ -144,7 +148,7 @@ public class ProgramReportService {
 	 * The program's teams plus the ones that made a mentorship in it and have since left: an admin moved them to
 	 * another program, or a coordinator removed them. Their meetings from this program still count here.
 	 */
-	private Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
+	Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
 		Set<UUID> all = new HashSet<>(teams);
 		mentorshipRepository.findTeamsWithMentorshipIn(List.of(program.getId()))
 				.forEach(team -> all.add(team.getOrganizationId()));
@@ -155,7 +159,7 @@ public class ProgramReportService {
 	 * Of these teams' meetings, the ones held in this program. A team can be in several programs and can change
 	 * programs, so a meeting of another program's mentorship is left out (see {@link ProgramActivity#countsIn}).
 	 */
-	private List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
+	List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
 		if (meetings.isEmpty()) {
 			return List.of();
 		}
@@ -303,7 +307,7 @@ public class ProgramReportService {
 	 * The program's startups, and the personal teams of its students: a peer-mentoring student files sessions under a
 	 * hidden team of one that never joins the program as a startup, but their sessions count with their own program.
 	 */
-	private Set<UUID> teamsOf(Program program) {
+	Set<UUID> teamsOf(Program program) {
 		Set<UUID> teams = new HashSet<>();
 		for (ProgramStartup startup : programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())) {
 			teams.add(startup.getOrganizationId());
