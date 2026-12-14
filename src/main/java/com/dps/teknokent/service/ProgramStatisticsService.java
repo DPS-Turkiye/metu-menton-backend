@@ -27,12 +27,14 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
+import com.dps.teknokent.domain.ParticipantActivityFilter;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramParticipantRole;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentorLoad;
+import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentoringActivity;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.ParticipantRow;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.RequestCounts;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.SessionCounts;
@@ -64,6 +66,7 @@ public class ProgramStatisticsService {
 
 	private static final Set<MentorshipStatus> ONGOING_MENTORSHIP = Set.of(
 			MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
+	private static final MentoringActivity NO_MENTORING = new MentoringActivity(0, 0);
 	private static final Collator TURKISH = Collator.getInstance(Locale.forLanguageTag("tr"));
 
 	private final ProgramReportService programReportService;
@@ -140,20 +143,55 @@ public class ProgramStatisticsService {
 		Map<UUID, String> departments = departmentsOf(participants.keySet(), mentorProfiles);
 		RequestActivity requests = requestActivity(program.getId(), participants.keySet());
 		List<Meeting> programMeetings = meetingsOf(program);
-		Map<UUID, List<Meeting>> meetingsByParticipant = attributeMeetings(programMeetings, participants);
+		Map<UUID, List<UUID>> membersByOrg = membersByOrg(participants);
+		Map<UUID, List<Meeting>> meetingsByParticipant = attributeMeetings(programMeetings, participants,
+				membersByOrg);
+		Map<UUID, MentoringActivity> mentoring = mentoringActivity(programMeetings, participants, membersByOrg);
 		Instant now = clock.instant();
 
 		Collator turkishOrder = (Collator) TURKISH.clone();
 		List<ParticipantRow> rows = participants.values().stream()
 				.map(person -> row(person, isPeerMentor(person, acceptedMentorIds), departments.get(person.getId()),
 						mentorProfiles.get(person.getId()), requests,
-						summarizeSessions(meetingsByParticipant.getOrDefault(person.getId(), List.of()), false, now)))
+						summarizeSessions(meetingsByParticipant.getOrDefault(person.getId(), List.of()), false, now),
+						mentoring.getOrDefault(person.getId(), NO_MENTORING)))
 				.sorted(Comparator.comparing(ParticipantRow::fullName, Comparator.nullsLast(turkishOrder))
 						.thenComparing(ParticipantRow::userId))
 				.toList();
 		return new ProgramStatisticsResponse(program.getId(),
 				summaryOf(rows, requests.total().toCounts(), summarizeSessions(programMeetings, true, now).counts()),
 				rows);
+	}
+
+	/**
+	 * {@link #statistics} narrowed to one role (all when {@code null}) and one activity filter, so a download holds the
+	 * people the coordinator is looking at. The summary stays the whole program's.
+	 */
+	@Transactional(readOnly = true)
+	public ProgramStatisticsResponse filteredStatistics(
+			UUID actorId,
+			UUID programId,
+			@Nullable ProgramParticipantRole role,
+			ParticipantActivityFilter activity) {
+		ProgramStatisticsResponse full = statistics(actorId, programId);
+		return new ProgramStatisticsResponse(full.programId(), full.summary(), full.participants().stream()
+				.filter(row -> matches(row, role, activity))
+				.toList());
+	}
+
+	/** The web app's filter pills apply the same rule (src/lib/program-statistics.ts); keep the two in step. */
+	static boolean matches(ParticipantRow row, @Nullable ProgramParticipantRole role,
+			ParticipantActivityFilter activity) {
+		if (role != null && row.role() != role) {
+			return false;
+		}
+		MentoringActivity mentoring = row.mentoring();
+		return switch (activity) {
+		case ALL -> true;
+		case NOT_TAKING -> mentoring.sessionsTaken() == 0;
+		case NOT_GIVING -> row.role() == ProgramParticipantRole.PEER_MENTOR && mentoring.sessionsGiven() == 0;
+		case NEITHER -> mentoring.sessionsTaken() == 0 && mentoring.sessionsGiven() == 0;
+		};
 	}
 
 	private Map<UUID, MentorProfile> mentorProfilesOf(Set<UUID> peerMentorIds) {
@@ -213,7 +251,8 @@ public class ProgramStatisticsService {
 			@Nullable String department,
 			@Nullable MentorProfile profile,
 			RequestActivity requests,
-			SessionAggregation sessions) {
+			SessionAggregation sessions,
+			MentoringActivity mentoring) {
 		UUID userId = person.getId();
 		RequestAccumulator sent = requests.byRequester().get(userId);
 		return new ParticipantRow(
@@ -224,6 +263,7 @@ public class ProgramStatisticsService {
 				peerMentor ? ProgramParticipantRole.PEER_MENTOR : ProgramParticipantRole.STUDENT,
 				sent == null ? new RequestCounts(0, 0, 0, 0) : sent.toCounts(),
 				sessions.counts(),
+				mentoring,
 				sessions.lastHeldAt(),
 				peerMentor ? buildMentorLoad(userId, profile, requests) : null);
 	}
@@ -311,8 +351,7 @@ public class ProgramStatisticsService {
 		return programReportService.heldHere(program, teams, everTeams, loaded);
 	}
 
-	private static Map<UUID, List<Meeting>> attributeMeetings(
-			List<Meeting> meetings, Map<UUID, AppUser> participants) {
+	private static Map<UUID, List<UUID>> membersByOrg(Map<UUID, AppUser> participants) {
 		Map<UUID, List<UUID>> usersByOrg = new HashMap<>();
 		for (AppUser person : participants.values()) {
 			if (person.getOrganization() != null) {
@@ -320,6 +359,24 @@ public class ProgramStatisticsService {
 						.add(person.getId());
 			}
 		}
+		return usersByOrg;
+	}
+
+	/** The participants on the mentee side: the requester, or the team's members for a session with no request. */
+	private static List<UUID> menteesOf(
+			Meeting meeting, Map<UUID, AppUser> participants, Map<UUID, List<UUID>> membersByOrg) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		if (request != null && request.getRequester() != null) {
+			UUID requesterId = request.getRequester().getId();
+			return participants.containsKey(requesterId) ? List.of(requesterId) : List.of();
+		}
+		return meeting.getOrganization() == null
+				? List.of()
+				: membersByOrg.getOrDefault(meeting.getOrganization().getId(), List.of());
+	}
+
+	private static Map<UUID, List<Meeting>> attributeMeetings(
+			List<Meeting> meetings, Map<UUID, AppUser> participants, Map<UUID, List<UUID>> membersByOrg) {
 		Map<UUID, Map<UUID, Meeting>> byUser = new HashMap<>();
 		for (Meeting meeting : meetings) {
 			if (meeting.getMentor() != null) {
@@ -328,20 +385,47 @@ public class ProgramStatisticsService {
 					byUser.computeIfAbsent(mentorId, id -> new LinkedHashMap<>()).put(meeting.getId(), meeting);
 				}
 			}
-			MentorshipRequest request = meeting.getMentorshipRequest();
-			if (request != null && request.getRequester() != null) {
-				UUID requesterId = request.getRequester().getId();
-				if (participants.containsKey(requesterId)) {
-					byUser.computeIfAbsent(requesterId, id -> new LinkedHashMap<>()).put(meeting.getId(), meeting);
-				}
-			} else if (meeting.getOrganization() != null) {
-				for (UUID memberId : usersByOrg.getOrDefault(meeting.getOrganization().getId(), List.of())) {
-					byUser.computeIfAbsent(memberId, id -> new LinkedHashMap<>()).put(meeting.getId(), meeting);
-				}
+			for (UUID menteeId : menteesOf(meeting, participants, membersByOrg)) {
+				byUser.computeIfAbsent(menteeId, id -> new LinkedHashMap<>()).put(meeting.getId(), meeting);
 			}
 		}
 		Map<UUID, List<Meeting>> result = new HashMap<>();
 		byUser.forEach((userId, userMeetings) -> result.put(userId, List.copyOf(userMeetings.values())));
+		return result;
+	}
+
+	/**
+	 * Each participant's booked sessions as the mentee and as the mentor, one per start time on each side. A booking
+	 * counts whether it was held, is still to come or is past and not yet marked (nobody may have marked it yet);
+	 * cancelled sessions and those marked "Gelmedi" do not.
+	 */
+	static Map<UUID, MentoringActivity> mentoringActivity(
+			List<Meeting> meetings, Map<UUID, AppUser> participants, Map<UUID, List<UUID>> membersByOrg) {
+		Map<UUID, Set<Object>> taken = new HashMap<>();
+		Map<UUID, Set<Object>> given = new HashMap<>();
+		for (Meeting meeting : meetings) {
+			if (meeting.getStatus() == MeetingStatus.CANCELLED || meeting.getNoShowAt() != null) {
+				continue;
+			}
+			Object slot = slotKey(meeting, false);
+			UUID mentorId = meeting.getMentor() == null ? null : meeting.getMentor().getId();
+			if (mentorId != null && participants.containsKey(mentorId)) {
+				given.computeIfAbsent(mentorId, id -> new HashSet<>()).add(slot);
+			}
+			for (UUID menteeId : menteesOf(meeting, participants, membersByOrg)) {
+				if (!menteeId.equals(mentorId)) {
+					taken.computeIfAbsent(menteeId, id -> new HashSet<>()).add(slot);
+				}
+			}
+		}
+		Map<UUID, MentoringActivity> result = new HashMap<>();
+		for (UUID userId : participants.keySet()) {
+			int sessionsTaken = taken.getOrDefault(userId, Set.of()).size();
+			int sessionsGiven = given.getOrDefault(userId, Set.of()).size();
+			if (sessionsTaken > 0 || sessionsGiven > 0) {
+				result.put(userId, new MentoringActivity(sessionsTaken, sessionsGiven));
+			}
+		}
 		return result;
 	}
 

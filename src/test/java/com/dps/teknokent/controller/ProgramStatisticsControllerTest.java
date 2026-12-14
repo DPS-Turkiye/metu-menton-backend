@@ -24,9 +24,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
+import com.dps.teknokent.domain.ParticipantActivityFilter;
 import com.dps.teknokent.domain.ProgramParticipantRole;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentorLoad;
+import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentoringActivity;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.ParticipantRow;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.RequestCounts;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.SessionCounts;
@@ -59,6 +61,7 @@ class ProgramStatisticsControllerTest {
 					ProgramParticipantRole.PEER_MENTOR,
 					new RequestCounts(2, 1, 0, 1),
 					new SessionCounts(1, 1, 0, 45),
+					new MentoringActivity(0, 2),
 					Instant.parse("2026-12-10T10:00:00Z"),
 					new MentorLoad(1, 3, 1, true))));
 
@@ -76,6 +79,8 @@ class ProgramStatisticsControllerTest {
 				.andExpect(jsonPath("$.summary.totalParticipants").value(1))
 				.andExpect(jsonPath("$.participants[0].fullName").value("Mentor Alpha"))
 				.andExpect(jsonPath("$.participants[0].role").value("PEER_MENTOR"))
+				.andExpect(jsonPath("$.participants[0].mentoring.sessionsTaken").value(0))
+				.andExpect(jsonPath("$.participants[0].mentoring.sessionsGiven").value(2))
 				.andExpect(jsonPath("$.participants[0].mentorLoad.activeMentees").value(1));
 		verify(programStatisticsService).statistics(ACTOR, PROGRAM);
 	}
@@ -83,7 +88,8 @@ class ProgramStatisticsControllerTest {
 	@Test
 	void exportRequiresSignInAndReturnsAttachmentWithNoSniffAndSafeHeaders() throws Exception {
 		String path = "/api/coordinator/programs/" + PROGRAM + "/statistics/export";
-		when(programStatisticsService.statistics(ACTOR, PROGRAM)).thenReturn(sample);
+		when(programStatisticsService.filteredStatistics(ACTOR, PROGRAM, null, ParticipantActivityFilter.ALL))
+				.thenReturn(sample);
 		when(programStatisticsService.today()).thenReturn(LocalDate.of(2026, 12, 11));
 
 		mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
@@ -104,5 +110,33 @@ class ProgramStatisticsControllerTest {
 								+ "filename*=UTF-8''istatistikler-2026-12-11.csv"))
 				.andExpect(header().string("X-Content-Type-Options", "nosniff"))
 				.andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store, private"));
+	}
+
+	@Test
+	void exportPassesTheRoleAndActivityFilterToTheService() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/statistics/export";
+		when(programStatisticsService.filteredStatistics(
+				ACTOR, PROGRAM, ProgramParticipantRole.PEER_MENTOR, ParticipantActivityFilter.NOT_GIVING))
+				.thenReturn(sample);
+		when(programStatisticsService.today()).thenReturn(LocalDate.of(2026, 12, 14));
+
+		mockMvc.perform(get(path)
+				.param("format", "CSV")
+				.param("role", "PEER_MENTOR")
+				.param("activity", "NOT_GIVING")
+				.with(signedInAs(ACTOR)))
+				.andExpect(status().isOk());
+
+		verify(programStatisticsService).filteredStatistics(
+				ACTOR, PROGRAM, ProgramParticipantRole.PEER_MENTOR, ParticipantActivityFilter.NOT_GIVING);
+	}
+
+	@Test
+	void exportRefusesAnUnknownActivityFilter() throws Exception {
+		mockMvc.perform(get("/api/coordinator/programs/" + PROGRAM + "/statistics/export")
+				.param("activity", "SOMETHING")
+				.with(signedInAs(ACTOR)))
+				.andExpect(status().isBadRequest());
+		verifyNoInteractions(programStatisticsService);
 	}
 }
