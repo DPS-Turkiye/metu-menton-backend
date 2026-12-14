@@ -412,6 +412,47 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void decide_acceptingAPeerRequestWhoseTimeTheStudentHasSinceBookedElsewhereIsRefused() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
+		Instant picked = MeetingSlotTimes.parseMachineSlot("2099-01-05T10:00");
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		// Another peer mentor accepted the same picked hour first.
+		when(peerBusyTimes.of(request.getMentor(), request.getRequester(), REQUEST_ID))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(picked, 45)));
+
+		assertThatThrownBy(() -> mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Talebini kabul ettim.", null)))
+				.isInstanceOf(ConflictException.class);
+		InOrder order = inOrder(mentorSlotHolds, peerBusyTimes);
+		order.verify(mentorSlotHolds).lockPair(MENTOR_ID, REQUESTER_ID);
+		order.verify(peerBusyTimes).of(request.getMentor(), request.getRequester(), REQUEST_ID);
+		verify(meetingRepository, never()).saveAndFlush(any());
+		verify(notificationService, never()).create(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void decide_acceptingAPeerRequestBooksItsTimeWhenTheStudentIsFree() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
+		Instant picked = MeetingSlotTimes.parseMachineSlot("2099-01-05T10:00");
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(peerBusyTimes.of(request.getMentor(), request.getRequester(), REQUEST_ID))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(picked.plus(Duration.ofMinutes(45)), 45)));
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+		stubResponseLookups();
+
+		mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Talebini kabul ettim.", null));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getScheduledAt()).isEqualTo(picked);
+	}
+
+	@Test
 	void decide_acceptingAFaceToFaceRequestBooksTheMentorsPlaceAndAnOnlineOneNone() {
 		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
 		request.setRequesterMessage("preferredSlots:2099-01-05T10:00");
@@ -577,6 +618,32 @@ class MentorshipRequestServiceTest {
 		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.ACCEPTED);
 		assertThat(request.getMentorMessage()).isEqualTo("Görüşme saati: 2026-09-12T15:00");
 		verify(meetingRepository).saveAndFlush(any());
+	}
+
+	@Test
+	void acceptProposedSlot_aPeerMatchRefusesATimeTheStudentIsTakenAt() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000401");
+		UUID requesterId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(requesterId, "requester@tekno.com", "Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"Roadmap help", MentorshipRequestStatus.COUNTER_PROPOSED);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		request.setMentorMessage("proposedSlots:2099-09-12T15:00");
+		Instant picked = MeetingSlotTimes.parseMachineSlot("2099-09-12T15:00");
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(peerBusyTimes.of(mentor, requester, requestId))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(picked.minus(Duration.ofMinutes(30)), 45)));
+
+		assertThatThrownBy(() -> mentorshipRequestService.acceptProposedSlot(requestId,
+				new AcceptProposedSlotRequest(requesterId, "2099-09-12T15:00")))
+				.isInstanceOf(ConflictException.class);
+		verify(mentorSlotHolds).lockPair(mentorId, requesterId);
+		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 
 	@Test

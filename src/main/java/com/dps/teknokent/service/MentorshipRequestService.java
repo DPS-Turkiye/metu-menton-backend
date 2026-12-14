@@ -290,9 +290,16 @@ public class MentorshipRequestService {
 			documentRequestService.saveTitlesOnRequest(savedRequest, mentor, decision.requestedDocuments());
 		}
 		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
-			mentorSlotHolds.lock(mentor.getId());
+			lockFor(savedRequest);
 			Instant chosen = MeetingSlotTimes.parseFromDecisionMessage(message);
-			ensureMeetingForAccepted(savedRequest, chosen != null ? chosen : firstOpenPreferredSlot(savedRequest));
+			@Nullable
+			Instant startsAt = chosen != null ? chosen : firstOpenPreferredSlot(savedRequest);
+			// The student may have been booked with another peer mentor at this time since sending; the throw rolls
+			// the acceptance back, so the request stays pending for the mentor to decline or try later.
+			if (startsAt != null && peerClash(savedRequest, startsAt)) {
+				throw new ConflictException(Texts.forRequest("error.peerAcceptClash"));
+			}
+			ensureMeetingForAccepted(savedRequest, startsAt);
 		}
 		notificationService.create(
 				request.getRequester(),
@@ -321,7 +328,7 @@ public class MentorshipRequestService {
 		if (!ProposedSlots.contains(request.getMentorMessage(), selectedSlot)) {
 			throw new InvalidRequestException("Selected slot is not among the mentor proposals");
 		}
-		mentorSlotHolds.lock(request.getMentor().getId());
+		lockFor(request);
 		Instant startsAt = MeetingSlotTimes.parseMachineSlot(selectedSlot);
 		request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Görüşme saati: " + selectedSlot);
 		MentorshipRequest savedRequest = mentorshipRequestRepository.saveAndFlush(request);
@@ -329,6 +336,9 @@ public class MentorshipRequestService {
 		// rolls the acceptance back.
 		if (startsAt != null && mentorSlotHolds.isTaken(request.getMentor().getId(), startsAt)) {
 			throw new ConflictException(Texts.forRequest("error.proposedSlotTaken"));
+		}
+		if (startsAt != null && peerClash(savedRequest, startsAt)) {
+			throw new ConflictException(Texts.forRequest("error.peerSlotClash"));
 		}
 		ensureMeetingForAccepted(savedRequest, startsAt);
 		notificationService.create(
@@ -497,12 +507,7 @@ public class MentorshipRequestService {
 		}
 
 		boolean peer = isPeer(request);
-		if (peer) {
-			// Both students, as the match's proposals take them, so neither is booked elsewhere at this time meanwhile.
-			mentorSlotHolds.lockPair(request.getMentor().getId(), request.getRequester().getId());
-		} else {
-			mentorSlotHolds.lock(request.getMentor().getId());
-		}
+		lockFor(request);
 		// Under the lock: a peer match's proposal confirmed meanwhile (it takes the same lock) has booked its session.
 		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
@@ -546,6 +551,36 @@ public class MentorshipRequestService {
 
 	private static boolean isPeer(MentorshipRequest request) {
 		return PeerTopicCategory.fromText(request.getSupportArea()) != null;
+	}
+
+	/**
+	 * A peer match takes both students' locks, as its proposals do, so neither is booked elsewhere meanwhile; any other
+	 * request takes the mentor's.
+	 */
+	private void lockFor(MentorshipRequest request) {
+		if (isPeer(request)) {
+			mentorSlotHolds.lockPair(request.getMentor().getId(), request.getRequester().getId());
+		} else {
+			mentorSlotHolds.lock(request.getMentor().getId());
+		}
+	}
+
+	/** Whether a peer match's session at this time would clash with either student's other sessions or held times. */
+	private boolean peerClash(MentorshipRequest request, Instant startsAt) {
+		if (!isPeer(request)) {
+			return false;
+		}
+		Busy time = Busy.of(startsAt, minutesAt(request, startsAt));
+		return peerBusyTimes.of(request.getMentor(), request.getRequester(), request.getId()).stream()
+				.anyMatch(taken -> taken.overlaps(time));
+	}
+
+	/** The mentor's own slot length when the time is one of their slots (a peer request's picked time). */
+	private int minutesAt(MentorshipRequest request, Instant startsAt) {
+		return mentorAvailabilitySlotRepository
+				.findFirstByMentorIdAndStartsAt(request.getMentor().getId(), startsAt)
+				.map(MentorAvailabilitySlot::getDurationMinutes)
+				.orElse(MentorSlotHolds.DEFAULT_MINUTES);
 	}
 
 	/**
@@ -686,11 +721,7 @@ public class MentorshipRequestService {
 			if (scheduledAt == null) {
 				return;
 			}
-			// The mentor's own slot length when the time is one of their slots (a peer request's picked time).
-			int minutes = mentorAvailabilitySlotRepository
-					.findFirstByMentorIdAndStartsAt(request.getMentor().getId(), scheduledAt)
-					.map(MentorAvailabilitySlot::getDurationMinutes)
-					.orElse(MentorSlotHolds.DEFAULT_MINUTES);
+			int minutes = minutesAt(request, scheduledAt);
 			meeting = meetingRepository.saveAndFlush(withPlace(Meeting.forLoggedEntry(
 					request,
 					scheduledAt,
