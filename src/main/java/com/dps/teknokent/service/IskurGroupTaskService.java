@@ -71,6 +71,8 @@ public class IskurGroupTaskService {
 
 	private static final Pattern HTTPS_LINK = Pattern.compile("^https://\\S+$");
 	private static final DateTimeFormatter DAY_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+	/** A long title is cut in the notification, so a long coordinator name cannot push the body past its column. */
+	private static final int NOTIFIED_TITLE_MAX = 100;
 	private static final String TEAM_HREF = "/student/team";
 	/** As far ahead as person tasks may be due: the trial weeks plus a margin. */
 	static final int MAX_WEEKS_AHEAD = 8;
@@ -169,7 +171,7 @@ public class IskurGroupTaskService {
 		IskurGroupTask task = requireTask(program, taskId);
 		LocalDate monday = requireOpenWeek(task.getWeekStart());
 		notifyLeaders(task, actorId, "iskurGroupTaskCancelled");
-		tasks.findByGroupTaskIdIn(List.of(task.getId())).forEach(personTask -> personTask.setGroupTaskId(null));
+		tasks.unlinkGroupTask(task.getId());
 		completions.deleteAll(completions.findByGroupTaskIdIn(List.of(task.getId())));
 		groupTasks.delete(task);
 		groupTasks.flush();
@@ -466,11 +468,16 @@ public class IskurGroupTaskService {
 
 	/**
 	 * A leader works on this week's tasks, and on last week's until it is a week behind them: a task finished on Friday
-	 * may be marked on Monday. Anything older is the record the coordinator reads.
+	 * may be marked on Monday. Anything older is the record the coordinator reads. A week set ahead waits until it
+	 * starts; leaders see it, but split it and mark it done only then.
 	 */
 	static void requireLeaderWeek(LocalDate weekStart, LocalDate today) {
-		if (weekStart.isBefore(mondayOf(today).minusWeeks(1))) {
+		LocalDate thisWeek = mondayOf(today);
+		if (weekStart.isBefore(thisWeek.minusWeeks(1))) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskPastWeek"));
+		}
+		if (weekStart.isAfter(thisWeek)) {
+			throw new InvalidRequestException(Texts.forRequest("error.iskurGroupTaskNotStarted"));
 		}
 	}
 
@@ -551,7 +558,8 @@ public class IskurGroupTaskService {
 		users.findAllById(leaders)
 				.forEach(reader -> notifications.create(reader, NotificationCategory.TASK_ASSIGNED,
 						Texts.get(reader, "notification." + key + ".title"),
-						Texts.get(reader, "notification." + key + ".body", coordinatorName, task.getTitle(), week),
+						Texts.get(reader, "notification." + key + ".body", coordinatorName,
+								TextUtils.clip(task.getTitle(), NOTIFIED_TITLE_MAX), week),
 						TEAM_HREF));
 	}
 
