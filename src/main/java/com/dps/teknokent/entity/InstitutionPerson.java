@@ -101,6 +101,15 @@ public class InstitutionPerson {
 		this.persistentId = persistentId;
 	}
 
+	/** The later synced of two records; on a tie the higher id, so the same record wins on every call. */
+	public static InstitutionPerson newer(InstitutionPerson a, InstitutionPerson b) {
+		int bySync = a.getSyncedAt().compareTo(b.getSyncedAt());
+		if (bySync != 0) {
+			return bySync > 0 ? a : b;
+		}
+		return a.getId().compareTo(b.getId()) >= 0 ? a : b;
+	}
+
 	public Set<IdentityKind> kinds() {
 		Set<IdentityKind> kinds = EnumSet.noneOf(IdentityKind.class);
 		if (student) {

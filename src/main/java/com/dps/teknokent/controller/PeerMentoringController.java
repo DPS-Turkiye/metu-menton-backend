@@ -21,6 +21,7 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
 import com.dps.teknokent.dto.requests.PeerCancellationRequest;
 import com.dps.teknokent.dto.requests.PeerRecordingConsentRequest;
+import com.dps.teknokent.dto.requests.PeerSessionCancellationRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorIntakeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileDraftRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
@@ -141,15 +142,15 @@ public class PeerMentoringController {
 				request == null ? null : request.reason());
 	}
 
-	/** Either student cancels one session of theirs before it starts; the mentoring goes on. */
+	/** Either student cancels one session of theirs before it starts, with a reason category; the mentoring goes on. */
 	@PostMapping("/appointments/{meetingId}/cancellation")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void cancelSession(
 			@PathVariable UUID meetingId,
-			@Valid @RequestBody(required = false) @Nullable PeerCancellationRequest request,
+			@Valid @RequestBody PeerSessionCancellationRequest request,
 			@RequestParam(required = false) UUID actorId) {
-		peerCancellationService.cancelSession(CurrentActor.resolve(actorId), meetingId,
-				request == null ? null : request.reason());
+		peerCancellationService.cancelSession(CurrentActor.resolve(actorId), meetingId, request.category(),
+				request.note());
 	}
 
 	/** The caller's consent to record a session of theirs; the bot is sent only when both people have agreed. */

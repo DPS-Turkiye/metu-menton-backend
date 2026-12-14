@@ -116,6 +116,9 @@ class MentorshipRequestServiceTest {
 	private MailService mailService;
 
 	@Mock
+	private MessageMailService messageMailService;
+
+	@Mock
 	private DocumentRequestService documentRequestService;
 
 	@Mock
@@ -637,6 +640,35 @@ class MentorshipRequestServiceTest {
 				eq("Startup'tan yeni mesaj"),
 				eq("Ayşe Demir yeni bir mesaj gönderdi."),
 				eq("/mentor-dashboard"));
+		verify(messageMailService).sendNewMessage(mentor, "Ayşe Demir", "/mentor-dashboard");
+	}
+
+	@Test
+	void reply_mailsPeerMentorWithPeerHrefAndSkipsDuplicateUnreadBatch() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000409");
+		UUID requesterId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+		AppUser requester = user(requesterId, "requester@tekno.com", "Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(UUID.fromString("00000000-0000-0000-0000-000000000201"), "mentor@tekno.com",
+				"Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.ACCEPTED);
+		request.setSupportArea("CAREER_INTERNSHIP");
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
+				.thenReturn(List.of());
+		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
+		when(mentorshipRequestMessageRepository.existsByRequestIdAndAuthorIdAndCreatedAtAfter(
+				eq(requestId), eq(requesterId), any())).thenReturn(false, true);
+
+		mentorshipRequestService.reply(requestId, new ReplyToMentorshipRequest(requesterId, "İlk mesaj"));
+		mentorshipRequestService.reply(requestId, new ReplyToMentorshipRequest(requesterId, "İkinci mesaj"));
+
+		verify(messageMailService, times(1)).sendNewMessage(mentor, "Ayşe Demir",
+				"/student/peer-mentoring?as=MENTOR");
 	}
 
 	@Test
@@ -701,6 +733,91 @@ class MentorshipRequestServiceTest {
 				eq("Mentorunuzdan yeni mesaj"),
 				eq("Dr. Kemal Arslan yeni bir mesaj gönderdi."),
 				eq("/mentor-request/status?request=" + requestId));
+		verify(messageMailService).sendNewMessage(requester, "Dr. Kemal Arslan",
+				"/mentor-request/status?request=" + requestId);
+	}
+
+	@Test
+	void postMentorMessage_mailsPeerMenteeWithPeerHrefAndSkipsDuplicateUnreadBatch() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000410");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(UUID.fromString("00000000-0000-0000-0000-000000000101"), "requester@tekno.com",
+				"Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.ACCEPTED);
+		request.setSupportArea("CAREER_INTERNSHIP");
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
+				.thenReturn(List.of());
+		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
+		when(mentorshipRequestMessageRepository.findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(
+				eq(requestId), eq(mentorId), eq(MentorshipRequestMessageType.MENTOR_MESSAGE), any()))
+				.thenReturn(List.of())
+				.thenReturn(List.of(MentorshipRequestMessage.create(request, mentor,
+						MentorshipRequestMessageType.MENTOR_MESSAGE, "Merhaba")));
+
+		mentorshipRequestService.postMentorMessage(requestId, new PostMentorMessageRequest(mentorId, "Merhaba"));
+		mentorshipRequestService.postMentorMessage(requestId, new PostMentorMessageRequest(mentorId, "Tekrar merhaba"));
+
+		verify(messageMailService, times(1)).sendNewMessage(requester, "Dr. Kemal Arslan",
+				"/student/peer-mentoring?tab=mine");
+	}
+
+	@Test
+	void postMentorMessage_mailsTheMenteeAfterACounterProposalThatSentNoMail() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000411");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(UUID.fromString("00000000-0000-0000-0000-000000000101"), "requester@tekno.com",
+				"Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.COUNTER_PROPOSED);
+		request.setSupportArea("CAREER_INTERNSHIP");
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
+				.thenReturn(List.of());
+		when(recommendationRunRepository.findByRequestId(requestId)).thenReturn(Optional.empty());
+		// decide() stores the counter-proposal as a MENTOR_MESSAGE and mails nobody.
+		when(mentorshipRequestMessageRepository.findByRequestIdAndAuthorIdAndMessageTypeAndCreatedAtAfter(
+				eq(requestId), eq(mentorId), eq(MentorshipRequestMessageType.MENTOR_MESSAGE), any()))
+				.thenReturn(List.of(MentorshipRequestMessage.create(request, mentor,
+						MentorshipRequestMessageType.MENTOR_MESSAGE,
+						"Şu saatler uygun\nproposedSlots:2027-01-12T10:00,2027-01-13T14:00")));
+
+		mentorshipRequestService.postMentorMessage(requestId,
+				new PostMentorMessageRequest(mentorId, "Önerdiğim saatlere bakabilir misin?"));
+
+		verify(messageMailService).sendNewMessage(requester, "Dr. Kemal Arslan",
+				"/student/peer-mentoring?tab=mine");
+	}
+
+	@Test
+	void postMentorMessage_rejectsProposedTimesSoTheyCannotBypassTheMailLimit() {
+		UUID requestId = UUID.fromString("00000000-0000-0000-0000-000000000412");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000201");
+		AppUser requester = user(UUID.fromString("00000000-0000-0000-0000-000000000101"), "requester@tekno.com",
+				"Ayşe Demir", UserRole.MENTEE);
+		AppUser mentor = user(mentorId, "mentor@tekno.com", "Dr. Kemal Arslan", UserRole.MENTOR);
+		Organization organization = organization(UUID.fromString("00000000-0000-0000-0000-000000000301"),
+				"Teknokent");
+		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
+				"CV desteği", MentorshipRequestStatus.ACCEPTED);
+
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+
+		assertThatThrownBy(() -> mentorshipRequestService.postMentorMessage(requestId,
+				new PostMentorMessageRequest(mentorId, "Merhaba\n  proposedSlots:2027-01-12T10:00")))
+				.isInstanceOf(InvalidRequestException.class);
+
+		verify(mentorshipRequestMessageRepository, never()).saveAndFlush(any());
+		verify(messageMailService, never()).sendNewMessage(any(), any(), any());
 	}
 
 	@Test

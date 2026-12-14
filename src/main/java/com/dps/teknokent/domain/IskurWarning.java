@@ -8,6 +8,8 @@ public enum IskurWarning {
 	SUBGROUP_SIZE,
 	/** The team has no leader yet. */
 	NO_LEADER,
+	/** The team has more than the planned two leaders. */
+	EXTRA_LEADER,
 	/** A leader works fewer than two days a week, the minimum the leadership application asks for. */
 	LEADER_FEW_DAYS,
 	/** A member is in no leader's sub-group. */

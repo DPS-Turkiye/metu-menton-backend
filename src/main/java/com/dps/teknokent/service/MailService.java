@@ -3,6 +3,7 @@ package com.dps.teknokent.service;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,6 +18,8 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @Service
 public class MailService {
+
+	private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\s\\p{Cntrl}]+");
 
 	private final MailTransport transport;
 	private final String fromAddress;
@@ -98,6 +101,7 @@ public class MailService {
 			log.info("Email to a skipped domain ({}) not sent", EmailDomains.domainOf(to));
 			return true;
 		}
-		return transport.send(fromAddress, to, subject, body);
+		String safeSubject = CONTROL_OR_SPACE.matcher(subject).replaceAll(" ").trim();
+		return transport.send(fromAddress, to, safeSubject, body);
 	}
 }

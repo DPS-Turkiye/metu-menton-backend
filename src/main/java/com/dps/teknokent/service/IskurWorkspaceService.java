@@ -66,9 +66,10 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class IskurWorkspaceService {
 
-	/** The org chart's team: two leaders and seven members. */
+	/** The org chart's team: two leaders and seven members (up to three leaders allowed with a warning). */
 	static final int TEAM_SIZE = 9;
-	static final int MAX_LEADERS = 2;
+	static final int PLANNED_LEADERS = 2;
+	static final int MAX_LEADERS = 3;
 	static final int SUBGROUP_MAX = 4;
 	/** The leadership application asks for at least two work days (onboarding 02). */
 	static final int LEADER_MIN_DAYS = 2;
@@ -199,7 +200,7 @@ public class IskurWorkspaceService {
 	}
 
 	/**
-	 * Places an intern, or changes where they are. A team has at most two leaders; a member's leader must lead the
+	 * Places an intern, or changes where they are. A team has at most three leaders; a member's leader must lead the
 	 * same team. A leader who stops leading this team leaves their sub-group without a leader, for the coordinator to
 	 * re-assign. Moving a final placement keeps it final.
 	 */
@@ -301,7 +302,7 @@ public class IskurWorkspaceService {
 	}
 
 	/**
-	 * A program the caller may change, locked for the rest of the transaction: the two-leader cap, the sub-groups and
+	 * A program the caller may change, locked for the rest of the transaction: the leader cap, the sub-groups and
 	 * "delete only when empty" are read-then-write rules, so two coordinators' changes must not interleave.
 	 */
 	Program requireEditable(UUID actorId, UUID programId) {
@@ -339,7 +340,7 @@ public class IskurWorkspaceService {
 		return coordinatorId;
 	}
 
-	/** A leader has no leader and the team keeps at most two; a member's leader leads the same team. */
+	/** A leader has no leader and the team keeps at most three; a member's leader leads the same team. */
 	private static @Nullable UUID requireLeader(IskurPlacementRequest request, List<IskurPlacement> teammates) {
 		UUID leaderId = request.leaderId();
 		if (request.role() == IskurTeamRole.LEADER) {
@@ -523,6 +524,8 @@ public class IskurWorkspaceService {
 		}
 		if (leaders.isEmpty()) {
 			warnings.add(IskurWarning.NO_LEADER);
+		} else if (leaders.size() > PLANNED_LEADERS) {
+			warnings.add(IskurWarning.EXTRA_LEADER);
 		}
 		if (subgroupTooBig) {
 			warnings.add(IskurWarning.SUBGROUP_SIZE);

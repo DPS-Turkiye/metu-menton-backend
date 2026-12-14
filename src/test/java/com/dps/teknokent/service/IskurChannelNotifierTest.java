@@ -67,6 +67,7 @@ class IskurChannelNotifierTest {
 	private final ProgramCoordinatorRepository programCoordinators = mock(ProgramCoordinatorRepository.class);
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final NotificationService notifications = mock(NotificationService.class);
+	private final MessageMailService messageMailService = mock(MessageMailService.class);
 	private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
 
 	private final UUID programId = UUID.randomUUID();
@@ -100,6 +101,8 @@ class IskurChannelNotifierTest {
 				eq("Yeni mesaj · Medya"), eq("Burak Tan yazdı."), eq("/student/messages?channel=" + team.getId()));
 		assertThat(recipients.getAllValues()).extracting(AppUser::getFullName)
 				.containsExactlyInAnyOrder("Ayşe Yıldız", "Ceren Su");
+		verify(messageMailService).sendNewMessage(ayse, "Burak Tan", "/student/messages?channel=" + team.getId());
+		verify(messageMailService).sendNewMessage(ceren, "Burak Tan", "/student/messages?channel=" + team.getId());
 		@SuppressWarnings("unchecked") // Mockito captors of a generic argument
 		ArgumentCaptor<List<IskurChannelRead>> saved = ArgumentCaptor.forClass(List.class);
 		verify(reads).saveAll(saved.capture());
@@ -113,6 +116,7 @@ class IskurChannelNotifierTest {
 		notifier(Instant.parse("2026-11-19T04:59:00Z")).messagePosted(posted(team, false));
 
 		verify(notifications, never()).create(any(), any(), anyString(), anyString(), anyString());
+		verify(messageMailService, never()).sendNewMessage(any(), any(), anyString());
 	}
 
 	@Test
@@ -130,6 +134,21 @@ class IskurChannelNotifierTest {
 
 		verify(notifications).create(ayse, NotificationCategory.MESSAGE, "Önemli duyuru", "İş sağlığı eğitimi",
 				"/student/messages?channel=" + announcements.getId());
+		// The bell ignores quiet hours for an important post; the e-mail does not.
+		verify(messageMailService, never()).sendNewMessage(any(), any(), anyString());
+	}
+
+	@Test
+	void anImportantPostMailsDuringTheWorkingDayButNotWhoMutedTheKind() {
+		when(mutes.findByProgramIdAndKind(programId, IskurChannelKind.TEAM))
+				.thenReturn(List.of(new IskurChannelMute(programId, ceren.getId(), IskurChannelKind.TEAM)));
+
+		notifier(THURSDAY_MORNING.plusSeconds(5)).messagePosted(posted(team, true));
+
+		verify(notifications, times(2)).create(any(), eq(NotificationCategory.MESSAGE), eq("Önemli duyuru"),
+				anyString(), eq("/student/messages?channel=" + team.getId()));
+		verify(messageMailService).sendNewMessage(ayse, "Burak Tan", "/student/messages?channel=" + team.getId());
+		verify(messageMailService, never()).sendNewMessage(eq(ceren), any(), anyString());
 	}
 
 	@Test
@@ -144,6 +163,7 @@ class IskurChannelNotifierTest {
 		notifier(THURSDAY_MORNING).messagePosted(posted(team, false));
 
 		verify(notifications, never()).create(any(), any(), anyString(), anyString(), anyString());
+		verify(messageMailService, never()).sendNewMessage(any(), any(), anyString());
 	}
 
 	@Test
@@ -214,6 +234,7 @@ class IskurChannelNotifierTest {
 	void aMessageThatIsGoneNotifiesNobody() {
 		notifier(THURSDAY_MORNING).messagePosted(UUID.randomUUID());
 		verify(notifications, never()).create(any(), any(), anyString(), anyString(), anyString());
+		verify(messageMailService, never()).sendNewMessage(any(), any(), anyString());
 	}
 
 	@Test
@@ -227,8 +248,8 @@ class IskurChannelNotifierTest {
 
 	private IskurChannelNotifier notifier(Instant now) {
 		return new IskurChannelNotifier(new IskurChannelNotifier.Repositories(messages, channels, members, reads,
-				mutes, units, teams, programs, programCoordinators, users), notifications, transactions,
-				Clock.fixed(now, ZoneOffset.UTC));
+				mutes, units, teams, programs, programCoordinators, users), notifications, messageMailService,
+				transactions, Clock.fixed(now, ZoneOffset.UTC));
 	}
 
 	private final List<IskurMessage> posted = new ArrayList<>();

@@ -63,6 +63,7 @@ public class CoordinatorConversationService {
 	private final OrganizationRepository organizationRepository;
 	private final AppUserRepository appUserRepository;
 	private final NotificationService notificationService;
+	private final MessageMailService messageMailService;
 	private final ProgramFeatureAccess featureAccess;
 
 	enum Side {
@@ -154,6 +155,10 @@ public class CoordinatorConversationService {
 		CoordinatorConversation conversation = requireConversation(conversationId);
 		Side side = requireSide(actor, conversation);
 		Instant now = Instant.now();
+		Instant recipientReadAt = side == Side.COUNTERPART ? conversation.getCoordinatorReadAt()
+				: conversation.getCounterpartReadAt();
+		boolean shouldMail = !messageRepository.existsByConversationIdAndSenderIdIsNotNullAndCreatedAtAfter(
+				conversationId, MessageMailService.unreadCutoff(recipientReadAt, now));
 		String body = request.body().trim();
 		CoordinatorMessage message = new CoordinatorMessage();
 		message.setId(UUID.randomUUID());
@@ -165,40 +170,57 @@ public class CoordinatorConversationService {
 		conversation.setLastMessageAt(now);
 		conversation.setLastMessagePreview(body.length() > PREVIEW_LENGTH ? body.substring(0, PREVIEW_LENGTH) : body);
 		markRead(conversation, side, now);
-		notifyOtherSide(conversation, side, actor);
+		notifyOtherSide(conversation, side, actor, shouldMail);
 		return toMessage(message, actor, actor.getId());
 	}
 
-	private void notifyOtherSide(CoordinatorConversation conversation, Side senderSide, AppUser sender) {
+	private void notifyOtherSide(CoordinatorConversation conversation, Side senderSide, AppUser sender,
+			boolean shouldMail) {
 		if (senderSide == Side.COUNTERPART) {
+			String path = "/coordinator/messages?conversation=" + conversation.getId();
 			programRepository.findById(conversation.getProgramId())
 					.map(program -> ProgramCoordination.runners(program, programCoordinatorRepository,
 							appUserRepository))
 					.orElse(List.of())
-					.forEach(coordinator -> notificationService.create(
-							coordinator,
-							NotificationCategory.MESSAGE,
-							Texts.get(coordinator, "notification.newMessage.title"),
-							Texts.get(coordinator, "notification.newMessage.body", sender.getFullName()),
-							"/coordinator/messages?conversation=" + conversation.getId()));
+					.forEach(coordinator -> {
+						notificationService.create(
+								coordinator,
+								NotificationCategory.MESSAGE,
+								Texts.get(coordinator, "notification.newMessage.title"),
+								Texts.get(coordinator, "notification.newMessage.body", sender.getFullName()),
+								path);
+						if (shouldMail && !coordinator.getId().equals(sender.getId())) {
+							messageMailService.sendNewMessage(coordinator, sender.getFullName(), path);
+						}
+					});
 			return;
 		}
 		String thread = "?conversation=" + conversation.getId();
 		if (conversation.getMentorId() != null) {
+			String path = "/mentor-dashboard/messages" + thread;
 			appUserRepository.findById(conversation.getMentorId())
-					.ifPresent(mentor -> notificationService.create(
-							mentor, NotificationCategory.MESSAGE,
-							Texts.get(mentor, "notification.coordinatorMessage.title"),
-							Texts.get(mentor, "notification.coordinatorMessage.body", sender.getFullName()),
-							"/mentor-dashboard/messages" + thread));
+					.ifPresent(mentor -> {
+						notificationService.create(
+								mentor, NotificationCategory.MESSAGE,
+								Texts.get(mentor, "notification.coordinatorMessage.title"),
+								Texts.get(mentor, "notification.coordinatorMessage.body", sender.getFullName()),
+								path);
+						if (shouldMail && !mentor.getId().equals(sender.getId())) {
+							messageMailService.sendNewMessage(mentor, sender.getFullName(), path);
+						}
+					});
 			return;
 		}
+		String path = "/messages" + thread;
 		for (AppUser member : appUserRepository
 				.findByOrganizationIdOrderByFullNameAsc(conversation.getOrganizationId())) {
 			notificationService.create(member, NotificationCategory.MESSAGE,
 					Texts.get(member, "notification.coordinatorMessage.title"),
 					Texts.get(member, "notification.coordinatorMessage.body", sender.getFullName()),
-					"/messages" + thread);
+					path);
+			if (shouldMail && !member.getId().equals(sender.getId())) {
+				messageMailService.sendNewMessage(member, sender.getFullName(), path);
+			}
 		}
 	}
 

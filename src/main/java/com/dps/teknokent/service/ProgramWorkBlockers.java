@@ -84,7 +84,7 @@ public class ProgramWorkBlockers {
 			add(blockers, ProgramBlockerKind.UNSENT_REPORT, ProgramFeature.PEER_MENTORING,
 					dailyReports.countByProgramIdAndStatusIn(program.getId(), UNSENT_REPORTS)
 							+ weeklyReports.countByProgramIdAndStatusIn(program.getId(), UNSENT_REPORTS)
-							+ meetingReports.countByProgramIdAndStatusIn(program.getId(), UNSENT_REPORTS));
+							+ meetingReports.countUnsentByProgramId(program.getId(), UNSENT_REPORTS));
 		}
 		if (switchedOff.contains(ProgramFeature.ISKUR)) {
 			add(blockers, ProgramBlockerKind.ISKUR_PLACEMENT, ProgramFeature.ISKUR,
@@ -120,7 +120,7 @@ public class ProgramWorkBlockers {
 		add(blockers, ProgramBlockerKind.UNSENT_REPORT, ProgramFeature.PEER_MENTORING,
 				dailyReports.countByProgramIdAndMentorIdAndStatusIn(programId, personId, UNSENT_REPORTS)
 						+ weeklyReports.countByProgramIdAndMentorIdAndStatusIn(programId, personId, UNSENT_REPORTS)
-						+ meetingReports.countByProgramIdAndMentorIdAndStatusIn(programId, personId, UNSENT_REPORTS));
+						+ meetingReports.countUnsentByProgramIdAndMentorId(programId, personId, UNSENT_REPORTS));
 		add(blockers, ProgramBlockerKind.ISKUR_PLACEMENT, ProgramFeature.ISKUR,
 				placements.findByProgramIdAndUserId(programId, personId).isPresent() ? 1 : 0);
 		if (program.has(ProgramFeature.OFFICE_HOURS)) {

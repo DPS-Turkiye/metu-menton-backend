@@ -33,6 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.dps.teknokent.config.SecurityConfig;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerExperienceKind;
+import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PeerTopicLevel;
 import com.dps.teknokent.dto.requests.PeerMentorProfileDraft;
@@ -156,10 +157,28 @@ class PeerMentoringControllerTest {
 
 		mockMvc.perform(post(path)).andExpect(status().isUnauthorized());
 		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
-				.content("{\"reason\":\"Sınavım var\"}")).andExpect(status().isNoContent());
-		mockMvc.perform(post(path).with(signedInAs(ACTOR))).andExpect(status().isNoContent());
-		verify(peerCancellationService).cancelSession(ACTOR, meeting, "Sınavım var");
-		verify(peerCancellationService).cancelSession(ACTOR, meeting, null);
+				.content("{\"category\":\"EXAM_OR_CLASS\",\"note\":\"Sınavım var\"}"))
+				.andExpect(status().isNoContent());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"category\":\"PERSONAL\"}")).andExpect(status().isNoContent());
+		verify(peerCancellationService).cancelSession(ACTOR, meeting, PeerSessionCancelCategory.EXAM_OR_CLASS,
+				"Sınavım var");
+		verify(peerCancellationService).cancelSession(ACTOR, meeting, PeerSessionCancelCategory.PERSONAL, null);
+	}
+
+	@Test
+	void aSessionCancelNeedsAKnownReasonCategoryAndAShortNote() throws Exception {
+		String path = "/api/peer-mentoring/appointments/00000000-0000-0000-0000-0000000000f2/cancellation";
+
+		mockMvc.perform(post(path).with(signedInAs(ACTOR))).andExpect(status().isBadRequest());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"note\":\"Sınavım var\"}")).andExpect(status().isBadRequest());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"category\":\"HEALTH\"}")).andExpect(status().isBadRequest());
+		mockMvc.perform(post(path).with(signedInAs(ACTOR)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"category\":\"OTHER\",\"note\":\"" + "x".repeat(501) + "\"}"))
+				.andExpect(status().isBadRequest());
+		verifyNoInteractions(peerCancellationService);
 	}
 
 	@Test

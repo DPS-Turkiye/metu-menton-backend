@@ -28,6 +28,15 @@ class MeetingFeedbackAnswersTest {
 	}
 
 	@Test
+	void readsThePeerSessionFormsBenefitsAsBenefitsNotAsANote() {
+		var split = MeetingFeedbackAnswers.split(List.of("Ne yapacağım netleşti", "Motivasyonum arttı",
+				"Kaynak ya da bağlantı önerisi aldım", "Yeni bir bakış açısı kazandım"), MeetingFeedbackSide.MENTEE);
+
+		assertThat(split.qualities()).hasSize(4);
+		assertThat(split.note()).isNull();
+	}
+
+	@Test
 	void hasNoNoteWhenOnlyFixedQualitiesWereChosen() {
 		var split = MeetingFeedbackAnswers.split(List.of("Saygılı", "Odaklı"), MeetingFeedbackSide.MENTOR);
 

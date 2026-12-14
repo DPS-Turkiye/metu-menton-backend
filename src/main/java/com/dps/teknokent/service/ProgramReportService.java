@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -26,10 +27,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
+import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingRatingsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
@@ -37,6 +40,7 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.exception.InvalidRequestException;
@@ -47,6 +51,7 @@ import com.dps.teknokent.repository.MentorshipRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
+import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
 
@@ -91,12 +96,12 @@ public class ProgramReportService {
 	/**
 	 * Who rated whom: every feedback, mentor's and mentees', on the meetings {@link #meetingRatings} counts, newest
 	 * meeting first. It carries names and free-text notes, so it is for the program's coordinators and admins only,
-	 * and anyone else is refused outright (403) rather than with the report's "can't change this program" 400.
+	 * and anyone else is refused outright (see {@link #requireNamedReportReader}).
 	 */
 	@Transactional(readOnly = true)
 	public PageResponse<ProgramMeetingFeedbackResponse> meetingFeedback(
 			UUID actorId, UUID programId, LocalDate from, int page, int size) {
-		Program program = requireFeedbackReader(actorId, programId);
+		Program program = requireNamedReportReader(actorId, programId);
 		int safePage = Math.clamp(page, 0, MAX_FEEDBACK_PAGE);
 		int safeSize = Math.clamp(size, 1, MAX_FEEDBACK_PAGE_SIZE);
 		List<UUID> held = heldMeetingIds(program, from);
@@ -109,12 +114,15 @@ public class ProgramReportService {
 		return PageResponse.from(rows.map(ProgramMeetingFeedbackResponse::from));
 	}
 
-	private Program requireFeedbackReader(UUID actorId, UUID programId) {
+	/**
+	 * The gate of the reports that carry people's names: {@link #peerProgram}, but anyone it turns away gets a 403
+	 * rather than the report's "can't change this program" 400.
+	 */
+	Program requireNamedReportReader(UUID actorId, UUID programId) {
 		try {
 			return peerProgram(actorId, programId);
 		} catch (InvalidRequestException refused) {
-			throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-					"Only the program's coordinators and admins can read its meeting feedback.");
+			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programReportForbidden"));
 		}
 	}
 
@@ -128,7 +136,8 @@ public class ProgramReportService {
 		Instant since = from == null ? Instant.EPOCH : from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
 		Instant now = Instant.now();
 		List<Meeting> started = meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(everTeams).stream()
-				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED
+				// A no-show did not take place: it is neither rated nor counted, as in the program's session list.
+				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED && meeting.getNoShowAt() == null
 						&& meeting.getScheduledAt() != null
 						&& !meeting.getScheduledAt().isBefore(since)
 						&& !meeting.getScheduledAt().isAfter(now))
@@ -140,7 +149,7 @@ public class ProgramReportService {
 	 * The program's teams plus the ones that made a mentorship in it and have since left: an admin moved them to
 	 * another program, or a coordinator removed them. Their meetings from this program still count here.
 	 */
-	private Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
+	Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
 		Set<UUID> all = new HashSet<>(teams);
 		mentorshipRepository.findTeamsWithMentorshipIn(List.of(program.getId()))
 				.forEach(team -> all.add(team.getOrganizationId()));
@@ -151,7 +160,7 @@ public class ProgramReportService {
 	 * Of these teams' meetings, the ones held in this program. A team can be in several programs and can change
 	 * programs, so a meeting of another program's mentorship is left out (see {@link ProgramActivity#countsIn}).
 	 */
-	private List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
+	List<Meeting> heldHere(Program program, Set<UUID> teams, Set<UUID> everTeams, List<Meeting> meetings) {
 		if (meetings.isEmpty()) {
 			return List.of();
 		}
@@ -168,12 +177,8 @@ public class ProgramReportService {
 	@Transactional(readOnly = true)
 	public ProgramSessionsResponse sessions(UUID actorId, UUID programId, LocalDate from, LocalDate to) {
 		Program program = peerProgram(actorId, programId);
-		LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
-		LocalDate first = from != null ? from : today.withDayOfMonth(1);
-		LocalDate last = to != null ? to : today.with(TemporalAdjusters.lastDayOfMonth());
-		if (last.isBefore(first)) {
-			throw new InvalidRequestException("The report cannot end before it starts.");
-		}
+		LocalDate first = firstDay(from);
+		LocalDate last = lastDay(first, to);
 		Set<UUID> teams = teamsOf(program);
 		Set<UUID> everTeams = withFormerTeams(program, teams);
 		List<Meeting> held = everTeams.isEmpty()
@@ -206,6 +211,68 @@ public class ProgramReportService {
 						meeting -> meeting.getOrganization().getId(),
 						meeting -> meeting.getOrganization().getName(),
 						meeting -> teamEmails.get(meeting.getOrganization().getId())));
+	}
+
+	/**
+	 * The program's peer sessions that were called off and were to start between {@code from} and {@code to}: inclusive
+	 * days in the app's time zone, the current month when left out. Other mentors' meetings are left out, as they are
+	 * cancelled without a reason or a late flag. For the program's coordinators and admins only, as the canceller's
+	 * note is among them.
+	 */
+	@Transactional(readOnly = true)
+	public ProgramCancelledSessionsResponse cancelledSessions(UUID actorId, UUID programId, LocalDate from,
+			LocalDate to) {
+		Program program = peerProgram(actorId, programId);
+		LocalDate first = firstDay(from);
+		LocalDate last = lastDay(first, to);
+		Set<UUID> teams = teamsOf(program);
+		Set<UUID> everTeams = withFormerTeams(program, teams);
+		List<Meeting> cancelled = everTeams.isEmpty()
+				? List.of()
+				: heldHere(program, teams, everTeams, meetingRepository
+						.findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+								everTeams,
+								MeetingStatus.CANCELLED,
+								first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
+								last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()));
+		return new ProgramCancelledSessionsResponse(program.getId(), first, last,
+				cancelled.stream()
+						.filter(ProgramReportService::isPeerSession)
+						.map(ProgramReportService::cancelledRow)
+						.toList());
+	}
+
+	private static boolean isPeerSession(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
+	}
+
+	private static ProgramCancelledSessionsResponse.Row cancelledRow(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return new ProgramCancelledSessionsResponse.Row(
+				meeting.getId(),
+				meeting.getScheduledAt(),
+				meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes(),
+				meeting.getMentor() == null ? null : meeting.getMentor().getFullName(),
+				request == null ? null : request.getRequester().getFullName(),
+				meeting.getCancelledAt(),
+				meeting.getCancelledBy() == null ? null : meeting.getCancelledBy().getFullName(),
+				meeting.getCancelCategory(),
+				meeting.getCancelNote(),
+				meeting.isCancelledLate());
+	}
+
+	static LocalDate firstDay(@Nullable LocalDate from) {
+		return from != null ? from : LocalDate.now(MeetingSlotTimes.APP_ZONE).withDayOfMonth(1);
+	}
+
+	static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
+		LocalDate last = to != null ? to
+				: LocalDate.now(MeetingSlotTimes.APP_ZONE).with(TemporalAdjusters.lastDayOfMonth());
+		if (last.isBefore(first)) {
+			throw new InvalidRequestException("The report cannot end before it starts.");
+		}
+		return last;
 	}
 
 	static List<ProgramSessionsResponse.Row> rows(
@@ -241,7 +308,7 @@ public class ProgramReportService {
 	 * The program's startups, and the personal teams of its students: a peer-mentoring student files sessions under a
 	 * hidden team of one that never joins the program as a startup, but their sessions count with their own program.
 	 */
-	private Set<UUID> teamsOf(Program program) {
+	Set<UUID> teamsOf(Program program) {
 		Set<UUID> teams = new HashSet<>();
 		for (ProgramStartup startup : programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())) {
 			teams.add(startup.getOrganizationId());
@@ -297,8 +364,29 @@ public class ProgramReportService {
 		return Math.round(value * 10) / 10.0;
 	}
 
+	/**
+	 * The program's peer sessions starting in [first, last] (days in the app's time zone), whatever their status,
+	 * latest
+	 * first: the teams' meetings held in this program (see {@link #heldHere}) that were booked on a peer request.
+	 */
+	List<Meeting> peerSessionsIn(Program program, LocalDate first, LocalDate last) {
+		Set<UUID> teams = teamsOf(program);
+		Set<UUID> everTeams = withFormerTeams(program, teams);
+		if (everTeams.isEmpty()) {
+			return List.of();
+		}
+		return heldHere(program, teams, everTeams, meetingRepository
+				.findByOrganizationIdInAndScheduledAtGreaterThanEqualAndScheduledAtLessThanOrderByScheduledAtDesc(
+						everTeams,
+						first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
+						last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()))
+				.stream()
+				.filter(ProgramReportService::isPeerSession)
+				.toList();
+	}
+
 	/** A peer-mentoring screen: a semester coordinator who does not run Akran Mentörlüğü gets a 403. */
-	private Program peerProgram(UUID actorId, UUID programId) {
+	Program peerProgram(UUID actorId, UUID programId) {
 		Program program = programService.requireManagedProgram(actorId, programId);
 		programService.requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
 		return program;

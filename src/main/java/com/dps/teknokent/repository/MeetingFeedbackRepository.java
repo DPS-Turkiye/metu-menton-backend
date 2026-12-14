@@ -24,16 +24,21 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 		@Nullable
 		UUID getRequestId();
 
+		/** The request's support area; a peer category's text marks a peer request. */
+		@Nullable
+		String getSupportArea();
+
 		Double getAverage();
 
 		Long getFeedbackCount();
 	}
 
 	@Query("""
-			select m.mentorshipRequest.id as requestId, avg(r) as average, count(distinct f.id) as feedbackCount
-			from MeetingFeedback f join f.meeting m join f.ratings r
+			select req.id as requestId, req.supportArea as supportArea, avg(r) as average,
+			       count(distinct f.id) as feedbackCount
+			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
 			where m.mentor.id = :mentorId and f.author.role = com.dps.teknokent.domain.UserRole.MENTEE
-			group by m.mentorshipRequest.id
+			group by req.id, req.supportArea
 			""")
 	List<MentorshipRating> ratingsByMentorship(@Param("mentorId") UUID mentorId);
 
@@ -46,6 +51,9 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	/** One page of every side's feedback on these meetings, with the people and team a report row shows. */
 	@EntityGraph(attributePaths = { "author", "meeting", "meeting.mentor", "meeting.organization" })
 	Page<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds, Pageable pageable);
+
+	@EntityGraph(attributePaths = { "meeting", "author" })
+	List<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds);
 
 	/** Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"). */
 	List<MeetingFeedback> findByMeetingMentorIdAndAuthorRole(UUID mentorId, UserRole role);

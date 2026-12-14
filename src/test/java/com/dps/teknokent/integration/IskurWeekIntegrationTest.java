@@ -461,6 +461,49 @@ class IskurWeekIntegrationTest {
 	}
 
 	@Test
+	void threeLeadersReviewEachOthersWeeksAndMembersGoToTheirOwnLeader() throws Exception {
+		IskurTeam media = teamNamed("Medya ve Kreatif Üretim");
+		AppUser thirdLeader = student("Ece Ak");
+		AppUser thirdMember = student("Selin Can");
+		place(thirdLeader, media, IskurTeamRole.LEADER, null, 2, null);
+		place(thirdMember, media, IskurTeamRole.MEMBER, thirdLeader, 2, null);
+
+		saveEntries(zeynep, lines(teamLine("2026-11-17", null, "Ekip planı", 60, null, null)))
+				.andExpect(status().isOk());
+		submit(zeynep)
+				.andExpect(status().isOk())
+				// Two co-leaders can review Zeynep's week, so no single reviewer is named.
+				.andExpect(jsonPath("$.reviewer").doesNotExist());
+		UUID zeynepsWeek = weekOf(zeynep).getId();
+
+		// Both co-leaders are notified and both can open Zeynep's week; Zeynep cannot.
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(kaan.getId()))
+				.anySatisfy(notification -> assertThat(notification.getHref())
+						.isEqualTo("/student/team/weeks/" + zeynepsWeek));
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(thirdLeader.getId()))
+				.anySatisfy(notification -> assertThat(notification.getHref())
+						.isEqualTo("/student/team/weeks/" + zeynepsWeek));
+		leaderWeek(kaan, zeynepsWeek).andExpect(status().isOk());
+		leaderWeek(thirdLeader, zeynepsWeek).andExpect(status().isOk());
+		leaderWeek(zeynep, zeynepsWeek).andExpect(status().isNotFound());
+
+		// Once one co-leader decides, the other cannot decide the same week again.
+		decide(thirdLeader, zeynepsWeek, "APPROVE", null).andExpect(status().isOk());
+		decide(kaan, zeynepsWeek, "APPROVE", null).andExpect(status().isConflict());
+
+		// A member in the third leader's sub-group is reviewed only by the third leader.
+		saveEntries(thirdMember, lines(teamLine("2026-11-17", null, "Sunum", 60, null, null)))
+				.andExpect(status().isOk());
+		submit(thirdMember)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.reviewer.userId").value(thirdLeader.getId().toString()));
+		UUID membersWeek = weekOf(thirdMember).getId();
+		leaderWeek(thirdLeader, membersWeek).andExpect(status().isOk());
+		leaderWeek(zeynep, membersWeek).andExpect(status().isNotFound());
+		leaderWeek(kaan, membersWeek).andExpect(status().isNotFound());
+	}
+
+	@Test
 	void aOneLeaderTeamsLeaderIsReviewedByTheUnitCoordinator() throws Exception {
 		AppUser solo = soloLeader();
 		saveEntries(solo, lines(teamLine("2026-11-17", null, "Ekip planı", 120, null, null)))

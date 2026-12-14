@@ -79,7 +79,7 @@ public class PeerMeetingReportService {
 	@Transactional
 	public PeerMeetingReportResponse save(UUID actorId, UUID meetingId, SavePeerMeetingReportRequest request) {
 		AppUser mentor = access.requireMentor(actorId);
-		Meeting meeting = access.requireHeldMeeting(mentor, meetingId);
+		Meeting meeting = requireNotNoShow(access.requireHeldMeeting(mentor, meetingId));
 		PeerMeetingReport report = reportOf(meeting).orElseGet(() -> {
 			PeerMeetingReport created = prefill(mentor, meeting);
 			// Saving pins the program: an ambiguous mentor is told so here, not on a mere read.
@@ -99,7 +99,7 @@ public class PeerMeetingReportService {
 	@Transactional
 	public PeerMeetingReportResponse submit(UUID actorId, UUID meetingId) {
 		AppUser mentor = access.requireMentor(actorId);
-		Meeting meeting = access.requireHeldMeeting(mentor, meetingId);
+		Meeting meeting = requireNotNoShow(access.requireHeldMeeting(mentor, meetingId));
 		PeerMeetingReport report = reportOf(meeting)
 				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.peerReportNotStarted")));
 		PeerReportAccess.requireEditable(report.getStatus());
@@ -112,6 +112,14 @@ public class PeerMeetingReportService {
 		report.submit(calendar.now());
 		return response(mentor, meeting,
 				PeerReportAccess.savedOrConflict(() -> reportRepository.saveAndFlush(report)));
+	}
+
+	/** A no-show needs no report, so it takes no draft either; the page still opens to undo the mark. */
+	private static Meeting requireNotNoShow(Meeting meeting) {
+		if (meeting.getNoShowAt() != null) {
+			throw new ConflictException(Texts.forRequest("error.peerReportNoShow"));
+		}
+		return meeting;
 	}
 
 	/** Ticks an action step; allowed after sending too, since the weekly summary counts the done ones. */
@@ -380,7 +388,9 @@ public class PeerMeetingReportService {
 				report.getCoordinatorSupportNeeded(),
 				report.getSubmittedAt(),
 				report.getRevisionNote(),
-				report.getUpdatedAt());
+				report.getUpdatedAt(),
+				meeting.getHeldConfirmedAt(),
+				meeting.getNoShowAt());
 	}
 
 	/**

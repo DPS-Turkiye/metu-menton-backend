@@ -48,7 +48,10 @@ public record PeerMeetingReportResponse(
 		Boolean coordinatorSupportNeeded,
 		Instant submittedAt,
 		String revisionNote,
-		Instant updatedAt) {
+		Instant updatedAt,
+		/* The mentor's "Görüşme yapıldı" and "Gelmedi" on the meeting; never both set. */
+		@Nullable Instant heldConfirmedAt,
+		@Nullable Instant noShowAt) {
 
 	public record Mentee(UUID id, String fullName, @Nullable String department) {
 	}
