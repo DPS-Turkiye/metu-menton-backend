@@ -1238,8 +1238,9 @@ class MentorshipRequestServiceTest {
 		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 
+	/** A peer proposal confirmed while this waited for the lock has booked the match's session by then. */
 	@Test
-	void scheduleMeeting_refusesASecondMeetingForTheSameRequest() {
+	void scheduleMeeting_refusesASecondMeetingForTheSameRequestReadUnderTheLock() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
 		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
 		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.of(
@@ -1250,6 +1251,10 @@ class MentorshipRequestServiceTest {
 				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("already been scheduled");
+		InOrder order = inOrder(mentorSlotHolds, meetingRepository);
+		order.verify(mentorSlotHolds).lock(request.getMentor().getId());
+		order.verify(meetingRepository).findLiveByMentorshipRequestId(REQUEST_ID);
+		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 
 	@Test

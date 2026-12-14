@@ -30,6 +30,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.util.Texts;
 
 class CoordinatorPeerHandMatchServiceTest {
 
@@ -97,6 +98,11 @@ class CoordinatorPeerHandMatchServiceTest {
 				.isInstanceOf(InvalidRequestException.class);
 		assertThatThrownBy(() -> service.match(coordinator.getId(), request(elsewhere, student)))
 				.isInstanceOf(InvalidRequestException.class);
+		// A coordinator who is also a student of the program can't put themselves on either side.
+		assertThatThrownBy(() -> service.match(coordinator.getId(), request(coordinator, student)))
+				.hasMessage(Texts.forRequest("error.handMatchSelf"));
+		assertThatThrownBy(() -> service.match(coordinator.getId(), request(student, coordinator)))
+				.hasMessage(Texts.forRequest("error.handMatchSelf"));
 		verify(holds, never()).lock(any());
 		verify(requests, never()).saveAndFlush(any());
 	}

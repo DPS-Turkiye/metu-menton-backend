@@ -53,6 +53,7 @@ import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * "Yeni eşleşme": a coordinator pairs a student of a program they run with one of its peer mentors, and proposes one
@@ -63,6 +64,7 @@ import lombok.RequiredArgsConstructor;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CoordinatorPeerHandMatchService {
 
 	/**
@@ -142,7 +144,7 @@ public class CoordinatorPeerHandMatchService {
 	@Transactional(readOnly = true)
 	public List<MentorAvailabilitySlotResponse> slots(UUID actorId, UUID programId, UUID mentorId, UUID studentId) {
 		Program program = programReportService.requireNamedReportReader(actorId, programId);
-		Pair pair = requirePair(program, studentId, mentorId);
+		Pair pair = requirePair(actorId, program, studentId, mentorId);
 		return peerProposals.freeSlotsFor(pair.mentor(), pair.student()).stream()
 				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
 						slot.getDurationMinutes(), false))
@@ -159,7 +161,7 @@ public class CoordinatorPeerHandMatchService {
 		Program program = programReportService.requireNamedReportReader(actorId, request.programId());
 		AppUser coordinator = users.findById(actorId)
 				.orElseThrow(() -> new ResourceNotFoundException("User not found: " + actorId));
-		Pair pair = requirePair(program, request.studentId(), request.mentorId());
+		Pair pair = requirePair(actorId, program, request.studentId(), request.mentorId());
 		Set<PeerTopicCategory> active = programPeerCategoryService.activeIn(program.getId());
 		if (!active.contains(request.category())) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerCategoryInactive"));
@@ -173,7 +175,8 @@ public class CoordinatorPeerHandMatchService {
 		if (pairOpen) {
 			throw new ConflictException(Texts.forRequest("error.handMatchPairOpen"));
 		}
-		if (!request.override() && needsConfirmation(pair.profile(), request.category(), active)) {
+		boolean warned = needsConfirmation(pair.profile(), request.category(), active);
+		if (warned && !request.override()) {
 			throw new ConflictException(Texts.forRequest("error.handMatchNeedsOverride"));
 		}
 		MentorAvailabilitySlot slot = peerProposals.requireFreeSlot(pair.mentor(), pair.student(), request.slotId(),
@@ -198,6 +201,11 @@ public class CoordinatorPeerHandMatchService {
 		match.setProgram(program);
 		match.setMatchedBy(coordinator);
 		MentorshipRequest saved = requests.saveAndFlush(match);
+		if (warned) {
+			log.info(
+					"Peer hand match {} in program {} made by {} past the mentor's warnings (full, paused or category)",
+					saved.getId(), program.getId(), coordinator.getId());
+		}
 		MeetingProposal proposal = peerProposals.open(saved, coordinator.getId(), slot.getStartsAt(),
 				slot.getDurationMinutes(), false, false);
 
@@ -224,10 +232,16 @@ public class CoordinatorPeerHandMatchService {
 	private record Pair(AppUser student, AppUser mentor, MentorProfileResponse profile) {
 	}
 
-	/** The program's student and one of its peer mentors, two different people; a 400 otherwise. */
-	private Pair requirePair(Program program, UUID studentId, UUID mentorId) {
+	/**
+	 * The program's student and one of its peer mentors: two different people, neither the coordinator; a 400
+	 * otherwise.
+	 */
+	private Pair requirePair(UUID actorId, Program program, UUID studentId, UUID mentorId) {
 		if (studentId.equals(mentorId)) {
 			throw new InvalidRequestException(Texts.forRequest("error.selfMentorshipRequest"));
+		}
+		if (actorId.equals(studentId) || actorId.equals(mentorId)) {
+			throw new InvalidRequestException(Texts.forRequest("error.handMatchSelf"));
 		}
 		Map<UUID, InstitutionPerson> directory = directory(List.of(studentId, mentorId));
 		AppUser student = users.findById(studentId)

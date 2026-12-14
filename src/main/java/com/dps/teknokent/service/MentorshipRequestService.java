@@ -488,11 +488,12 @@ public class MentorshipRequestService {
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
 			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
 		}
+
+		mentorSlotHolds.lock(request.getMentor().getId());
+		// Under the lock: a peer match's proposal confirmed meanwhile (it takes the same lock) has booked its session.
 		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
 		}
-
-		mentorSlotHolds.lock(request.getMentor().getId());
 		// Read again under the lock: a peer mentoring ended meanwhile has committed by now (it takes the same lock).
 		if (mentorshipRequestRepository.findStatusById(request.getId())
 				.filter(MentorshipRequestStatus.ACCEPTED::equals).isEmpty()) {
