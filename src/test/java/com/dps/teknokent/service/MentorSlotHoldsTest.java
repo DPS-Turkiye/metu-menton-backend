@@ -3,9 +3,11 @@ package com.dps.teknokent.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -18,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
@@ -111,6 +114,24 @@ class MentorSlotHoldsTest {
 		holds.lock(MENTOR_ID);
 
 		verify(users).findByIdForUpdate(MENTOR_ID);
+	}
+
+	@Test
+	void aPairIsLockedLowerIdFirstWhicheverSideItIsAndOneRowOnce() {
+		UUID lower = UUID.fromString("00000000-0000-0000-0000-000000000001");
+		UUID higher = UUID.fromString("00000000-0000-0000-0000-000000000002");
+
+		holds.lockPair(higher, lower);
+		holds.lockPair(lower, higher);
+		holds.lockPair(lower, lower);
+
+		InOrder order = inOrder(users);
+		order.verify(users).findByIdForUpdate(lower);
+		order.verify(users).findByIdForUpdate(higher);
+		order.verify(users).findByIdForUpdate(lower);
+		order.verify(users).findByIdForUpdate(higher);
+		order.verify(users).findByIdForUpdate(lower);
+		verifyNoMoreInteractions(users);
 	}
 
 	@Test

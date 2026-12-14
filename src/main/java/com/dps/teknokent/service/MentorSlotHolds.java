@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -76,6 +77,16 @@ public class MentorSlotHolds {
 	@Transactional
 	public void lock(UUID mentorId) {
 		appUserRepository.findByIdForUpdate(mentorId);
+	}
+
+	/**
+	 * Locks both students of a peer match, the lower id first, so taking a time that has to suit both waits for any
+	 * other path that books either of them (a student can also be someone's mentor). The fixed order keeps two such
+	 * paths from waiting on each other; a row the transaction already holds is taken again at no cost.
+	 */
+	@Transactional
+	public void lockPair(UUID mentorId, UUID studentId) {
+		Stream.of(mentorId, studentId).distinct().sorted().forEach(appUserRepository::findByIdForUpdate);
 	}
 
 	/**

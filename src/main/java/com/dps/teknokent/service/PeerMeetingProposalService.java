@@ -79,7 +79,7 @@ public class PeerMeetingProposalService {
 						&& (found.getMentorId().equals(student.getId())
 								|| found.getRequesterId().equals(student.getId())))
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
-		holds.lock(parties.getMentorId());
+		holds.lockPair(parties.getMentorId(), parties.getRequesterId());
 		MentorshipRequest request = requests.findForUpdate(requestId)
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
@@ -189,22 +189,23 @@ public class PeerMeetingProposalService {
 	}
 
 	/**
-	 * Takes the mentor's lock before a peer match's proposal is read for an answer, as proposing, ending and booking
-	 * take it, so two answers, a new time or an end never cross and the proposal is read as they left it. Any other
-	 * proposal is left alone.
+	 * Takes both students' locks before a peer match's proposal is read for an answer, as proposing and booking take
+	 * them (ending takes the mentor's), so two answers, a new time or an end never cross, and neither student is booked
+	 * elsewhere meanwhile. Any other proposal is left alone.
 	 */
 	void lockMatchOf(UUID proposalId) {
-		proposals.findPeerMentorIdById(proposalId).ifPresent(holds::lock);
+		proposals.findPeerPartiesById(proposalId)
+				.ifPresent(parties -> holds.lockPair(parties.getMentorId(), parties.getRequesterId()));
 	}
 
 	/**
-	 * Both students accepted: the session is booked on the match, under the mentor's lock, as accepting a student's
+	 * Both students accepted: the session is booked on the match, under both students' locks, as accepting a student's
 	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session, the time has
 	 * passed, or either student was booked at that time meanwhile.
 	 */
 	UUID book(MeetingProposal proposal) {
 		MentorshipRequest request = Objects.requireNonNull(proposal.getMentorshipRequest());
-		holds.lock(request.getMentor().getId());
+		holds.lockPair(request.getMentor().getId(), request.getRequester().getId());
 		requireAccepted(requests.findStatusById(request.getId()).orElse(MentorshipRequestStatus.CANCELLED));
 		requireNoLiveSession(request);
 		if (!proposal.getScheduledAt().isAfter(Instant.now())) {

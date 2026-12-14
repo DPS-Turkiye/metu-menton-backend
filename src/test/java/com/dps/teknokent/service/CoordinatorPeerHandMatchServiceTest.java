@@ -103,7 +103,7 @@ class CoordinatorPeerHandMatchServiceTest {
 				.hasMessage(Texts.forRequest("error.handMatchSelf"));
 		assertThatThrownBy(() -> service.match(coordinator.getId(), request(student, coordinator)))
 				.hasMessage(Texts.forRequest("error.handMatchSelf"));
-		verify(holds, never()).lock(any());
+		verify(holds, never()).lockPair(any(), any());
 		verify(requests, never()).saveAndFlush(any());
 	}
 

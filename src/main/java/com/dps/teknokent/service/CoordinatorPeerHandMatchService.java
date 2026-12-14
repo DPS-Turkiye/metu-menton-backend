@@ -166,8 +166,9 @@ public class CoordinatorPeerHandMatchService {
 		if (!active.contains(request.category())) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerCategoryInactive"));
 		}
-		// Locked before the checks, so two coordinators (or a student) can't take the pair or the time twice.
-		holds.lock(pair.mentor().getId());
+		// Both locked before the checks, so two coordinators (or a student) can't take the pair, the time, or the
+		// student's time with another mentor twice.
+		holds.lockPair(pair.mentor().getId(), pair.student().getId());
 		boolean pairOpen = requests.findByRequesterIdOrderByCreatedAtDesc(pair.student().getId()).stream()
 				.anyMatch(existing -> existing.getMentor().getId().equals(pair.mentor().getId())
 						&& PeerTopicCategory.fromText(existing.getSupportArea()) != null
