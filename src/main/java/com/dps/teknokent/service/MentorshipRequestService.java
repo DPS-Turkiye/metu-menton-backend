@@ -295,7 +295,7 @@ public class MentorshipRequestService {
 			@Nullable
 			Instant startsAt = chosen != null ? chosen : firstOpenPreferredSlot(savedRequest);
 			// The student may have been booked with another peer mentor at this time since sending; the throw rolls
-			// the acceptance back, so the request stays pending for the mentor to decline or try later.
+			// the acceptance back, so the request stays open for the mentor to decline or try later.
 			if (startsAt != null && peerClash(savedRequest, startsAt)) {
 				throw new ConflictException(Texts.forRequest("error.peerAcceptClash"));
 			}
