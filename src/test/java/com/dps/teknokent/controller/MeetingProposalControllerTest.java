@@ -122,7 +122,7 @@ class MeetingProposalControllerTest {
 	private static MeetingProposalResponse proposal() {
 		return new MeetingProposalResponse(
 				PROPOSAL_ID, MENTORSHIP_ID, null, UUID.randomUUID(), "METU Stars 2026", UUID.randomUUID(), "Ayşe Demir",
-				UUID.randomUUID(), "Lumen", "Elif Demir", Instant.parse("2026-10-01T07:30:00Z"), 45, null, null,
+				UUID.randomUUID(), "Lumen", null, "Elif Demir", Instant.parse("2026-10-01T07:30:00Z"), 45, null, null,
 				MeetingProposalStatus.PENDING, null, null, null, null, null, null, null, Instant.now(), true);
 	}
 }

@@ -98,6 +98,26 @@ public class PeerMeetingProposalService {
 	}
 
 	/**
+	 * "Başka saat öner"'s times for either student of an accepted peer match: the mentor's free slots that clear both
+	 * students' other sessions and held times (the time the match's own proposal holds is not offered again). Anyone
+	 * else gets a 404.
+	 */
+	@Transactional(readOnly = true)
+	public List<MentorAvailabilitySlot> slotsFor(UUID actorId, UUID requestId) {
+		AppUser student = peerMentoringService.requireStudent(actorId);
+		MentorshipRequest request = requests.findById(requestId)
+				.filter(found -> PeerTopicCategory.fromText(found.getSupportArea()) != null
+						&& (found.getMentor().getId().equals(student.getId())
+								|| found.getRequester().getId().equals(student.getId())))
+				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
+		requireAccepted(request.getStatus());
+		List<Busy> busy = busyTimes(request.getMentor(), request.getRequester(), request.getId());
+		return holds.freeSlots(request.getMentor().getId()).stream()
+				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))
+				.toList();
+	}
+
+	/**
 	 * The mentor's slots the two may still meet in: free on the mentor's side ({@link MentorSlotHolds#freeSlots}) and
 	 * clear of any session or pending proposal of either student, in either role.
 	 */

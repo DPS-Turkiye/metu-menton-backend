@@ -30,6 +30,7 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.ConflictException;
@@ -208,8 +209,12 @@ public class MeetingProposalService {
 					.forEach(proposal -> open.put(proposal.getId(), proposal));
 		}
 		if (actor.getOrganization() != null) {
+			// A teammate's peer match is theirs alone, not the team's.
 			proposalRepository.findByStatusAndOrganizationIdOrderByScheduledAtAsc(
 					MeetingProposalStatus.PENDING, actor.getOrganization().getId())
+					.stream()
+					.filter(proposal -> proposal.getMentorshipRequest() == null
+							|| proposal.getMentorshipRequest().getRequester().getId().equals(actorId))
 					.forEach(proposal -> open.putIfAbsent(proposal.getId(), proposal));
 		}
 		List<MeetingProposal> proposals = open.values().stream()
@@ -350,7 +355,7 @@ public class MeetingProposalService {
 			notify(proposal.getMentor(), titleKey, bodyKey, args, MENTOR_HOME);
 		}
 		if (proposal.getTeamAcceptedAt() == null) {
-			for (AppUser responder : teamResponders(proposal.getOrganization())) {
+			for (AppUser responder : teamResponders(proposal)) {
 				notify(responder, titleKey, bodyKey, args, TEAM_HOME);
 			}
 		}
@@ -382,7 +387,15 @@ public class MeetingProposalService {
 				: programRepository.findById(proposal.getProgramId()).orElse(null);
 	}
 
-	/** The team lead answers for the team; a team without a lead lets any member answer. */
+	/**
+	 * A peer match's student answers for themselves, whatever team they are on; otherwise the team lead answers for
+	 * the team, and a team without a lead lets any member answer.
+	 */
+	private List<AppUser> teamResponders(MeetingProposal proposal) {
+		MentorshipRequest match = proposal.getMentorshipRequest();
+		return match != null ? List.of(match.getRequester()) : teamResponders(proposal.getOrganization());
+	}
+
 	private List<AppUser> teamResponders(Organization organization) {
 		AppUser founder = organization.getFounder();
 		return founder != null ? List.of(founder) : members(organization);
@@ -398,7 +411,7 @@ public class MeetingProposalService {
 		if (proposal.getMentor().getId().equals(actor.getId())) {
 			return Side.MENTOR;
 		}
-		boolean responder = teamResponders(proposal.getOrganization()).stream()
+		boolean responder = teamResponders(proposal).stream()
 				.anyMatch(user -> user.getId().equals(actor.getId()));
 		return responder ? Side.TEAM : null;
 	}
@@ -461,6 +474,8 @@ public class MeetingProposalService {
 				proposal.getMentor().getFullName(),
 				proposal.getOrganization().getId(),
 				proposal.getOrganization().getName(),
+				proposal.getMentorshipRequest() == null ? null
+						: proposal.getMentorshipRequest().getRequester().getFullName(),
 				nameOf(proposal.getProposedBy()),
 				proposal.getScheduledAt(),
 				proposal.getDurationMinutes(),

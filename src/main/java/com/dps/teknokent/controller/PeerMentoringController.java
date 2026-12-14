@@ -145,6 +145,17 @@ public class PeerMentoringController {
 				request == null ? null : request.reason());
 	}
 
+	/** The mentor's times the pair may still meet in, for "Başka saat öner"; free for both students. */
+	@GetMapping("/requests/{requestId}/proposals/slots")
+	public List<MentorAvailabilitySlotResponse> proposalSlots(
+			@PathVariable UUID requestId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerMeetingProposalService.slotsFor(CurrentActor.resolve(actorId), requestId).stream()
+				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
+						slot.getDurationMinutes(), false))
+				.toList();
+	}
+
 	/**
 	 * "Başka saat öner": either student of an accepted match proposes one of the mentor's free times for its session;
 	 * the other student confirms it through the meeting proposals.

@@ -293,7 +293,12 @@ class CoordinatorPeerHandMatchIntegrationTest {
 		assertThat(titles(student)).contains("Görüşme önerisi reddedildi");
 		assertThat(titles(coordinator)).contains("Görüşme önerisi reddedildi");
 
-		// A stranger to the match can't suggest a time on it.
+		// Both of the mentor's times are open to the pair again; a stranger sees none and can't suggest one.
+		mockMvc.perform(get("/api/peer-mentoring/requests/" + requestId + "/proposals/slots").with(as(student)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2));
+		mockMvc.perform(get("/api/peer-mentoring/requests/" + requestId + "/proposals/slots").with(as(otherStudent)))
+				.andExpect(status().isNotFound());
 		suggest(otherStudent, requestId, second).andExpect(status().isNotFound());
 		suggest(student, requestId, second).andExpect(status().isNoContent());
 		MeetingProposal suggested = meetingProposalRepository
@@ -301,6 +306,10 @@ class CoordinatorPeerHandMatchIntegrationTest {
 		assertThat(suggested.getTeamAcceptedAt()).isNotNull();
 		assertThat(suggested.getMentorAcceptedAt()).isNull();
 		assertThat(titles(mentor)).contains("Yeni görüşme saati önerisi");
+		// The suggested time is held, so it is not offered again.
+		mockMvc.perform(get("/api/peer-mentoring/requests/" + requestId + "/proposals/slots").with(as(mentor)))
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].id").value(first.getId().toString()));
 
 		mockMvc.perform(post("/api/meeting-proposals/" + suggested.getId() + "/accept").with(as(mentor)))
 				.andExpect(jsonPath("$.status").value("CONFIRMED"));

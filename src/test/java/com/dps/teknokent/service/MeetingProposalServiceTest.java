@@ -206,6 +206,26 @@ class MeetingProposalServiceTest {
 	}
 
 	@Test
+	void aPeerTimeIsTheStudentsOwnToAnswerAndToSeeNotTheirTeamLeads() {
+		MeetingProposal proposal = peerPending(member);
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+		when(proposalRepository.findByStatusAndOrganizationIdOrderByScheduledAtAsc(
+				MeetingProposalStatus.PENDING, lumen.getId())).thenReturn(List.of(proposal));
+		lenient().when(programRepository.findAllById(List.of(program.getId()))).thenReturn(List.of(program));
+		lead.setOrganization(lumen);
+		member.setOrganization(lumen);
+
+		assertThat(service.mine(lead.getId())).isEmpty();
+		assertThat(service.mine(member.getId())).singleElement().satisfies(shown -> {
+			assertThat(shown.canRespond()).isTrue();
+			assertThat(shown.menteeName()).isEqualTo(member.getFullName());
+		});
+		assertThatThrownBy(() -> service.accept(lead.getId(), proposal.getId()))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(service.accept(member.getId(), proposal.getId()).teamAcceptedAt()).isNotNull();
+	}
+
+	@Test
 	void onlyTheTeamLeadAnswersForATeamThatHasOne() {
 		MeetingProposal proposal = pending(null);
 		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
@@ -787,8 +807,14 @@ class MeetingProposalServiceTest {
 	}
 
 	private MeetingProposal peerPending() {
+		return peerPending(lead);
+	}
+
+	private MeetingProposal peerPending(AppUser student) {
 		MentorshipRequest match = new MentorshipRequest();
 		match.setId(UUID.randomUUID());
+		match.setRequester(student);
+		match.setMentor(mentor);
 		MeetingProposal proposal = pending(null);
 		proposal.setMentorship(null);
 		proposal.setMentorshipRequest(match);

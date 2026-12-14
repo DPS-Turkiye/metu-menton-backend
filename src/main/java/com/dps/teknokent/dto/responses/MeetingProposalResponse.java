@@ -7,7 +7,10 @@ import org.jspecify.annotations.Nullable;
 
 import com.dps.teknokent.domain.MeetingProposalStatus;
 
-/** {@code canRespond} is from the viewer's side: the mentor, or the team lead, who has not answered yet. */
+/**
+ * {@code canRespond} is from the viewer's side: the mentor, or the team lead, who has not answered yet.
+ * {@code menteeName} is a peer match's student, who answers for the team side; null on every other proposal.
+ */
 public record MeetingProposalResponse(
 		UUID id,
 		@Nullable UUID mentorshipId,
@@ -18,6 +21,7 @@ public record MeetingProposalResponse(
 		String mentorName,
 		UUID organizationId,
 		String organizationName,
+		@Nullable String menteeName,
 		@Nullable String proposedByName,
 		Instant scheduledAt,
 		int durationMinutes,

@@ -222,6 +222,32 @@ class PeerMeetingProposalServiceTest {
 	}
 
 	@Test
+	void eitherStudentOfAnAcceptedMatchSeesTheFreeTimesClearOfBothAndAnyoneElseNothing() {
+		Instant at = Instant.now().plus(Duration.ofDays(2)).truncatedTo(ChronoUnit.HOURS);
+		MentorAvailabilitySlot clash = slot(mentor, at);
+		MentorAvailabilitySlot free = slot(mentor, at.plus(Duration.ofHours(3)));
+		when(holds.freeSlots(mentor.getId())).thenReturn(List.of(clash, free));
+		Meeting elsewhere = new Meeting();
+		elsewhere.setScheduledAt(at);
+		elsewhere.setDurationMinutes(45);
+		when(meetings.findByMentorIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(any(), any(),
+				any(), any())).thenReturn(List.of(elsewhere));
+		when(requests.findById(request.getId())).thenReturn(Optional.of(request));
+		AppUser outsider = user("Başka Biri");
+		for (AppUser student : List.of(mentee, mentor, outsider)) {
+			when(peerMentoring.requireStudent(student.getId())).thenReturn(student);
+		}
+
+		assertThat(service.slotsFor(mentee.getId(), request.getId())).containsExactly(free);
+		assertThat(service.slotsFor(mentor.getId(), request.getId())).containsExactly(free);
+		assertThatThrownBy(() -> service.slotsFor(outsider.getId(), request.getId()))
+				.isInstanceOf(ResourceNotFoundException.class);
+		request.setStatus(MentorshipRequestStatus.CANCELLED);
+		assertThatThrownBy(() -> service.slotsFor(mentee.getId(), request.getId()))
+				.isInstanceOf(ConflictException.class);
+	}
+
+	@Test
 	void noNewTimeIsSuggestedToAnErasedAccount() {
 		when(peerMentoring.requireStudent(mentee.getId())).thenReturn(mentee);
 		when(requests.findPartiesById(request.getId())).thenAnswer(call -> Optional.of(partiesOf(request)));

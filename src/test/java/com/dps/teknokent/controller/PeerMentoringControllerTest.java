@@ -51,6 +51,7 @@ import com.dps.teknokent.dto.responses.PeerMentorDetailResponse;
 import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileDraftResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
+import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.service.PeerAppointmentService;
 import com.dps.teknokent.service.PeerCancellationService;
@@ -141,6 +142,23 @@ class PeerMentoringControllerTest {
 				.andExpect(status().isNoContent());
 
 		verify(peerMeetingProposalService).suggest(ACTOR, request, slot);
+	}
+
+	@Test
+	void eitherStudentSeesTheTimesTheyMaySuggestAsThemselves() throws Exception {
+		UUID request = UUID.fromString("00000000-0000-0000-0000-0000000000f4");
+		MentorAvailabilitySlot free = new MentorAvailabilitySlot();
+		free.setId(UUID.fromString("00000000-0000-0000-0000-0000000000f5"));
+		free.setStartsAt(Instant.parse("2026-12-20T09:00:00Z"));
+		free.setDurationMinutes(45);
+		when(peerMeetingProposalService.slotsFor(ACTOR, request)).thenReturn(List.of(free));
+		String path = "/api/peer-mentoring/requests/" + request + "/proposals/slots";
+
+		mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("actorId", MENTOR.toString()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].id").value(free.getId().toString()))
+				.andExpect(jsonPath("$[0].booked").value(false));
 	}
 
 	@Test
