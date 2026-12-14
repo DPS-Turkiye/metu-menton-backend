@@ -94,8 +94,6 @@ public class CoordinatorPeerMatchService {
 		}
 		Map<UUID, List<Meeting>> sessions = meetingRepository
 				.findByMentorshipRequestIdIn(matches.stream().map(MentorshipRequest::getId).toList()).stream()
-				// A peer session always has a time; this keeps a stray row without one from breaking the list.
-				.filter(meeting -> meeting.getScheduledAt() != null)
 				.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getId()));
 		Instant now = clock.instant();
 		return matches.stream()
@@ -177,8 +175,14 @@ public class CoordinatorPeerMatchService {
 				.orElse(null);
 	}
 
-	/** The newest session's time, or when the match was made while it has none. */
+	/**
+	 * When an ended match ended, since ending it cancels its sessions ahead and they keep their future times; for an
+	 * ongoing one, the newest session's time, or when the match was made while it has none.
+	 */
 	private static @Nullable Instant latestActivity(CoordinatorPeerMatchResponse row) {
+		if (row.ended() && row.endedAt() != null) {
+			return row.endedAt();
+		}
 		return row.sessions().stream()
 				.findFirst()
 				.map(CoordinatorPeerMatchResponse.Session::scheduledAt)

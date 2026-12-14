@@ -76,13 +76,17 @@ class CoordinatorPeerMatchServiceTest {
 		MentorshipRequest ended = request("CAREER_INTERNSHIP", MentorshipRequestStatus.CANCELLED, days(-40));
 		ended.setCancelledAt(days(-1));
 		meeting(ended, days(3), MeetingStatus.CANCELLED);
+		MentorshipRequest endedEarlier = request("CAREER_INTERNSHIP", MentorshipRequestStatus.CANCELLED, days(-40));
+		endedEarlier.setCancelledAt(days(-10));
+		meeting(endedEarlier, days(10), MeetingStatus.CANCELLED);
 		when(requests.findByProgramIdInAndStatusIn(any(), any()))
-				.thenReturn(List.of(ended, noSession, heldLately, later, sooner));
+				.thenReturn(List.of(endedEarlier, ended, noSession, heldLately, later, sooner));
 
 		List<CoordinatorPeerMatchResponse> rows = service.list(actorId, program.getId());
 
 		assertThat(rows).extracting(CoordinatorPeerMatchResponse::requestId).containsExactly(
-				sooner.getId(), later.getId(), noSession.getId(), heldLately.getId(), ended.getId());
+				sooner.getId(), later.getId(), noSession.getId(), heldLately.getId(), ended.getId(),
+				endedEarlier.getId());
 		CoordinatorPeerMatchResponse last = rows.get(4);
 		assertThat(last.ended()).isTrue();
 		assertThat(last.endedAt()).isEqualTo(days(-1));
@@ -102,7 +106,6 @@ class CoordinatorPeerMatchServiceTest {
 		Meeting unmarked = meeting(match, days(-1), MeetingStatus.SCHEDULED);
 		unmarked.setDurationMinutes(null);
 		Meeting planned = meeting(match, days(2), MeetingStatus.SCHEDULED);
-		meeting(match, null, MeetingStatus.SCHEDULED);
 		when(requests.findByProgramIdInAndStatusIn(any(), any())).thenReturn(List.of(match));
 
 		CoordinatorPeerMatchResponse row = service.list(actorId, program.getId()).getFirst();
