@@ -29,6 +29,7 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
+import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
@@ -238,8 +239,10 @@ class PeerMeetingProposalServiceTest {
 			when(peerMentoring.requireStudent(student.getId())).thenReturn(student);
 		}
 
-		assertThat(service.slotsFor(mentee.getId(), request.getId())).containsExactly(free);
-		assertThat(service.slotsFor(mentor.getId(), request.getId())).containsExactly(free);
+		MentorAvailabilitySlotResponse offered = new MentorAvailabilitySlotResponse(free.getId(), free.getStartsAt(),
+				free.getDurationMinutes(), false);
+		assertThat(service.slotsFor(mentee.getId(), request.getId())).containsExactly(offered);
+		assertThat(service.slotsFor(mentor.getId(), request.getId())).containsExactly(offered);
 		assertThatThrownBy(() -> service.slotsFor(outsider.getId(), request.getId()))
 				.isInstanceOf(ResourceNotFoundException.class);
 		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.of(new Meeting()));

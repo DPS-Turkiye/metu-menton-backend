@@ -19,6 +19,7 @@ import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
+import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
@@ -103,7 +104,7 @@ public class PeerMeetingProposalService {
 	 * else gets a 404.
 	 */
 	@Transactional(readOnly = true)
-	public List<MentorAvailabilitySlot> slotsFor(UUID actorId, UUID requestId) {
+	public List<MentorAvailabilitySlotResponse> slotsFor(UUID actorId, UUID requestId) {
 		AppUser student = peerMentoringService.requireStudent(actorId);
 		MentorshipRequest request = requests.findById(requestId)
 				.filter(found -> PeerTopicCategory.fromText(found.getSupportArea()) != null
@@ -115,6 +116,8 @@ public class PeerMeetingProposalService {
 		List<Busy> busy = busyTimes(request.getMentor(), request.getRequester(), request.getId());
 		return holds.freeSlots(request.getMentor().getId()).stream()
 				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))
+				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
+						slot.getDurationMinutes(), false))
 				.toList();
 	}
 

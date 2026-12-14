@@ -150,10 +150,7 @@ public class PeerMentoringController {
 	public List<MentorAvailabilitySlotResponse> proposalSlots(
 			@PathVariable UUID requestId,
 			@RequestParam(required = false) UUID actorId) {
-		return peerMeetingProposalService.slotsFor(CurrentActor.resolve(actorId), requestId).stream()
-				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
-						slot.getDurationMinutes(), false))
-				.toList();
+		return peerMeetingProposalService.slotsFor(CurrentActor.resolve(actorId), requestId);
 	}
 
 	/**
