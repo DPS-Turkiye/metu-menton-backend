@@ -51,8 +51,6 @@ public class PeerMeetingProposalService {
 	static final String APPOINTMENTS = "/student/appointments";
 	/** The coordinator's Mentorluklarım, which opens on Akran eşleşmeleri. */
 	static final String COORDINATOR_MATCHES = "/coordinator/mentorships";
-	/** How far ahead a time is checked against the two students' other sessions. */
-
 	private final PeerMentoringService peerMentoringService;
 	private final MentorshipRequestRepository requests;
 	private final MeetingProposalRepository proposals;

@@ -30,6 +30,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class PeerBusyTimes {
 
+	/** How far ahead a time is checked against the two students' other sessions. */
 	private static final Duration LOOK_AHEAD = Duration.ofDays(366);
 
 	private final MeetingRepository meetings;
