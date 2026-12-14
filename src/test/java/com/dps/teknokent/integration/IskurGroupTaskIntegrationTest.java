@@ -55,6 +55,8 @@ import com.dps.teknokent.repository.NotificationRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 
+import jakarta.persistence.EntityManager;
+
 /**
  * The coordinator's tasks of the week for a unit or a team, and Ekibim's card for them, through the ODTÜ edition's
  * real security chain and an H2 database.
@@ -86,6 +88,8 @@ class IskurGroupTaskIntegrationTest {
 	private IskurTaskRepository taskRepository;
 	@Autowired
 	private NotificationRepository notificationRepository;
+	@Autowired
+	private EntityManager entityManager;
 
 	private AppUser coordinator;
 	private AppUser otherCoordinator;
@@ -252,6 +256,9 @@ class IskurGroupTaskIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.tasks").isEmpty());
 
+		// Read back from the table, not from the entities this test's transaction still holds.
+		entityManager.flush();
+		entityManager.clear();
 		assertThat(groupTaskRepository.findAll()).isEmpty();
 		assertThat(taskRepository.findAll()).singleElement()
 				.satisfies(task -> assertThat(task.getGroupTaskId()).isNull());
@@ -319,6 +326,36 @@ class IskurGroupTaskIntegrationTest {
 		reopen(zeynep, older.getId()).andExpect(status().isBadRequest());
 		assignFrom(zeynep, mert, older.getId()).andExpect(status().isBadRequest());
 		assignFrom(zeynep, mert, lastWeek.getId()).andExpect(status().isOk());
+	}
+
+	@Test
+	void aLeaderSeesANextWeeksTaskButActsOnItOnlyOnceItsWeekStarts() throws Exception {
+		create(coordinator, IskurGroupTaskScope.TEAM, media.getId(), monday.plusWeeks(1), "Gelecek hafta", null, null,
+				false)
+				.andExpect(status().isOk());
+		UUID nextWeek = groupTaskRepository.findAll().getFirst().getId();
+
+		mockMvc.perform(get("/api/iskur/team/group-tasks")
+				.param("actorId", zeynep.getId().toString())
+				.param("weekStart", monday.plusWeeks(1).toString())
+				.with(signedInAs(zeynep)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.tasks[0].title").value("Gelecek hafta"));
+		done(zeynep, nextWeek, null, null).andExpect(status().isBadRequest());
+		reopen(zeynep, nextWeek).andExpect(status().isBadRequest());
+		assignFrom(zeynep, mert, nextWeek).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void aLongTitleIsCutInTheLeadersNotification() throws Exception {
+		String title = "A".repeat(150);
+		create(coordinator, IskurGroupTaskScope.TEAM, media.getId(), monday, title, null, null, false)
+				.andExpect(status().isOk());
+
+		assertThat(inbox(zeynep)).singleElement()
+				.satisfies(notification -> assertThat(notification.getBody())
+						.contains("A".repeat(99) + "…")
+						.doesNotContain("A".repeat(100)));
 	}
 
 	@Test
