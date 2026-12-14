@@ -33,6 +33,8 @@ public final class ProgramStatisticsExport {
 			"İptal edilen görüşme",
 			"Toplam dakika",
 			"Son görüşme",
+			"Mentorluk aldığı görüşme",
+			"Mentorluk verdiği görüşme",
 			"Aktif mentee",
 			"Kapasite",
 			"Bekleyen gelen talep");
@@ -62,6 +64,8 @@ public final class ProgramStatisticsExport {
 					person.sessions().cancelled(),
 					person.sessions().minutes(),
 					formatInstant(person.lastSessionAt()),
+					person.mentoring().sessionsTaken(),
+					person.mentoring().sessionsGiven(),
 					load == null ? "" : load.activeMentees(),
 					load == null || load.menteeCapacity() == null ? "" : load.menteeCapacity(),
 					load == null ? "" : load.openIncomingRequests()));

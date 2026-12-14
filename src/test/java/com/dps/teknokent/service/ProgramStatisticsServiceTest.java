@@ -12,7 +12,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -27,12 +29,15 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
+import com.dps.teknokent.domain.ParticipantActivityFilter;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramParticipantRole;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentorLoad;
+import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentoringActivity;
+import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.ParticipantRow;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.RequestCounts;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.SessionCounts;
 import com.dps.teknokent.entity.AppUser;
@@ -231,6 +236,8 @@ class ProgramStatisticsServiceTest {
 		assertThat(activeRow.requests()).isEqualTo(new RequestCounts(5, 2, 1, 1));
 		assertThat(activeRow.sessions()).isEqualTo(new SessionCounts(1, 2, 1, 75));
 		assertThat(activeRow.lastSessionAt()).isEqualTo(latest);
+		// Booked and not cancelled, held or not: earlier, latest, the upcoming one and the never-confirmed one.
+		assertThat(activeRow.mentoring()).isEqualTo(new MentoringActivity(4, 0));
 		assertThat(activeRow.mentorLoad()).isNull();
 
 		var idleRow = response.participants().get(1);
@@ -238,6 +245,7 @@ class ProgramStatisticsServiceTest {
 		assertThat(idleRow.requests()).isEqualTo(new RequestCounts(0, 0, 0, 0));
 		assertThat(idleRow.sessions()).isEqualTo(new SessionCounts(0, 0, 0, 0));
 		assertThat(idleRow.lastSessionAt()).isNull();
+		assertThat(idleRow.mentoring()).isEqualTo(new MentoringActivity(0, 0));
 		assertThat(idleRow.mentorLoad()).isNull();
 
 		var mentorRow = response.participants().get(2);
@@ -247,7 +255,117 @@ class ProgramStatisticsServiceTest {
 		// Group session at 'earlier' takes max(45, 60) = 60, plus 30 at 'latest' = 90 across 2 held slots.
 		assertThat(mentorRow.sessions()).isEqualTo(new SessionCounts(1, 2, 1, 90));
 		assertThat(mentorRow.lastSessionAt()).isEqualTo(latest);
+		// The group slot at 'earlier' counts once on the mentor's side.
+		assertThat(mentorRow.mentoring()).isEqualTo(new MentoringActivity(0, 4));
 		assertThat(mentorRow.mentorLoad()).isEqualTo(new MentorLoad(2, 4, 1, false));
+	}
+
+	@Test
+	void mentoringActivitySeparatesTakingFromGivingForAPeerMentorWhoIsAlsoAMentee() {
+		Organization orgMentor = personalOrg("Peer Mentor");
+		AppUser peerMentor = student("Peer Mentor", "mentor@example.invalid", null, orgMentor);
+		Organization orgStudent = personalOrg("Student");
+		AppUser student = student("Student", "student@example.invalid", null, orgStudent);
+		AppUser seniorMentor = new AppUser();
+		seniorMentor.setId(UUID.randomUUID());
+
+		MentorshipRequest studentAsks = request(student, orgStudent, peerMentor, MentorshipRequestStatus.ACCEPTED);
+		MentorshipRequest mentorAsks = request(peerMentor, orgMentor, seniorMentor,
+				MentorshipRequestStatus.ACCEPTED);
+
+		Instant past = Instant.parse("2026-12-01T08:00:00Z");
+		Instant later = Instant.parse("2026-12-03T08:00:00Z");
+		Instant ahead = Instant.parse("2026-12-20T08:00:00Z");
+
+		// Past and never marked still counts: nobody may have marked it yet.
+		Meeting gaveUnmarked = scheduledMeeting(peerMentor, orgStudent, studentAsks, past, 45);
+		Meeting gaveAgainSameSlot = scheduledMeeting(peerMentor, orgStudent, studentAsks, past, 45);
+		Meeting tookUpcoming = scheduledMeeting(seniorMentor, orgMentor, mentorAsks, ahead, 45);
+		Meeting tookHeld = heldMeeting(seniorMentor, orgMentor, mentorAsks, later, 30);
+		Meeting noShow = scheduledMeeting(peerMentor, orgStudent, studentAsks, later, 45);
+		noShow.setNoShowAt(later.plus(Duration.ofHours(1)));
+		Meeting cancelled = cancelledMeeting(seniorMentor, orgMentor, mentorAsks, ahead.plus(Duration.ofDays(1)), 45);
+		// A team session with no request goes to the team's members, but never to its own mentor as a mentee.
+		Meeting teamSession = scheduledMeeting(peerMentor, orgMentor, null, ahead.plus(Duration.ofDays(2)), 45);
+
+		Map<UUID, AppUser> participants = new LinkedHashMap<>();
+		participants.put(peerMentor.getId(), peerMentor);
+		participants.put(student.getId(), student);
+		Map<UUID, List<UUID>> membersByOrg = Map.of(
+				orgMentor.getId(), List.of(peerMentor.getId()),
+				orgStudent.getId(), List.of(student.getId()));
+
+		var activity = ProgramStatisticsService.mentoringActivity(
+				List.of(gaveUnmarked, gaveAgainSameSlot, tookUpcoming, tookHeld, noShow, cancelled, teamSession),
+				participants, membersByOrg);
+
+		assertThat(activity.get(peerMentor.getId())).isEqualTo(new MentoringActivity(2, 2));
+		assertThat(activity.get(student.getId())).isEqualTo(new MentoringActivity(1, 0));
+		assertThat(activity).doesNotContainKey(seniorMentor.getId());
+	}
+
+	@Test
+	void activityFilterMatchesWhoIsNotTakingNotGivingOrNeither() {
+		ParticipantRow idleStudent = row(ProgramParticipantRole.STUDENT, 0, 0);
+		ParticipantRow activeStudent = row(ProgramParticipantRole.STUDENT, 2, 0);
+		ParticipantRow idleMentor = row(ProgramParticipantRole.PEER_MENTOR, 0, 0);
+		ParticipantRow givingOnly = row(ProgramParticipantRole.PEER_MENTOR, 0, 3);
+		ParticipantRow takingOnly = row(ProgramParticipantRole.PEER_MENTOR, 1, 0);
+		List<ParticipantRow> rows = List.of(idleStudent, activeStudent, idleMentor, givingOnly, takingOnly);
+
+		assertThat(rows).filteredOn(r -> ProgramStatisticsService.matches(r, null, ParticipantActivityFilter.ALL))
+				.containsExactlyElementsOf(rows);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(r, null, ParticipantActivityFilter.NOT_TAKING))
+				.containsExactly(idleStudent, idleMentor, givingOnly);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(r, null, ParticipantActivityFilter.NOT_GIVING))
+				.containsExactly(idleMentor, takingOnly);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(r, null, ParticipantActivityFilter.NEITHER))
+				.containsExactly(idleStudent, idleMentor);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(
+						r, ProgramParticipantRole.STUDENT, ParticipantActivityFilter.NOT_TAKING))
+				.containsExactly(idleStudent);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(
+						r, ProgramParticipantRole.STUDENT, ParticipantActivityFilter.NOT_GIVING))
+				.isEmpty();
+	}
+
+	@Test
+	void filteredStatisticsNarrowsTheRowsButKeepsTheProgramSummary() {
+		UUID actorId = UUID.randomUUID();
+		Program program = program();
+		AppUser idle = student("Idle Student", "idle@example.invalid", program.getId(), personalOrg("Idle"));
+		Organization orgBusy = personalOrg("Busy");
+		AppUser busy = student("Busy Student", "busy@example.invalid", program.getId(), orgBusy);
+		AppUser mentor = new AppUser();
+		mentor.setId(UUID.randomUUID());
+		MentorshipRequest busyAsks = request(busy, orgBusy, mentor, MentorshipRequestStatus.ACCEPTED);
+		Meeting booked = scheduledMeeting(mentor, orgBusy, busyAsks, NOW.plus(Duration.ofDays(2)), 45);
+		Set<UUID> teams = Set.of(orgBusy.getId());
+
+		when(programReportService.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
+		when(programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of());
+		when(appUserRepository.findByProgramIdAndPermissionAndStatusOrderByCreatedAtAsc(
+				program.getId(), UserRole.MENTEE, UserAccountStatus.APPROVED)).thenReturn(List.of(idle, busy));
+		when(institutionPersonRepository.findByUserIdIn(any())).thenReturn(List.of());
+		when(mentorshipRepository.findByProgramId(program.getId())).thenReturn(List.of());
+		when(mentorshipRequestRepository.findByProgramId(program.getId())).thenReturn(List.of(busyAsks));
+		when(programReportService.teamsOf(program)).thenReturn(teams);
+		when(programReportService.withFormerTeams(eq(program), any())).thenReturn(teams);
+		when(meetingRepository.findWithParticipantsByOrganizationIdIn(teams)).thenReturn(List.of(booked));
+		when(programReportService.heldHere(eq(program), any(), eq(teams), eq(List.of(booked))))
+				.thenReturn(List.of(booked));
+
+		var response = service.filteredStatistics(actorId, program.getId(), null,
+				ParticipantActivityFilter.NOT_TAKING);
+
+		assertThat(response.participants()).extracting(ParticipantRow::fullName).containsExactly("Idle Student");
+		assertThat(response.summary().totalParticipants()).isEqualTo(2);
+		assertThat(response.summary().sessionsScheduled()).isEqualTo(1);
 	}
 
 	@Test
@@ -375,6 +493,12 @@ class ProgramStatisticsServiceTest {
 
 		assertThat(result.counts()).isEqualTo(new SessionCounts(1, 1, 2, 45));
 		assertThat(result.lastHeldAt()).isEqualTo(slot1);
+	}
+
+	private static ParticipantRow row(ProgramParticipantRole role, int taken, int given) {
+		return new ParticipantRow(UUID.randomUUID(), role + " " + taken + "/" + given, "row@example.invalid", null,
+				role, new RequestCounts(0, 0, 0, 0), new SessionCounts(0, 0, 0, 0),
+				new MentoringActivity(taken, given), null, null);
 	}
 
 	private static Program program() {

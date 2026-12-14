@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import com.dps.teknokent.domain.ProgramParticipantRole;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentorLoad;
+import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.MentoringActivity;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.ParticipantRow;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.RequestCounts;
 import com.dps.teknokent.dto.responses.ProgramStatisticsResponse.SessionCounts;
@@ -38,6 +39,7 @@ class ProgramStatisticsExportTest {
 							ProgramParticipantRole.PEER_MENTOR,
 							new RequestCounts(0, 0, 0, 0),
 							new SessionCounts(1, 2, 1, 90),
+							new MentoringActivity(1, 3),
 							Instant.parse("2026-12-09T11:30:00Z"),
 							new MentorLoad(2, 5, 1, true)),
 					new ParticipantRow(
@@ -48,6 +50,7 @@ class ProgramStatisticsExportTest {
 							ProgramParticipantRole.STUDENT,
 							new RequestCounts(3, 1, 1, 1),
 							new SessionCounts(0, 0, 0, 0),
+							new MentoringActivity(0, 0),
 							null,
 							null),
 					new ParticipantRow(
@@ -58,6 +61,7 @@ class ProgramStatisticsExportTest {
 							ProgramParticipantRole.PEER_MENTOR,
 							new RequestCounts(0, 0, 0, 0),
 							new SessionCounts(0, 0, 0, 0),
+							new MentoringActivity(0, 0),
 							null,
 							new MentorLoad(1, null, 0, true))));
 
@@ -68,15 +72,15 @@ class ProgramStatisticsExportTest {
 
 		assertThat(csv).startsWith("\uFEFFAd Soyad,E-posta,Bölüm,Rol,Gönderilen talep,Kabul edilen,Reddedilen,"
 				+ "Açık talep,Planlanan görüşme,Gerçekleşen görüşme,İptal edilen görüşme,Toplam dakika,"
-				+ "Son görüşme,Aktif mentee,Kapasite,Bekleyen gelen talep\r\n");
+				+ "Son görüşme,Mentorluk aldığı görüşme,Mentorluk verdiği görüşme,Aktif mentee,Kapasite,Bekleyen gelen talep\r\n");
 		// 2026-12-09T11:30:00Z is 14:30 in Europe/Istanbul (UTC+3).
 		assertThat(csv).contains(
 				"Mentor Beta,mentor@example.invalid,Bilgisayar Mühendisliği,Akran Mentoru,0,0,0,0,1,2,1,90,"
-						+ "09.12.2026 14:30,2,5,1\r\n");
+						+ "09.12.2026 14:30,1,3,2,5,1\r\n");
 		assertThat(csv).contains(
-				"\"'=HYPERLINK(\"\"http://bad.invalid\"\")\",student@example.invalid,,Öğrenci,3,1,1,1,0,0,0,0,,,,\r\n");
+				"\"'=HYPERLINK(\"\"http://bad.invalid\"\")\",student@example.invalid,,Öğrenci,3,1,1,1,0,0,0,0,,0,0,,,\r\n");
 		assertThat(csv).contains(
-				"Mentor Uncapped,uncapped@example.invalid,,Akran Mentoru,0,0,0,0,0,0,0,0,,1,,0\r\n");
+				"Mentor Uncapped,uncapped@example.invalid,,Akran Mentoru,0,0,0,0,0,0,0,0,,0,0,1,,0\r\n");
 		assertThat(ProgramStatisticsExport.filename(LocalDate.of(2026, 12, 11), SessionsExport.Format.CSV))
 				.isEqualTo("istatistikler-2026-12-11.csv");
 	}

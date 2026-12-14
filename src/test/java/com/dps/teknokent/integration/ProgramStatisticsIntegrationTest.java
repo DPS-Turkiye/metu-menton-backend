@@ -197,6 +197,10 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.participants[0].mentorLoad.activeMentees").value(1))
 				.andExpect(jsonPath("$.participants[0].mentorLoad.menteeCapacity").value(5))
 				.andExpect(jsonPath("$.participants[0].mentorLoad.openIncomingRequests").value(1))
+				// Every booking that was not cancelled: held, upcoming and the past unconfirmed one.
+				.andExpect(jsonPath("$.participants[0].mentoring.sessionsGiven").value(3))
+				.andExpect(jsonPath("$.participants[0].mentoring.sessionsTaken").value(0))
+				.andExpect(jsonPath("$.participants[1].mentoring.sessionsTaken").value(3))
 				.andExpect(jsonPath("$.participants[1].fullName").value("Student Active"))
 				.andExpect(jsonPath("$.participants[1].requests.sent").value(5))
 				.andExpect(jsonPath("$.participants[1].requests.accepted").value(2))
@@ -210,6 +214,7 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.participants[2].fullName").value("Student Zero"))
 				.andExpect(jsonPath("$.participants[2].requests.sent").value(0))
 				.andExpect(jsonPath("$.participants[2].sessions.held").value(0))
+				.andExpect(jsonPath("$.participants[2].mentoring.sessionsTaken").value(0))
 				.andExpect(jsonPath("$.participants[2].lastSessionAt").doesNotExist());
 	}
 
@@ -315,6 +320,34 @@ class ProgramStatisticsIntegrationTest {
 				.andReturn().getResponse().getContentAsByteArray();
 		// PK zip magic header confirms valid XLSX archive.
 		assertThat(xlsxBytes).startsWith((byte) 'P', (byte) 'K');
+	}
+
+	@Test
+	void exportHoldsOnlyThePeopleTheRoleAndActivityFilterSelects() throws Exception {
+		String notTaking = new String(mockMvc.perform(get(EXPORT, programA.getId())
+				.param("format", "CSV")
+				.param("activity", "NOT_TAKING")
+				.with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
+		assertThat(notTaking).contains("Student Zero", "Mentor One").doesNotContain("Student Active");
+
+		String studentsNotTaking = new String(mockMvc.perform(get(EXPORT, programA.getId())
+				.param("format", "CSV")
+				.param("role", "STUDENT")
+				.param("activity", "NOT_TAKING")
+				.with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
+		assertThat(studentsNotTaking).contains("Student Zero").doesNotContain("Mentor One", "Student Active");
+
+		String notGiving = new String(mockMvc.perform(get(EXPORT, programA.getId())
+				.param("format", "CSV")
+				.param("activity", "NOT_GIVING")
+				.with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsByteArray(), StandardCharsets.UTF_8);
+		assertThat(notGiving).doesNotContain("Mentor One", "Student Zero", "Student Active");
 	}
 
 	private AppUser user(String name, UserRole role, UUID programId, Organization organization) {
