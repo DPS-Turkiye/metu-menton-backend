@@ -46,6 +46,7 @@ import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.MentorshipWorkspaceTab;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.AcceptProposedSlotRequest;
@@ -137,6 +138,9 @@ class MentorshipRequestServiceTest {
 
 	@Mock
 	private MentorSlotHolds mentorSlotHolds;
+
+	@Mock
+	private PeerBusyTimes peerBusyTimes;
 
 	@InjectMocks
 	private MentorshipRequestService mentorshipRequestService;
@@ -1139,6 +1143,24 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void findAvailability_aPeerMatchLeavesOutTimesEitherStudentIsTaken() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		Instant free = Instant.now().plus(Duration.ofDays(2));
+		Instant taken = free.plus(Duration.ofDays(1));
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(mentorSlotHolds.freeSlots(MENTOR_ID)).thenReturn(List.of(
+				slot("00000000-0000-0000-0000-000000000911", request.getMentor(), free),
+				slot("00000000-0000-0000-0000-000000000912", request.getMentor(), taken)));
+		when(peerBusyTimes.of(request.getMentor(), request.getRequester(), REQUEST_ID))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(taken.plus(Duration.ofMinutes(15)), 45)));
+
+		var slots = mentorshipRequestService.findAvailability(REQUEST_ID, signedIn(request.getMentor()));
+
+		assertThat(slots).extracting(item -> item.startsAt()).containsExactly(free);
+	}
+
+	@Test
 	void scheduleMeeting_booksTheChosenSlotAndTellsTheMentor() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
 		Instant startsAt = Instant.now().plus(Duration.ofDays(2));
@@ -1157,11 +1179,61 @@ class MentorshipRequestServiceTest {
 		InOrder order = inOrder(mentorSlotHolds);
 		order.verify(mentorSlotHolds).lock(MENTOR_ID);
 		order.verify(mentorSlotHolds).isTaken(MENTOR_ID, startsAt);
+		// Not a peer match: the student's other sessions are not its concern.
+		verifyNoInteractions(peerBusyTimes);
 		assertThat(meeting.scheduledAt()).isEqualTo(startsAt);
 		assertThat(meeting.durationMinutes()).isEqualTo(45);
 		assertThat(meeting.status()).isEqualTo(MeetingStatus.SCHEDULED);
 		verify(notificationService).create(eq(request.getMentor()), eq(NotificationCategory.MEETING_CHANGE),
 				any(), any(), eq("/mentor-dashboard/calendar"));
+	}
+
+	@Test
+	void scheduleMeeting_aPeerMatchLocksBothStudentsAndRefusesATimeEitherIsTaken() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		Instant startsAt = Instant.now().plus(Duration.ofDays(2));
+		MentorAvailabilitySlot chosen = slot("00000000-0000-0000-0000-000000000911", request.getMentor(),
+				startsAt);
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
+		when(mentorAvailabilitySlotRepository.findById(chosen.getId())).thenReturn(Optional.of(chosen));
+		when(mentorSlotHolds.isTaken(MENTOR_ID, startsAt)).thenReturn(false);
+		// The student's session with another peer mentor, confirmed for the same hour.
+		when(peerBusyTimes.of(request.getMentor(), request.getRequester(), REQUEST_ID))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(startsAt.minus(Duration.ofMinutes(15)), 45)));
+
+		assertThatThrownBy(() -> mentorshipRequestService.scheduleMeeting(REQUEST_ID,
+				new ScheduleMentorshipRequest(REQUESTER_ID, chosen.getId())))
+				.isInstanceOf(ConflictException.class);
+		InOrder order = inOrder(mentorSlotHolds, peerBusyTimes);
+		order.verify(mentorSlotHolds).lockPair(MENTOR_ID, REQUESTER_ID);
+		order.verify(peerBusyTimes).of(request.getMentor(), request.getRequester(), REQUEST_ID);
+		verify(mentorSlotHolds, never()).lock(any());
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void scheduleMeeting_aPeerMatchBooksATimeBothStudentsHaveFree() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		Instant startsAt = Instant.now().plus(Duration.ofDays(2));
+		MentorAvailabilitySlot chosen = slot("00000000-0000-0000-0000-000000000911", request.getMentor(),
+				startsAt);
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
+		when(mentorAvailabilitySlotRepository.findById(chosen.getId())).thenReturn(Optional.of(chosen));
+		when(mentorSlotHolds.isTaken(MENTOR_ID, startsAt)).thenReturn(false);
+		// Ends as the chosen time starts: no overlap.
+		when(peerBusyTimes.of(request.getMentor(), request.getRequester(), REQUEST_ID))
+				.thenReturn(List.of(PeerBusyTimes.Busy.of(startsAt.minus(Duration.ofMinutes(45)), 45)));
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+
+		var meeting = mentorshipRequestService.scheduleMeeting(REQUEST_ID,
+				new ScheduleMentorshipRequest(REQUESTER_ID, chosen.getId()));
+
+		assertThat(meeting.scheduledAt()).isEqualTo(startsAt);
+		verify(mentorSlotHolds).lockPair(MENTOR_ID, REQUESTER_ID);
 	}
 
 	@Test
