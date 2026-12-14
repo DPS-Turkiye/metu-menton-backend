@@ -56,6 +56,7 @@ import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.entity.TeamMembership;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
@@ -132,7 +133,8 @@ class PersonSummaryServiceTest {
 				new MentorAvailabilitySummaryService(mentorAvailabilityRuleRepository,
 						mentorAvailabilityExceptionRepository, mentorAvailabilitySlotRepository,
 						new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
-								mentorAvailabilitySlotRepository, mock(AppUserRepository.class)),
+								mentorAvailabilitySlotRepository, mock(AppUserRepository.class),
+								mock(MeetingProposalRepository.class)),
 						CLOCK),
 				programRepository, programCoordinatorRepository,
 				new ProgramFeatureAccess(programCoordinatorRepository, mock(ProgramCoordinatorFeatureRepository.class),

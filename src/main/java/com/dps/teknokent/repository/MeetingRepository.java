@@ -55,6 +55,14 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 
 	boolean existsByMentorIdAndScheduledAtAndStatus(UUID mentorId, Instant scheduledAt, MeetingStatus status);
 
+	/** These people's meetings as the mentor in one status, starting in [from, to). */
+	List<Meeting> findByMentorIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+			Collection<UUID> mentorIds, MeetingStatus status, Instant from, Instant to);
+
+	/** These teams' meetings (a student's personal team: their sessions as the mentee) in one status, in [from, to). */
+	List<Meeting> findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+			Collection<UUID> organizationIds, MeetingStatus status, Instant from, Instant to);
+
 	boolean existsByIdAndOrganizationId(UUID id, UUID organizationId);
 
 	List<Meeting> findByMeetLinkAndScheduledAt(String meetLink, Instant scheduledAt);

@@ -11,6 +11,7 @@ import com.dps.teknokent.domain.MeetingProposalStatus;
 public record MeetingProposalResponse(
 		UUID id,
 		@Nullable UUID mentorshipId,
+		@Nullable UUID mentorshipRequestId,
 		UUID programId,
 		@Nullable String programName,
 		UUID mentorId,

@@ -44,6 +44,7 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.ConflictException;
@@ -78,6 +79,8 @@ class MeetingProposalServiceTest {
 
 	@Mock
 	private ProgramFeatureAccess featureAccess;
+	@Mock
+	private PeerMeetingProposalService peerMeetingProposalService;
 	@InjectMocks
 	private MeetingProposalService service;
 
@@ -166,6 +169,37 @@ class MeetingProposalServiceTest {
 		assertThat(booked.getValue().status()).isEqualTo(MeetingStatus.SCHEDULED);
 		verify(notificationService).create(eq(coordinator), eq(NotificationCategory.MEETING_CHANGE),
 				eq("Görüşme onaylandı"), anyString(), eq("/coordinator/mentorships?mentorship=" + mentorship.getId()));
+	}
+
+	@Test
+	void aPeerMatchsTimeIsBookedOnTheMatchOnceBothStudentsAcceptAndTheyHearItThere() {
+		MeetingProposal proposal = peerPending();
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+		UUID booked = UUID.randomUUID();
+		when(peerMeetingProposalService.book(proposal)).thenReturn(booked);
+
+		assertThat(service.accept(mentor.getId(), proposal.getId()).status()).isEqualTo(MeetingProposalStatus.PENDING);
+		MeetingProposalResponse confirmed = service.accept(lead.getId(), proposal.getId());
+
+		assertThat(confirmed.status()).isEqualTo(MeetingProposalStatus.CONFIRMED);
+		assertThat(confirmed.meetingId()).isEqualTo(booked);
+		assertThat(confirmed.mentorshipRequestId()).isEqualTo(proposal.getMentorshipRequest().getId());
+		verify(peerMeetingProposalService).tellConfirmed(proposal);
+		verify(meetingService, never()).createSettled(any());
+		verify(notificationService, never()).create(eq(coordinator), any(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void aDeclinedPeerTimeIsToldThroughThePeerMatch() {
+		MeetingProposal proposal = peerPending();
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+
+		MeetingProposalResponse response = service.decline(lead.getId(), proposal.getId(),
+				new DeclineMeetingProposalRequest(null, null));
+
+		assertThat(response.status()).isEqualTo(MeetingProposalStatus.DECLINED);
+		verify(peerMeetingProposalService).tellDeclined(proposal, lead);
+		verify(notificationService, never()).create(any(), any(), anyString(), anyString(), anyString());
 	}
 
 	@Test
@@ -745,6 +779,15 @@ class MeetingProposalServiceTest {
 		meeting.setDurationMinutes(60);
 		meeting.setAgenda("Finansal model");
 		return meeting;
+	}
+
+	private MeetingProposal peerPending() {
+		MentorshipRequest match = new MentorshipRequest();
+		match.setId(UUID.randomUUID());
+		MeetingProposal proposal = pending(null);
+		proposal.setMentorship(null);
+		proposal.setMentorshipRequest(match);
+		return proposal;
 	}
 
 	private MeetingProposal pending(UUID replacesMeetingId) {

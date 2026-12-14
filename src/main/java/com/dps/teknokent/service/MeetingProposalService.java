@@ -68,6 +68,7 @@ public class MeetingProposalService {
 	private final ProgramRepository programRepository;
 	private final NotificationService notificationService;
 	private final ProgramFeatureAccess featureAccess;
+	private final PeerMeetingProposalService peerMeetingProposalService;
 
 	private enum Side {
 		MENTOR,
@@ -251,6 +252,10 @@ public class MeetingProposalService {
 		proposal.setDeclinedBy(actorId);
 		proposal.setDeclineReason(TextUtils.normalizeOptional(request.reason()));
 		MeetingProposal saved = proposalRepository.save(proposal);
+		if (saved.getMentorshipRequest() != null) {
+			peerMeetingProposalService.tellDeclined(saved, actor);
+			return response(saved, programOf(saved), actor);
+		}
 
 		String reason = saved.getDeclineReason() == null ? "" : ": " + saved.getDeclineReason();
 		notifyProposer(saved, "notification.proposalDeclined.title", "notification.proposalDeclined.body",
@@ -275,8 +280,17 @@ public class MeetingProposalService {
 				pairLine(proposal), proposal.getScheduledAt());
 	}
 
-	/** Both sides said yes: move the replaced meeting if it is still planned, otherwise book a new one. */
+	/**
+	 * Both sides said yes: move the replaced meeting if it is still planned, otherwise book a new one. A peer match's
+	 * proposal books its session on the match.
+	 */
 	private void confirm(MeetingProposal proposal) {
+		if (proposal.getMentorshipRequest() != null) {
+			proposal.setMeetingId(peerMeetingProposalService.book(proposal));
+			proposal.setStatus(MeetingProposalStatus.CONFIRMED);
+			peerMeetingProposalService.tellConfirmed(proposal);
+			return;
+		}
 		if (proposal.getReplacesMeetingId() != null) {
 			// Locked before it is read: a bot sent or a recording deleted meanwhile must not be written over.
 			meetingRepository.findForUpdate(proposal.getReplacesMeetingId());
@@ -436,6 +450,7 @@ public class MeetingProposalService {
 		return new MeetingProposalResponse(
 				proposal.getId(),
 				proposal.getMentorship() == null ? null : proposal.getMentorship().getId(),
+				proposal.getMentorshipRequest() == null ? null : proposal.getMentorshipRequest().getId(),
 				proposal.getProgramId(),
 				program == null ? null : program.getName(),
 				proposal.getMentor().getId(),

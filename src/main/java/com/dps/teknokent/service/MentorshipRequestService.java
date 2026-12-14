@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestMessageType;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
@@ -59,6 +60,7 @@ import com.dps.teknokent.entity.RecommendationEvidenceSnapshot;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestMessageRepository;
@@ -93,6 +95,7 @@ public class MentorshipRequestService {
 	private final DocumentRequestService documentRequestService;
 	private final StartupAccessService startupAccessService;
 	private final MentorSlotHolds mentorSlotHolds;
+	private final MeetingProposalRepository meetingProposalRepository;
 
 	/**
 	 * The caller names one of their own scopes; none named is their own team's, never "everyone".
@@ -487,6 +490,11 @@ public class MentorshipRequestService {
 		}
 		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
+		}
+		// A time proposed for a peer match waits for both students; booking another one now would race it.
+		if (meetingProposalRepository.existsByMentorshipRequestIdAndStatus(request.getId(),
+				MeetingProposalStatus.PENDING)) {
+			throw new ConflictException(Texts.forRequest("error.peerProposalPending"));
 		}
 
 		mentorSlotHolds.lock(request.getMentor().getId());

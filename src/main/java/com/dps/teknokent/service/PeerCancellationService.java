@@ -12,6 +12,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
@@ -31,7 +32,8 @@ import com.dps.teknokent.util.TextUtils;
 import com.dps.teknokent.util.Texts;
 
 /**
- * Either student ends an accepted peer mentoring, or cancels one of its sessions before it starts. Ending the
+ * Either student ends an accepted peer mentoring (or the program's coordinator does, {@link #endAsCoordinator}), or
+ * a student cancels one of its sessions before it starts. Ending the
  * mentoring cancels every session still to start, so the mentor's slots open again; held sessions and their reports
  * stay. Each cancelled session keeps who cancelled it, when, why and whether it was late. The other person hears of
  * it in the app and by e-mail: the mentoring's reason when one was given, a session's reason category (its note is
@@ -51,18 +53,20 @@ public class PeerCancellationService {
 	private final NotificationService notifications;
 	private final MailService mail;
 	private final ApplicationEventPublisher events;
+	private final PeerMeetingProposalService proposals;
 	private final Clock clock;
 
 	@Autowired
 	public PeerCancellationService(PeerMentoringService peerMentoringService, MentorshipRequestRepository requests,
 			MeetingRepository meetings, MentorSlotHolds holds, NotificationService notifications, MailService mail,
-			ApplicationEventPublisher events) {
-		this(peerMentoringService, requests, meetings, holds, notifications, mail, events, Clock.systemUTC());
+			ApplicationEventPublisher events, PeerMeetingProposalService proposals) {
+		this(peerMentoringService, requests, meetings, holds, notifications, mail, events, proposals,
+				Clock.systemUTC());
 	}
 
 	PeerCancellationService(PeerMentoringService peerMentoringService, MentorshipRequestRepository requests,
 			MeetingRepository meetings, MentorSlotHolds holds, NotificationService notifications, MailService mail,
-			ApplicationEventPublisher events, Clock clock) {
+			ApplicationEventPublisher events, PeerMeetingProposalService proposals, Clock clock) {
 		this.peerMentoringService = peerMentoringService;
 		this.requests = requests;
 		this.meetings = meetings;
@@ -70,6 +74,7 @@ public class PeerCancellationService {
 		this.notifications = notifications;
 		this.mail = mail;
 		this.events = events;
+		this.proposals = proposals;
 		this.clock = clock;
 	}
 
@@ -82,6 +87,43 @@ public class PeerCancellationService {
 				.filter(found -> isPeerParty(found.getSupportArea(), found.getMentorId(), found.getRequesterId(),
 						student))
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
+		Ended ended = end(requestId, parties, student, reason);
+		MentorshipRequest saved = ended.request();
+		AppUser other = otherOf(saved, student);
+		String body = Texts.get(other, "notification.peerMentoringCancelled.body", student.getFullName())
+				+ sessionsLine(other, ended.cancelledSessions());
+		tell(other, Texts.get(other, "notification.peerMentoringCancelled.title"), body, saved.getCancelReason());
+		return peerMentoringService.toResponse(saved);
+	}
+
+	/**
+	 * A coordinator ends a peer match of a program they run (the caller has checked that), as either student could:
+	 * its sessions still to come are cancelled, and both students hear of it.
+	 */
+	@Transactional
+	public void endAsCoordinator(AppUser coordinator, UUID requestId, @Nullable String reason) {
+		MentorshipRequestRepository.Parties parties = requests.findPartiesById(requestId)
+				.filter(found -> PeerTopicCategory.fromText(found.getSupportArea()) != null)
+				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
+		Ended ended = end(requestId, parties, coordinator, reason);
+		MentorshipRequest saved = ended.request();
+		for (AppUser student : List.of(saved.getMentor(), saved.getRequester())) {
+			String body = Texts.get(student, "notification.peerMatchEndedByCoordinator.body",
+					otherOf(saved, student).getFullName()) + sessionsLine(student, ended.cancelledSessions());
+			tell(student, Texts.get(student, "notification.peerMatchEndedByCoordinator.title"), body,
+					saved.getCancelReason());
+		}
+	}
+
+	private record Ended(MentorshipRequest request, int cancelledSessions) {
+	}
+
+	/**
+	 * Ends an accepted peer match for {@code by}: the request is cancelled with the reason, every session still to
+	 * start goes with it, and a time still waiting for answers is withdrawn.
+	 */
+	private Ended end(UUID requestId, MentorshipRequestRepository.Parties parties, AppUser by,
+			@Nullable String reason) {
 		requireAccepted(parties.getStatus());
 		// The mentor's row first, as booking a first session does, so that booking sees this cancel once it commits.
 		holds.lock(parties.getMentorId());
@@ -89,22 +131,21 @@ public class PeerCancellationService {
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
 		Instant now = clock.instant();
-		request.cancel(student, TextUtils.nullToEmpty(oneLine(reason)), now);
+		request.cancel(by, TextUtils.nullToEmpty(oneLine(reason)), now);
 		MentorshipRequest saved = requests.saveAndFlush(request);
 		List<Meeting> upcoming = meetings.findAllByMentorshipRequestIdForUpdate(requestId).stream()
 				.filter(meeting -> isUpcoming(meeting, now))
 				.toList();
 		// The mentoring's own reason stays on the request; its sessions only say why they went.
-		upcoming.forEach(meeting -> cancel(meeting, student, now, PeerSessionCancelCategory.MENTORING_ENDED, null));
+		upcoming.forEach(meeting -> cancel(meeting, by, now, PeerSessionCancelCategory.MENTORING_ENDED, null));
 		meetings.saveAllAndFlush(upcoming);
+		proposals.closePending(requestId, MeetingProposalStatus.WITHDRAWN);
+		return new Ended(saved, upcoming.size());
+	}
 
-		AppUser other = otherOf(request, student);
-		String body = Texts.get(other, "notification.peerMentoringCancelled.body", student.getFullName());
-		if (!upcoming.isEmpty()) {
-			body += " " + Texts.get(other, "notification.peerMentoringCancelled.sessions", upcoming.size());
-		}
-		tell(other, Texts.get(other, "notification.peerMentoringCancelled.title"), body, saved.getCancelReason());
-		return peerMentoringService.toResponse(saved);
+	private static String sessionsLine(AppUser reader, int cancelledSessions) {
+		return cancelledSessions == 0 ? ""
+				: " " + Texts.get(reader, "notification.peerMentoringCancelled.sessions", cancelledSessions);
 	}
 
 	/**

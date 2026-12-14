@@ -22,9 +22,11 @@ import org.junit.jupiter.api.Test;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
@@ -41,7 +43,8 @@ class MentorSlotHoldsTest {
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
 	private final MentorAvailabilitySlotRepository slots = mock(MentorAvailabilitySlotRepository.class);
 	private final AppUserRepository users = mock(AppUserRepository.class);
-	private final MentorSlotHolds holds = new MentorSlotHolds(requests, meetings, slots, users);
+	private final MeetingProposalRepository proposals = mock(MeetingProposalRepository.class);
+	private final MentorSlotHolds holds = new MentorSlotHolds(requests, meetings, slots, users, proposals);
 
 	@Test
 	void anOpenPeerRequestHoldsTheTimeItsStudentPickedAndOnlyOpenOnesAreAsked() {
@@ -55,6 +58,20 @@ class MentorSlotHoldsTest {
 		assertThat(holds.heldTimes(MENTOR_ID)).containsExactly(HELD);
 		assertThat(holds.isTaken(MENTOR_ID, HELD)).isTrue();
 		assertThat(holds.isTaken(MENTOR_ID, FREE)).isFalse();
+	}
+
+	@Test
+	void aPendingTimeProposedForAPeerMatchHoldsItsMinuteForOneMentorAndForMany() {
+		MeetingProposal proposal = new MeetingProposal();
+		AppUser mentor = new AppUser();
+		mentor.setId(MENTOR_ID);
+		proposal.setMentor(mentor);
+		proposal.setScheduledAt(BOOKED.plusSeconds(30));
+		when(proposals.findPendingPeerByMentorIdIn(eq(List.of(MENTOR_ID)), any())).thenReturn(List.of(proposal));
+
+		assertThat(holds.heldTimes(MENTOR_ID)).containsExactly(BOOKED);
+		assertThat(holds.isTaken(MENTOR_ID, BOOKED)).isTrue();
+		assertThat(holds.heldTimes(List.of(MENTOR_ID))).isEqualTo(Map.of(MENTOR_ID, Set.of(BOOKED)));
 	}
 
 	@Test

@@ -2,7 +2,9 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -22,6 +24,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerMeetingFormat;
@@ -33,9 +36,11 @@ import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.dto.responses.CoordinatorPeerMatchResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 
@@ -48,6 +53,7 @@ class CoordinatorPeerMatchServiceTest {
 	private final ProgramReportService report = mock(ProgramReportService.class);
 	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
+	private final MeetingProposalRepository proposals = mock(MeetingProposalRepository.class);
 	private final UUID actorId = UUID.randomUUID();
 	private final AppUser actor = new AppUser();
 	private final List<Meeting> booked = new ArrayList<>();
@@ -57,7 +63,7 @@ class CoordinatorPeerMatchServiceTest {
 	@BeforeEach
 	void setUp() {
 		actor.setId(actorId);
-		service = new CoordinatorPeerMatchService(programs, featureAccess, report, requests, meetings,
+		service = new CoordinatorPeerMatchService(programs, featureAccess, report, requests, meetings, proposals,
 				Clock.fixed(NOW, ZoneOffset.UTC));
 		program = program("Akran Mentörlüğü", ProgramType.PEER_MENTORING, ProgramStatus.ACTIVE);
 		when(report.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
@@ -126,6 +132,27 @@ class CoordinatorPeerMatchServiceTest {
 	}
 
 	@Test
+	void aHandMadeMatchIsMarkedAndShowsTheTimeWaitingForBothStudentsUntilItEnds() {
+		MentorshipRequest handMade = request("CAREER_INTERNSHIP", MentorshipRequestStatus.ACCEPTED, days(-1));
+		handMade.setMatchedBy(actor);
+		MentorshipRequest endedHandMade = request("CAREER_INTERNSHIP", MentorshipRequestStatus.CANCELLED, days(-3));
+		endedHandMade.setMatchedBy(actor);
+		endedHandMade.setCancelledAt(days(-1));
+		MentorshipRequest asked = request("CAREER_INTERNSHIP", MentorshipRequestStatus.ACCEPTED, days(-2));
+		when(requests.findByProgramIdInAndStatusIn(any(), any())).thenReturn(List.of(handMade, endedHandMade, asked));
+		when(proposals.findByMentorshipRequestIdInAndStatus(any(), eq(MeetingProposalStatus.PENDING)))
+				.thenReturn(List.of(pending(handMade, days(2)), pending(endedHandMade, days(3))));
+
+		List<CoordinatorPeerMatchResponse> rows = service.list(actorId, program.getId());
+
+		assertThat(rows)
+				.extracting(CoordinatorPeerMatchResponse::requestId, CoordinatorPeerMatchResponse::matchedByCoordinator,
+						CoordinatorPeerMatchResponse::proposedAt)
+				.containsExactlyInAnyOrder(tuple(handMade.getId(), true, days(2)),
+						tuple(endedHandMade.getId(), true, null), tuple(asked.getId(), false, null));
+	}
+
+	@Test
 	void aStartupRequestInTheSameProgramIsNotAPeerMatch() {
 		MentorshipRequest startup = request("Finansal model", MentorshipRequestStatus.ACCEPTED, days(-5));
 		when(requests.findByProgramIdInAndStatusIn(any(), any())).thenReturn(List.of(startup));
@@ -182,6 +209,15 @@ class CoordinatorPeerMatchServiceTest {
 
 		assertThatThrownBy(() -> service.list(actorId, other)).isInstanceOf(ResponseStatusException.class);
 		verifyNoInteractions(requests, meetings);
+	}
+
+	private static MeetingProposal pending(MentorshipRequest request, Instant at) {
+		MeetingProposal proposal = new MeetingProposal();
+		proposal.setId(UUID.randomUUID());
+		proposal.setMentorshipRequest(request);
+		proposal.setScheduledAt(at);
+		proposal.setStatus(MeetingProposalStatus.PENDING);
+		return proposal;
 	}
 
 	private static Instant days(long offset) {

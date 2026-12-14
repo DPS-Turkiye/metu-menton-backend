@@ -142,12 +142,17 @@ public class Meeting {
 	}
 
 	public static Meeting forMentorshipRequest(MentorshipRequest request, MentorAvailabilitySlot slot) {
+		return forMentorshipRequest(request, slot.getStartsAt(), slot.getDurationMinutes());
+	}
+
+	/** A session of the request at a time both sides agreed on, which may no longer be one of the mentor's slots. */
+	public static Meeting forMentorshipRequest(MentorshipRequest request, Instant startsAt, int durationMinutes) {
 		Meeting meeting = new Meeting();
 		meeting.mentorshipRequest = request;
 		meeting.organization = request.getOrganization();
 		meeting.mentor = request.getMentor();
-		meeting.scheduledAt = slot.getStartsAt();
-		meeting.durationMinutes = slot.getDurationMinutes();
+		meeting.scheduledAt = startsAt;
+		meeting.durationMinutes = durationMinutes;
 		meeting.agenda = request.getSupportArea() + " — Mentorluk Görüşmesi";
 		meeting.place = request.getMeetingPlace();
 		meeting.status = MeetingStatus.SCHEDULED;
