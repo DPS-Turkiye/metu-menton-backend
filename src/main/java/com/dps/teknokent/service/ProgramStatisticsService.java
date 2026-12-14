@@ -132,7 +132,7 @@ public class ProgramStatisticsService {
 		if (participants.isEmpty()) {
 			return new ProgramStatisticsResponse(
 					program.getId(),
-					new Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+					new Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
 					List.of());
 		}
 
@@ -216,12 +216,12 @@ public class ProgramStatisticsService {
 		teams.ongoing().forEach((mentorId, orgs) -> activeMenteesByMentor.put(mentorId, new HashSet<>(orgs)));
 		Map<UUID, Integer> openIncomingByMentor = new HashMap<>();
 		for (MentorshipRequest request : mentorshipRequestRepository.findByProgramId(programId)) {
-			total.add(request.getStatus());
+			total.add(request);
 			UUID requesterId = request.getRequester().getId();
 			if (!participantIds.contains(requesterId)) {
 				continue;
 			}
-			byRequester.computeIfAbsent(requesterId, id -> new RequestAccumulator()).add(request.getStatus());
+			byRequester.computeIfAbsent(requesterId, id -> new RequestAccumulator()).add(request);
 
 			UUID mentorId = request.getMentor().getId();
 			if (request.getStatus() == MentorshipRequestStatus.ACCEPTED) {
@@ -264,7 +264,7 @@ public class ProgramStatisticsService {
 				person.getEmail(),
 				department,
 				peerMentor ? ProgramParticipantRole.PEER_MENTOR : ProgramParticipantRole.STUDENT,
-				sent == null ? new RequestCounts(0, 0, 0, 0) : sent.toCounts(),
+				sent == null ? new RequestCounts(0, 0, 0, 0, 0) : sent.toCounts(),
 				sessions.counts(),
 				mentoring,
 				sessions.lastHeldAt(),
@@ -288,6 +288,7 @@ public class ProgramStatisticsService {
 				programRequests.accepted(),
 				programRequests.declined(),
 				programRequests.open(),
+				programRequests.handMatched(),
 				programSessions.scheduled(),
 				programSessions.held(),
 				programSessions.cancelled(),
@@ -524,15 +525,22 @@ public class ProgramStatisticsService {
 	/**
 	 * Tallies a participant's sent requests. {@code CANCELLED} can only be reached from {@code ACCEPTED}
 	 * ({@code PeerCancellationService.cancelMentoring}), so an accepted-then-ended mentoring stays counted in
-	 * {@code accepted} as well as {@code sent}; {@code WITHDRAWN} sits only in {@code sent}.
+	 * {@code accepted} as well as {@code sent}; {@code WITHDRAWN} sits only in {@code sent}. A coordinator's hand
+	 * match was never sent by the student, so it sits only in {@code handMatched}.
 	 */
 	private static final class RequestAccumulator {
 		private int sent;
 		private int accepted;
 		private int declined;
 		private int open;
+		private int handMatched;
 
-		void add(MentorshipRequestStatus status) {
+		void add(MentorshipRequest request) {
+			if (request.getMatchedBy() != null) {
+				handMatched++;
+				return;
+			}
+			MentorshipRequestStatus status = request.getStatus();
 			sent++;
 			if (status == MentorshipRequestStatus.ACCEPTED || status == MentorshipRequestStatus.CANCELLED) {
 				accepted++;
@@ -544,7 +552,7 @@ public class ProgramStatisticsService {
 		}
 
 		RequestCounts toCounts() {
-			return new RequestCounts(sent, accepted, declined, open);
+			return new RequestCounts(sent, accepted, declined, open, handMatched);
 		}
 	}
 }
