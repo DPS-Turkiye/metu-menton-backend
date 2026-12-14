@@ -491,17 +491,18 @@ public class MentorshipRequestService {
 		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
 		}
-		// A time proposed for a peer match waits for both students; booking another one now would race it.
-		if (meetingProposalRepository.existsByMentorshipRequestIdAndStatus(request.getId(),
-				MeetingProposalStatus.PENDING)) {
-			throw new ConflictException(Texts.forRequest("error.peerProposalPending"));
-		}
 
 		mentorSlotHolds.lock(request.getMentor().getId());
 		// Read again under the lock: a peer mentoring ended meanwhile has committed by now (it takes the same lock).
 		if (mentorshipRequestRepository.findStatusById(request.getId())
 				.filter(MentorshipRequestStatus.ACCEPTED::equals).isEmpty()) {
 			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
+		}
+		// A time proposed for the peer match waits for both students (proposing takes the same lock); booking another
+		// one now would leave it unconfirmable.
+		if (meetingProposalRepository.existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(request.getId(),
+				MeetingProposalStatus.PENDING, Instant.now())) {
+			throw new ConflictException(Texts.forRequest("error.peerProposalPending"));
 		}
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(booking.slotId())
 				.orElseThrow(() -> new ResourceNotFoundException("Availability slot not found: " + booking.slotId()));

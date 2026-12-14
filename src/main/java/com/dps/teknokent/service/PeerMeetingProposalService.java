@@ -83,12 +83,16 @@ public class PeerMeetingProposalService {
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
 		requireNoLiveSession(request);
+		boolean mentorSide = request.getMentor().getId().equals(student.getId());
+		AppUser other = mentorSide ? request.getRequester() : request.getMentor();
+		// An erased account keeps its requests but could never answer the new time.
+		if (other.getStatus() != UserAccountStatus.APPROVED) {
+			throw new ConflictException(Texts.forRequest("error.peerMentoringNotActive"));
+		}
 		MentorAvailabilitySlot slot = requireFreeSlot(request.getMentor(), request.getRequester(), slotId,
 				request.getId());
-		boolean mentorSide = request.getMentor().getId().equals(student.getId());
 		MeetingProposal proposal = open(request, student.getId(), slot.getStartsAt(), slot.getDurationMinutes(),
 				mentorSide, !mentorSide);
-		AppUser other = mentorSide ? request.getRequester() : request.getMentor();
 		tell(other, "notification.peerProposalNewTime.title", "notification.peerProposalNewTime.body",
 				student.getFullName(), when(proposal, other));
 	}
@@ -107,9 +111,8 @@ public class PeerMeetingProposalService {
 
 	/**
 	 * One of the mentor's slots the two may meet in, once the mentor's row is locked: a 409 when it is not the
-	 * mentor's,
-	 * already taken or held, or when either student has something else then. {@code ownRequestId}'s pending proposal
-	 * is about to be replaced, so its time does not count against the new one.
+	 * mentor's, already taken or held, or when either student has something else then. {@code ownRequestId}'s pending
+	 * proposal is about to be replaced, so its time does not count against the new one.
 	 */
 	MentorAvailabilitySlot requireFreeSlot(AppUser mentor, AppUser mentee, UUID slotId,
 			@Nullable UUID ownRequestId) {
@@ -162,9 +165,18 @@ public class PeerMeetingProposalService {
 	}
 
 	/**
+	 * Takes the mentor's lock before a peer match's proposal is read for an answer, as proposing, ending and booking
+	 * take it, so two answers, a new time or an end never cross and the proposal is read as they left it. Any other
+	 * proposal is left alone.
+	 */
+	void lockMatchOf(UUID proposalId) {
+		proposals.findPeerMentorIdById(proposalId).ifPresent(holds::lock);
+	}
+
+	/**
 	 * Both students accepted: the session is booked on the match, under the mentor's lock, as accepting a student's
-	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session, or the mentor's
-	 * time was booked meanwhile.
+	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session, the time has
+	 * passed, or either student was booked at that time meanwhile.
 	 */
 	UUID book(MeetingProposal proposal) {
 		MentorshipRequest request = Objects.requireNonNull(proposal.getMentorshipRequest());
@@ -174,9 +186,10 @@ public class PeerMeetingProposalService {
 		if (!proposal.getScheduledAt().isAfter(Instant.now())) {
 			throw new ConflictException(Texts.forRequest("error.meetingInPast"));
 		}
-		if (meetings.existsByMentorIdAndScheduledAtAndStatus(request.getMentor().getId(), proposal.getScheduledAt(),
-				MeetingStatus.SCHEDULED)) {
-			throw new ConflictException(Texts.forRequest("error.peerSlotUnavailable"));
+		Busy time = Busy.of(proposal.getScheduledAt(), proposal.getDurationMinutes());
+		if (busyTimes(request.getMentor(), request.getRequester(), request.getId()).stream()
+				.anyMatch(taken -> taken.overlaps(time))) {
+			throw new ConflictException(Texts.forRequest("error.peerSlotClash"));
 		}
 		return meetings.saveAndFlush(Meeting.forMentorshipRequest(request, proposal.getScheduledAt(),
 				proposal.getDurationMinutes())).getId();
@@ -289,8 +302,11 @@ public class PeerMeetingProposalService {
 		}
 
 		boolean overlaps(MentorAvailabilitySlot slot) {
-			Instant slotEnd = slot.getStartsAt().plus(Duration.ofMinutes(slot.getDurationMinutes()));
-			return slot.getStartsAt().isBefore(end) && slotEnd.isAfter(start);
+			return overlaps(Busy.of(slot.getStartsAt(), slot.getDurationMinutes()));
+		}
+
+		boolean overlaps(Busy other) {
+			return other.start().isBefore(end) && other.end().isAfter(start);
 		}
 	}
 }

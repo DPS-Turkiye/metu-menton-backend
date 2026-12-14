@@ -1204,17 +1204,22 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
-	void scheduleMeeting_waitsWhileATimeProposedForThePeerMatchIsPending() {
+	void scheduleMeeting_waitsWhileATimeProposedForThePeerMatchIsPendingReadUnderTheLock() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
 		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
 		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
-		when(meetingProposalRepository.existsByMentorshipRequestIdAndStatus(REQUEST_ID, MeetingProposalStatus.PENDING))
-				.thenReturn(true);
+		when(mentorshipRequestRepository.findStatusById(REQUEST_ID))
+				.thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
+		when(meetingProposalRepository.existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(eq(REQUEST_ID),
+				eq(MeetingProposalStatus.PENDING), any())).thenReturn(true);
 
 		assertThatThrownBy(() -> mentorshipRequestService.scheduleMeeting(REQUEST_ID,
 				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
 				.isInstanceOf(ConflictException.class);
-		verify(mentorSlotHolds, never()).lock(any());
+		InOrder order = inOrder(mentorSlotHolds, meetingProposalRepository);
+		order.verify(mentorSlotHolds).lock(request.getMentor().getId());
+		order.verify(meetingProposalRepository).existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(eq(REQUEST_ID),
+				eq(MeetingProposalStatus.PENDING), any());
 		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 

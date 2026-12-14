@@ -3,6 +3,7 @@ package com.dps.teknokent.repository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,6 +32,14 @@ public interface MeetingProposalRepository extends JpaRepository<MeetingProposal
 	List<MeetingProposal> findByMentorshipRequestIdAndStatus(UUID mentorshipRequestId, MeetingProposalStatus status);
 
 	boolean existsByMentorshipRequestIdAndStatus(UUID mentorshipRequestId, MeetingProposalStatus status);
+
+	/** A pending time for the match still to come; one whose time passed unanswered no longer counts. */
+	boolean existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(UUID mentorshipRequestId,
+			MeetingProposalStatus status, Instant after);
+
+	/** The mentor of a peer match's proposal; empty for any other proposal. */
+	@Query("select p.mentor.id from MeetingProposal p where p.id = :id and p.mentorshipRequest is not null")
+	Optional<UUID> findPeerMentorIdById(@Param("id") UUID id);
 
 	List<MeetingProposal> findByMentorshipRequestIdInAndStatus(Collection<UUID> mentorshipRequestIds,
 			MeetingProposalStatus status);

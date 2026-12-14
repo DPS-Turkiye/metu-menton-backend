@@ -190,7 +190,9 @@ public class MeetingProposalService {
 		if (scope.isEmpty()) {
 			return List.of();
 		}
+		// A peer match's time is the two students' to answer; Akran eşleşmeleri shows it, not this list.
 		return proposalRepository.findByProgramIdInOrderByCreatedAtDesc(scope.keySet()).stream()
+				.filter(proposal -> proposal.getMentorshipRequest() == null)
 				.map(proposal -> response(proposal, scope.get(proposal.getProgramId()), null))
 				.toList();
 	}
@@ -225,6 +227,7 @@ public class MeetingProposalService {
 
 	@Transactional
 	public MeetingProposalResponse accept(UUID actorId, UUID proposalId) {
+		peerMeetingProposalService.lockMatchOf(proposalId);
 		AppUser actor = requireUser(actorId);
 		MeetingProposal proposal = requirePending(proposalId);
 		Side side = requireSide(actor, proposal);
@@ -245,6 +248,7 @@ public class MeetingProposalService {
 
 	@Transactional
 	public MeetingProposalResponse decline(UUID actorId, UUID proposalId, DeclineMeetingProposalRequest request) {
+		peerMeetingProposalService.lockMatchOf(proposalId);
 		AppUser actor = requireUser(actorId);
 		MeetingProposal proposal = requirePending(proposalId);
 		requireSide(actor, proposal);

@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -184,6 +185,7 @@ class MeetingProposalServiceTest {
 		assertThat(confirmed.status()).isEqualTo(MeetingProposalStatus.CONFIRMED);
 		assertThat(confirmed.meetingId()).isEqualTo(booked);
 		assertThat(confirmed.mentorshipRequestId()).isEqualTo(proposal.getMentorshipRequest().getId());
+		verify(peerMeetingProposalService, times(2)).lockMatchOf(proposal.getId());
 		verify(peerMeetingProposalService).tellConfirmed(proposal);
 		verify(meetingService, never()).createSettled(any());
 		verify(notificationService, never()).create(eq(coordinator), any(), anyString(), anyString(), anyString());
@@ -198,6 +200,7 @@ class MeetingProposalServiceTest {
 				new DeclineMeetingProposalRequest(null, null));
 
 		assertThat(response.status()).isEqualTo(MeetingProposalStatus.DECLINED);
+		verify(peerMeetingProposalService).lockMatchOf(proposal.getId());
 		verify(peerMeetingProposalService).tellDeclined(proposal, lead);
 		verify(notificationService, never()).create(any(), any(), anyString(), anyString(), anyString());
 	}
@@ -523,9 +526,11 @@ class MeetingProposalServiceTest {
 		when(programService.scopeOf(coordinator.getId(), List.of(program), program.getId()))
 				.thenReturn(List.of(program));
 		when(proposalRepository.findByProgramIdInOrderByCreatedAtDesc(Set.of(program.getId())))
-				.thenReturn(List.of(proposal));
+				.thenReturn(List.of(proposal, peerPending()));
 
 		List<MeetingProposalResponse> listed = service.coordinatorList(coordinator.getId(), program.getId(), null);
+
+		// A peer match's time is the students' to answer; it shows in Akran eşleşmeleri instead.
 
 		assertThat(listed).singleElement().satisfies(item -> {
 			assertThat(item.programName()).isEqualTo("METU Stars 2026");

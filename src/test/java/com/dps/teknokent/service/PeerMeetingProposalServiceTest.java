@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -195,10 +196,41 @@ class PeerMeetingProposalServiceTest {
 		MeetingProposal past = proposal(Instant.now().minus(Duration.ofMinutes(1)), coordinator.getId());
 		assertThatThrownBy(() -> service.book(past)).isInstanceOf(ConflictException.class);
 
-		when(meetings.existsByMentorIdAndScheduledAtAndStatus(mentor.getId(), proposal.getScheduledAt(),
-				MeetingStatus.SCHEDULED)).thenReturn(true);
+		// Either student booked into the time meanwhile, in any role, even starting at another minute.
+		Meeting overlapping = new Meeting();
+		overlapping.setScheduledAt(proposal.getScheduledAt().plus(Duration.ofMinutes(20)));
+		overlapping.setDurationMinutes(45);
+		when(meetings.findByMentorIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+				eq(List.of(mentor.getId(), mentee.getId())), eq(MeetingStatus.SCHEDULED), any(), any()))
+				.thenReturn(List.of(overlapping));
 		assertThatThrownBy(() -> service.book(proposal)).isInstanceOf(ConflictException.class);
 		verify(meetings, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void aPeerProposalIsAnsweredUnderItsMentorsLockAndAnyOtherIsLeftAlone() {
+		UUID peer = UUID.randomUUID();
+		UUID menton = UUID.randomUUID();
+		when(proposals.findPeerMentorIdById(peer)).thenReturn(Optional.of(mentor.getId()));
+		when(proposals.findPeerMentorIdById(menton)).thenReturn(Optional.empty());
+
+		service.lockMatchOf(peer);
+		service.lockMatchOf(menton);
+
+		verify(holds).lock(mentor.getId());
+		verifyNoMoreInteractions(holds);
+	}
+
+	@Test
+	void noNewTimeIsSuggestedToAnErasedAccount() {
+		when(peerMentoring.requireStudent(mentee.getId())).thenReturn(mentee);
+		when(requests.findPartiesById(request.getId())).thenAnswer(call -> Optional.of(partiesOf(request)));
+		when(requests.findForUpdate(request.getId())).thenReturn(Optional.of(request));
+		mentor.setStatus(UserAccountStatus.REJECTED);
+
+		assertThatThrownBy(() -> service.suggest(mentee.getId(), request.getId(), UUID.randomUUID()))
+				.isInstanceOf(ConflictException.class);
+		verify(proposals, never()).save(any());
 	}
 
 	@Test

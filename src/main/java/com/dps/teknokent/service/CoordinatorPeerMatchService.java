@@ -151,7 +151,9 @@ public class CoordinatorPeerMatchService {
 				request.getStatus() == MentorshipRequestStatus.CANCELLED,
 				request.getCancelledAt(),
 				request.getMatchedBy() != null,
-				request.getStatus() == MentorshipRequestStatus.ACCEPTED ? proposedAt : null,
+				request.getStatus() == MentorshipRequestStatus.ACCEPTED && proposedAt != null && proposedAt.isAfter(now)
+						? proposedAt
+						: null,
 				meetings.stream()
 						.sorted(Comparator.comparing(Meeting::getScheduledAt).reversed()
 								.thenComparing(Meeting::getId))
