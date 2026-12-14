@@ -21,9 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
@@ -43,6 +45,9 @@ import lombok.RequiredArgsConstructor;
  * <p>Only peer requests hold, and only their one picked time: their topic code is written by
  * {@link PeerMentoringService} alone (a caller's own request may not use one), so the free-text times a startup's
  * request lists, or a forged list of times, hold nothing.
+ *
+ * <p>A time proposed for a peer match's session (by its coordinator or one of the two students) holds too, while it
+ * waits for answers and has not started: it is the match's to confirm.
  */
 @Service
 @RequiredArgsConstructor
@@ -62,6 +67,7 @@ public class MentorSlotHolds {
 	private final MeetingRepository meetingRepository;
 	private final MentorAvailabilitySlotRepository mentorAvailabilitySlotRepository;
 	private final AppUserRepository appUserRepository;
+	private final MeetingProposalRepository meetingProposalRepository;
 
 	/**
 	 * Locks the mentor's row until the caller's transaction ends, so two people taking the same time at once can't
@@ -72,14 +78,22 @@ public class MentorSlotHolds {
 		appUserRepository.findByIdForUpdate(mentorId);
 	}
 
-	/** The start times the mentor's open peer requests sent in the last {@link #HOLD_FOR} hold, to the minute. */
+	/**
+	 * The start times the mentor's open peer requests sent in the last {@link #HOLD_FOR} hold, and those of the
+	 * mentor's pending peer proposals, to the minute.
+	 */
 	@Transactional(readOnly = true)
 	public Set<Instant> heldTimes(UUID mentorId) {
 		Instant now = Instant.now();
-		return mentorshipRequestRepository.findByMentorIdAndStatusIn(mentorId, OPEN).stream()
+		Set<Instant> held = new HashSet<>();
+		mentorshipRequestRepository.findByMentorIdAndStatusIn(mentorId, OPEN).stream()
 				.map(request -> heldTime(request, now))
 				.flatMap(Optional::stream)
-				.collect(Collectors.toUnmodifiableSet());
+				.forEach(held::add);
+		meetingProposalRepository.findPendingPeerByMentorIdIn(List.of(mentorId), now).stream()
+				.map(MentorSlotHolds::proposedTime)
+				.forEach(held::add);
+		return Set.copyOf(held);
 	}
 
 	/** {@link #heldTimes(UUID)} for many mentors in one query; a mentor holding nothing is left out. */
@@ -94,7 +108,14 @@ public class MentorSlotHolds {
 		mentorshipRequestRepository.findByMentorIdInAndStatusInAndCreatedAtAfter(mentorIds, OPEN, now.minus(HOLD_FOR))
 				.forEach(request -> heldTime(request, now).ifPresent(startsAt -> held
 						.computeIfAbsent(request.getMentor().getId(), mentorId -> new HashSet<>()).add(startsAt)));
+		meetingProposalRepository.findPendingPeerByMentorIdIn(mentorIds, now)
+				.forEach(proposal -> held.computeIfAbsent(proposal.getMentor().getId(), mentorId -> new HashSet<>())
+						.add(proposedTime(proposal)));
 		return held;
+	}
+
+	private static Instant proposedTime(MeetingProposal proposal) {
+		return proposal.getScheduledAt().truncatedTo(ChronoUnit.MINUTES);
 	}
 
 	/**

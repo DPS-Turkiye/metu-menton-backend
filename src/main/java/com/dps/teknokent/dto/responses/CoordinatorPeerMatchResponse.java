@@ -29,6 +29,8 @@ public record CoordinatorPeerMatchResponse(
 		@Nullable Instant matchedAt,
 		boolean ended,
 		@Nullable Instant endedAt,
+		boolean matchedByCoordinator,
+		@Nullable Instant proposedAt,
 		List<Session> sessions) {
 
 	/** A session of the match, in the state the program report's Görüşmeler list gives it. */

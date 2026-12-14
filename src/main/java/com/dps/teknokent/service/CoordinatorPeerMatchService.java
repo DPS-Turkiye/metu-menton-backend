@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerSessionState;
@@ -27,9 +28,11 @@ import com.dps.teknokent.dto.responses.CoordinatorPeerMatchResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.util.Texts;
@@ -52,24 +55,26 @@ public class CoordinatorPeerMatchService {
 	private final ProgramReportService programReportService;
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MeetingRepository meetingRepository;
+	private final MeetingProposalRepository meetingProposalRepository;
 	private final Clock clock;
 
 	@Autowired
 	public CoordinatorPeerMatchService(CoordinatorProgramService programService, ProgramFeatureAccess featureAccess,
 			ProgramReportService programReportService, MentorshipRequestRepository mentorshipRequestRepository,
-			MeetingRepository meetingRepository) {
+			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository) {
 		this(programService, featureAccess, programReportService, mentorshipRequestRepository, meetingRepository,
-				Clock.systemUTC());
+				meetingProposalRepository, Clock.systemUTC());
 	}
 
 	CoordinatorPeerMatchService(CoordinatorProgramService programService, ProgramFeatureAccess featureAccess,
 			ProgramReportService programReportService, MentorshipRequestRepository mentorshipRequestRepository,
-			MeetingRepository meetingRepository, Clock clock) {
+			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository, Clock clock) {
 		this.programService = programService;
 		this.featureAccess = featureAccess;
 		this.programReportService = programReportService;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.meetingRepository = meetingRepository;
+		this.meetingProposalRepository = meetingProposalRepository;
 		this.clock = clock;
 	}
 
@@ -92,12 +97,18 @@ public class CoordinatorPeerMatchService {
 		if (matches.isEmpty()) {
 			return List.of();
 		}
-		Map<UUID, List<Meeting>> sessions = meetingRepository
-				.findByMentorshipRequestIdIn(matches.stream().map(MentorshipRequest::getId).toList()).stream()
+		List<UUID> matchIds = matches.stream().map(MentorshipRequest::getId).toList();
+		Map<UUID, List<Meeting>> sessions = meetingRepository.findByMentorshipRequestIdIn(matchIds).stream()
 				.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getId()));
+		// A match has at most one pending proposal; the earliest wins should two ever coexist.
+		Map<UUID, Instant> proposed = meetingProposalRepository
+				.findByMentorshipRequestIdInAndStatus(matchIds, MeetingProposalStatus.PENDING).stream()
+				.collect(Collectors.toMap(proposal -> proposal.getMentorshipRequest().getId(),
+						MeetingProposal::getScheduledAt, (first, second) -> first.isBefore(second) ? first : second));
 		Instant now = clock.instant();
 		return matches.stream()
-				.map(request -> row(request, sessions.getOrDefault(request.getId(), List.of()), now))
+				.map(request -> row(request, sessions.getOrDefault(request.getId(), List.of()),
+						proposed.get(request.getId()), now))
 				.sorted(Comparator.comparingInt(CoordinatorPeerMatchService::rank)
 						.thenComparing(CoordinatorPeerMatchService::nextPlanned,
 								Comparator.nullsLast(Comparator.naturalOrder()))
@@ -125,7 +136,8 @@ public class CoordinatorPeerMatchService {
 				.toList();
 	}
 
-	private static CoordinatorPeerMatchResponse row(MentorshipRequest request, List<Meeting> meetings, Instant now) {
+	private static CoordinatorPeerMatchResponse row(MentorshipRequest request, List<Meeting> meetings,
+			@Nullable Instant proposedAt, Instant now) {
 		Program program = request.getProgram();
 		return new CoordinatorPeerMatchResponse(
 				request.getId(),
@@ -138,6 +150,10 @@ public class CoordinatorPeerMatchService {
 				request.getAcceptedAt(),
 				request.getStatus() == MentorshipRequestStatus.CANCELLED,
 				request.getCancelledAt(),
+				request.getMatchedBy() != null,
+				request.getStatus() == MentorshipRequestStatus.ACCEPTED && proposedAt != null && proposedAt.isAfter(now)
+						? proposedAt
+						: null,
 				meetings.stream()
 						.sorted(Comparator.comparing(Meeting::getScheduledAt).reversed()
 								.thenComparing(Meeting::getId))

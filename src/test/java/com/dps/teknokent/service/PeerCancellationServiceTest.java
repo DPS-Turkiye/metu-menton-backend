@@ -27,6 +27,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
@@ -51,8 +52,9 @@ class PeerCancellationServiceTest {
 	private final NotificationService notifications = mock(NotificationService.class);
 	private final MailService mail = mock(MailService.class);
 	private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+	private final PeerMeetingProposalService proposals = mock(PeerMeetingProposalService.class);
 	private final PeerCancellationService service = new PeerCancellationService(peerMentoring, requests, meetings,
-			holds, notifications, mail, events, Clock.fixed(NOW, ZoneOffset.UTC));
+			holds, notifications, mail, events, proposals, Clock.fixed(NOW, ZoneOffset.UTC));
 
 	private AppUser mentee;
 	private AppUser mentor;
@@ -354,6 +356,42 @@ class PeerCancellationServiceTest {
 		assertThat(soon.getRecordingStoppedAt()).isNotNull();
 		assertThat(soon.getRecordingDeletedAt()).isNotNull();
 		verify(events).publishEvent(new PeerBotRecall.Recalled(soon.getId(), soon.getMeetLink(), false));
+	}
+
+	@Test
+	void theCoordinatorEndsAMatchAndBothStudentsHearWhileItsPendingTimeIsWithdrawn() {
+		AppUser coordinator = user("Koordinatör Kişi");
+		Meeting next = session(NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		when(meetings.findAllByMentorshipRequestIdForUpdate(request.getId())).thenReturn(List.of(next));
+
+		service.endAsCoordinator(coordinator, request.getId(), "Yanlış eşleşme");
+
+		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.CANCELLED);
+		assertThat(request.getCancelledBy()).isSameAs(coordinator);
+		assertThat(next.getStatus()).isEqualTo(MeetingStatus.CANCELLED);
+		assertThat(next.getCancelCategory()).isEqualTo(PeerSessionCancelCategory.MENTORING_ENDED);
+		verify(proposals).closePending(request.getId(), MeetingProposalStatus.WITHDRAWN);
+		verify(notifications).create(eq(mentee), eq(NotificationCategory.MEETING_CHANGE),
+				eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
+				argThat(body -> body.startsWith("Koordinatörün Mert Mentor ile akran mentorluğunuzu sonlandırdı.")
+						&& body.contains("Sebep: Yanlış eşleşme")),
+				eq("/student/appointments"));
+		verify(notifications).create(eq(mentor), eq(NotificationCategory.MEETING_CHANGE),
+				eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
+				argThat(body -> body.startsWith("Koordinatörün Ayşe Mentee ile")), eq("/student/appointments"));
+		verify(mail, times(2)).sendAfterCommit(anyString(), eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
+				anyString());
+	}
+
+	@Test
+	void theCoordinatorCannotEndARequestThatIsNotAPeerMatch() {
+		AppUser coordinator = user("Koordinatör Kişi");
+		request.setSupportArea("Pazarlama");
+
+		assertThatThrownBy(() -> service.endAsCoordinator(coordinator, request.getId(), null))
+				.isInstanceOf(ResourceNotFoundException.class);
+		verify(holds, never()).lock(any());
+		verify(proposals, never()).closePending(any(), any());
 	}
 
 	private static void withBotInRoom(Meeting meeting) {

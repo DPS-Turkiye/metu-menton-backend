@@ -30,6 +30,7 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.Mentorship;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.ConflictException;
@@ -68,6 +69,7 @@ public class MeetingProposalService {
 	private final ProgramRepository programRepository;
 	private final NotificationService notificationService;
 	private final ProgramFeatureAccess featureAccess;
+	private final PeerMeetingProposalService peerMeetingProposalService;
 
 	private enum Side {
 		MENTOR,
@@ -189,7 +191,9 @@ public class MeetingProposalService {
 		if (scope.isEmpty()) {
 			return List.of();
 		}
+		// A peer match's time is the two students' to answer; Akran eşleşmeleri shows it, not this list.
 		return proposalRepository.findByProgramIdInOrderByCreatedAtDesc(scope.keySet()).stream()
+				.filter(proposal -> proposal.getMentorshipRequest() == null)
 				.map(proposal -> response(proposal, scope.get(proposal.getProgramId()), null))
 				.toList();
 	}
@@ -205,10 +209,17 @@ public class MeetingProposalService {
 					.forEach(proposal -> open.put(proposal.getId(), proposal));
 		}
 		if (actor.getOrganization() != null) {
+			// A teammate's peer match is theirs alone, not the team's.
 			proposalRepository.findByStatusAndOrganizationIdOrderByScheduledAtAsc(
 					MeetingProposalStatus.PENDING, actor.getOrganization().getId())
+					.stream()
+					.filter(proposal -> proposal.getMentorshipRequest() == null)
 					.forEach(proposal -> open.putIfAbsent(proposal.getId(), proposal));
 		}
+		// The student's own peer matches, found by them rather than by the team they were on when matched.
+		proposalRepository.findByStatusAndMentorshipRequestRequesterIdOrderByScheduledAtAsc(
+				MeetingProposalStatus.PENDING, actorId)
+				.forEach(proposal -> open.putIfAbsent(proposal.getId(), proposal));
 		List<MeetingProposal> proposals = open.values().stream()
 				.sorted(Comparator.comparing(MeetingProposal::getScheduledAt))
 				.toList();
@@ -224,6 +235,7 @@ public class MeetingProposalService {
 
 	@Transactional
 	public MeetingProposalResponse accept(UUID actorId, UUID proposalId) {
+		peerMeetingProposalService.lockMatchOf(proposalId);
 		AppUser actor = requireUser(actorId);
 		MeetingProposal proposal = requirePending(proposalId);
 		Side side = requireSide(actor, proposal);
@@ -244,6 +256,7 @@ public class MeetingProposalService {
 
 	@Transactional
 	public MeetingProposalResponse decline(UUID actorId, UUID proposalId, DeclineMeetingProposalRequest request) {
+		peerMeetingProposalService.lockMatchOf(proposalId);
 		AppUser actor = requireUser(actorId);
 		MeetingProposal proposal = requirePending(proposalId);
 		requireSide(actor, proposal);
@@ -251,6 +264,10 @@ public class MeetingProposalService {
 		proposal.setDeclinedBy(actorId);
 		proposal.setDeclineReason(TextUtils.normalizeOptional(request.reason()));
 		MeetingProposal saved = proposalRepository.save(proposal);
+		if (saved.getMentorshipRequest() != null) {
+			peerMeetingProposalService.tellDeclined(saved, actor);
+			return response(saved, programOf(saved), actor);
+		}
 
 		String reason = saved.getDeclineReason() == null ? "" : ": " + saved.getDeclineReason();
 		notifyProposer(saved, "notification.proposalDeclined.title", "notification.proposalDeclined.body",
@@ -275,8 +292,17 @@ public class MeetingProposalService {
 				pairLine(proposal), proposal.getScheduledAt());
 	}
 
-	/** Both sides said yes: move the replaced meeting if it is still planned, otherwise book a new one. */
+	/**
+	 * Both sides said yes: move the replaced meeting if it is still planned, otherwise book a new one. A peer match's
+	 * proposal books its session on the match.
+	 */
 	private void confirm(MeetingProposal proposal) {
+		if (proposal.getMentorshipRequest() != null) {
+			proposal.setMeetingId(peerMeetingProposalService.book(proposal));
+			proposal.setStatus(MeetingProposalStatus.CONFIRMED);
+			peerMeetingProposalService.tellConfirmed(proposal);
+			return;
+		}
 		if (proposal.getReplacesMeetingId() != null) {
 			// Locked before it is read: a bot sent or a recording deleted meanwhile must not be written over.
 			meetingRepository.findForUpdate(proposal.getReplacesMeetingId());
@@ -332,7 +358,7 @@ public class MeetingProposalService {
 			notify(proposal.getMentor(), titleKey, bodyKey, args, MENTOR_HOME);
 		}
 		if (proposal.getTeamAcceptedAt() == null) {
-			for (AppUser responder : teamResponders(proposal.getOrganization())) {
+			for (AppUser responder : teamResponders(proposal)) {
 				notify(responder, titleKey, bodyKey, args, TEAM_HOME);
 			}
 		}
@@ -364,7 +390,15 @@ public class MeetingProposalService {
 				: programRepository.findById(proposal.getProgramId()).orElse(null);
 	}
 
-	/** The team lead answers for the team; a team without a lead lets any member answer. */
+	/**
+	 * A peer match's student answers for themselves, whatever team they are on; otherwise the team lead answers for
+	 * the team, and a team without a lead lets any member answer.
+	 */
+	private List<AppUser> teamResponders(MeetingProposal proposal) {
+		MentorshipRequest match = proposal.getMentorshipRequest();
+		return match != null ? List.of(match.getRequester()) : teamResponders(proposal.getOrganization());
+	}
+
 	private List<AppUser> teamResponders(Organization organization) {
 		AppUser founder = organization.getFounder();
 		return founder != null ? List.of(founder) : members(organization);
@@ -380,7 +414,7 @@ public class MeetingProposalService {
 		if (proposal.getMentor().getId().equals(actor.getId())) {
 			return Side.MENTOR;
 		}
-		boolean responder = teamResponders(proposal.getOrganization()).stream()
+		boolean responder = teamResponders(proposal).stream()
 				.anyMatch(user -> user.getId().equals(actor.getId()));
 		return responder ? Side.TEAM : null;
 	}
@@ -436,12 +470,15 @@ public class MeetingProposalService {
 		return new MeetingProposalResponse(
 				proposal.getId(),
 				proposal.getMentorship() == null ? null : proposal.getMentorship().getId(),
+				proposal.getMentorshipRequest() == null ? null : proposal.getMentorshipRequest().getId(),
 				proposal.getProgramId(),
 				program == null ? null : program.getName(),
 				proposal.getMentor().getId(),
 				proposal.getMentor().getFullName(),
 				proposal.getOrganization().getId(),
 				proposal.getOrganization().getName(),
+				proposal.getMentorshipRequest() == null ? null
+						: proposal.getMentorshipRequest().getRequester().getFullName(),
 				nameOf(proposal.getProposedBy()),
 				proposal.getScheduledAt(),
 				proposal.getDurationMinutes(),

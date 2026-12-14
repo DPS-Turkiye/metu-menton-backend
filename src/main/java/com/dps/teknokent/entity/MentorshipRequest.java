@@ -184,6 +184,11 @@ public class MentorshipRequest {
 	@Column(name = "cancel_reason", length = 500)
 	private String cancelReason;
 
+	/** The coordinator who paired these two by hand; null for a request the student sent. */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "matched_by_id")
+	private AppUser matchedBy;
+
 	public void planSessions(Integer plannedSessionCount) {
 		this.plannedSessionCount = plannedSessionCount;
 	}

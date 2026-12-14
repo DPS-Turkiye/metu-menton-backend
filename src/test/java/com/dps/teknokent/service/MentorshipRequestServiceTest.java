@@ -38,6 +38,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestMessageType;
@@ -72,6 +73,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestMessageRepository;
@@ -90,6 +92,9 @@ class MentorshipRequestServiceTest {
 
 	@Mock
 	private MentorshipRequestWorkspaceQuery mentorshipRequestWorkspaceQuery;
+
+	@Mock
+	private MeetingProposalRepository meetingProposalRepository;
 
 	@Mock
 	private MentorshipRequestRecommendationRunRepository recommendationRunRepository;
@@ -1199,6 +1204,26 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void scheduleMeeting_waitsWhileATimeProposedForThePeerMatchIsPendingReadUnderTheLock() {
+		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
+		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.empty());
+		when(mentorshipRequestRepository.findStatusById(REQUEST_ID))
+				.thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
+		when(meetingProposalRepository.existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(eq(REQUEST_ID),
+				eq(MeetingProposalStatus.PENDING), any())).thenReturn(true);
+
+		assertThatThrownBy(() -> mentorshipRequestService.scheduleMeeting(REQUEST_ID,
+				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
+				.isInstanceOf(ConflictException.class);
+		InOrder order = inOrder(mentorSlotHolds, meetingProposalRepository);
+		order.verify(mentorSlotHolds).lock(request.getMentor().getId());
+		order.verify(meetingProposalRepository).existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(eq(REQUEST_ID),
+				eq(MeetingProposalStatus.PENDING), any());
+		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
 	void scheduleMeeting_refusesOnceTheMentoringWasEndedWhileItWaitedForTheLock() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
 		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
@@ -1213,8 +1238,9 @@ class MentorshipRequestServiceTest {
 		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 
+	/** A peer proposal confirmed while this waited for the lock has booked the match's session by then. */
 	@Test
-	void scheduleMeeting_refusesASecondMeetingForTheSameRequest() {
+	void scheduleMeeting_refusesASecondMeetingForTheSameRequestReadUnderTheLock() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.ACCEPTED);
 		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
 		when(meetingRepository.findLiveByMentorshipRequestId(REQUEST_ID)).thenReturn(Optional.of(
@@ -1225,6 +1251,10 @@ class MentorshipRequestServiceTest {
 				new ScheduleMentorshipRequest(REQUESTER_ID, UUID.randomUUID())))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("already been scheduled");
+		InOrder order = inOrder(mentorSlotHolds, meetingRepository);
+		order.verify(mentorSlotHolds).lock(request.getMentor().getId());
+		order.verify(meetingRepository).findLiveByMentorshipRequestId(REQUEST_ID);
+		verify(meetingRepository, never()).saveAndFlush(any());
 	}
 
 	@Test

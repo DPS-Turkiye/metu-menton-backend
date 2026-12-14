@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestMessageType;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
@@ -59,6 +60,7 @@ import com.dps.teknokent.entity.RecommendationEvidenceSnapshot;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestMessageRepository;
@@ -93,6 +95,7 @@ public class MentorshipRequestService {
 	private final DocumentRequestService documentRequestService;
 	private final StartupAccessService startupAccessService;
 	private final MentorSlotHolds mentorSlotHolds;
+	private final MeetingProposalRepository meetingProposalRepository;
 
 	/**
 	 * The caller names one of their own scopes; none named is their own team's, never "everyone".
@@ -485,15 +488,22 @@ public class MentorshipRequestService {
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
 			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
 		}
+
+		mentorSlotHolds.lock(request.getMentor().getId());
+		// Under the lock: a peer match's proposal confirmed meanwhile (it takes the same lock) has booked its session.
 		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
 			throw new InvalidRequestException("A meeting has already been scheduled for this request");
 		}
-
-		mentorSlotHolds.lock(request.getMentor().getId());
 		// Read again under the lock: a peer mentoring ended meanwhile has committed by now (it takes the same lock).
 		if (mentorshipRequestRepository.findStatusById(request.getId())
 				.filter(MentorshipRequestStatus.ACCEPTED::equals).isEmpty()) {
 			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
+		}
+		// A time proposed for the peer match waits for both students (proposing takes the same lock); booking another
+		// one now would leave it unconfirmable.
+		if (meetingProposalRepository.existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(request.getId(),
+				MeetingProposalStatus.PENDING, Instant.now())) {
+			throw new ConflictException(Texts.forRequest("error.peerProposalPending"));
 		}
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(booking.slotId())
 				.orElseThrow(() -> new ResourceNotFoundException("Availability slot not found: " + booking.slotId()));

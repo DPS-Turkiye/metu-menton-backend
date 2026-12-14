@@ -22,6 +22,7 @@ import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
 import com.dps.teknokent.dto.requests.PeerCancellationRequest;
 import com.dps.teknokent.dto.requests.PeerRecordingConsentRequest;
 import com.dps.teknokent.dto.requests.PeerSessionCancellationRequest;
+import com.dps.teknokent.dto.requests.ProposePeerSessionTimeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorIntakeRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileDraftRequest;
 import com.dps.teknokent.dto.requests.SavePeerMentorProfileRequest;
@@ -39,6 +40,7 @@ import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.PeerAppointmentService;
 import com.dps.teknokent.service.PeerCancellationService;
+import com.dps.teknokent.service.PeerMeetingProposalService;
 import com.dps.teknokent.service.PeerMentorDraftService;
 import com.dps.teknokent.service.PeerMentoringService;
 import com.dps.teknokent.service.PeerRecordingService;
@@ -60,6 +62,7 @@ public class PeerMentoringController {
 	private final PeerRecordingService peerRecordingService;
 	private final PeerCancellationService peerCancellationService;
 	private final PeerMentorDraftService peerMentorDraftService;
+	private final PeerMeetingProposalService peerMeetingProposalService;
 	private final StudentProfileCompletionService studentProfileCompletionService;
 
 	/** {@code subTopic} keeps the mentors offering it; {@code availableThisWeek} those with a free slot this week. */
@@ -140,6 +143,27 @@ public class PeerMentoringController {
 			@RequestParam(required = false) UUID actorId) {
 		return peerCancellationService.cancelMentoring(CurrentActor.resolve(actorId), requestId,
 				request == null ? null : request.reason());
+	}
+
+	/** The mentor's times the pair may still meet in, for "Başka saat öner"; free for both students. */
+	@GetMapping("/requests/{requestId}/proposals/slots")
+	public List<MentorAvailabilitySlotResponse> proposalSlots(
+			@PathVariable UUID requestId,
+			@RequestParam(required = false) UUID actorId) {
+		return peerMeetingProposalService.slotsFor(CurrentActor.resolve(actorId), requestId);
+	}
+
+	/**
+	 * "Başka saat öner": either student of an accepted match proposes one of the mentor's free times for its session;
+	 * the other student confirms it through the meeting proposals.
+	 */
+	@PostMapping("/requests/{requestId}/proposals")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void proposeSessionTime(
+			@PathVariable UUID requestId,
+			@Valid @RequestBody ProposePeerSessionTimeRequest request,
+			@RequestParam(required = false) UUID actorId) {
+		peerMeetingProposalService.suggest(CurrentActor.resolve(actorId), requestId, request.slotId());
 	}
 
 	/** Either student cancels one session of theirs before it starts, with a reason category; the mentoring goes on. */

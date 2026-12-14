@@ -62,6 +62,14 @@ public class MeetingProposal {
 	@Column(name = "replaces_meeting_id")
 	private UUID replacesMeetingId;
 
+	/**
+	 * Set for a peer match's proposal: confirming it books the session on this request, so it counts as one of the
+	 * match's sessions. Null for a startup mentorship's proposals.
+	 */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "mentorship_request_id")
+	private MentorshipRequest mentorshipRequest;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
 	private MeetingProposalStatus status;

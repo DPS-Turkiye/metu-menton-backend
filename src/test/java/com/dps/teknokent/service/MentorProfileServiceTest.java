@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -71,6 +72,7 @@ import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilityExceptionRepository;
 import com.dps.teknokent.repository.MentorAvailabilityRuleRepository;
@@ -122,7 +124,7 @@ class MentorProfileServiceTest {
 				mentorAvailabilitySlotRepository,
 				domainLookupService, mentorshipRepository, programMentorRepository,
 				menteeProgramService, new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
-						mentorAvailabilitySlotRepository, appUserRepository));
+						mentorAvailabilitySlotRepository, appUserRepository, mock(MeetingProposalRepository.class)));
 	}
 
 	private AppUser mentor() {
