@@ -52,6 +52,9 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	@EntityGraph(attributePaths = { "author", "meeting", "meeting.mentor", "meeting.organization" })
 	Page<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds, Pageable pageable);
 
+	@EntityGraph(attributePaths = { "meeting", "author" })
+	List<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds);
+
 	/** Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"). */
 	List<MeetingFeedback> findByMeetingMentorIdAndAuthorRole(UUID mentorId, UserRole role);
 
