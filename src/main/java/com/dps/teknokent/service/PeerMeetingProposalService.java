@@ -111,6 +111,7 @@ public class PeerMeetingProposalService {
 								|| found.getRequester().getId().equals(student.getId())))
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
+		requireNoLiveSession(request);
 		List<Busy> busy = busyTimes(request.getMentor(), request.getRequester(), request.getId());
 		return holds.freeSlots(request.getMentor().getId()).stream()
 				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))

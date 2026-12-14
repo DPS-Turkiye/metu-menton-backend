@@ -213,10 +213,13 @@ public class MeetingProposalService {
 			proposalRepository.findByStatusAndOrganizationIdOrderByScheduledAtAsc(
 					MeetingProposalStatus.PENDING, actor.getOrganization().getId())
 					.stream()
-					.filter(proposal -> proposal.getMentorshipRequest() == null
-							|| proposal.getMentorshipRequest().getRequester().getId().equals(actorId))
+					.filter(proposal -> proposal.getMentorshipRequest() == null)
 					.forEach(proposal -> open.putIfAbsent(proposal.getId(), proposal));
 		}
+		// The student's own peer matches, found by them rather than by the team they were on when matched.
+		proposalRepository.findByStatusAndMentorshipRequestRequesterIdOrderByScheduledAtAsc(
+				MeetingProposalStatus.PENDING, actorId)
+				.forEach(proposal -> open.putIfAbsent(proposal.getId(), proposal));
 		List<MeetingProposal> proposals = open.values().stream()
 				.sorted(Comparator.comparing(MeetingProposal::getScheduledAt))
 				.toList();

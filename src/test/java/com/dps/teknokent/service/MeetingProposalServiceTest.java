@@ -209,11 +209,17 @@ class MeetingProposalServiceTest {
 	void aPeerTimeIsTheStudentsOwnToAnswerAndToSeeNotTheirTeamLeads() {
 		MeetingProposal proposal = peerPending(member);
 		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+		// The team query still holds the teammate's peer time; the student finds it by being its requester, team or
+		// not.
 		when(proposalRepository.findByStatusAndOrganizationIdOrderByScheduledAtAsc(
 				MeetingProposalStatus.PENDING, lumen.getId())).thenReturn(List.of(proposal));
+		when(proposalRepository.findByStatusAndMentorshipRequestRequesterIdOrderByScheduledAtAsc(
+				MeetingProposalStatus.PENDING, member.getId())).thenReturn(List.of(proposal));
+		when(proposalRepository.findByStatusAndMentorshipRequestRequesterIdOrderByScheduledAtAsc(
+				MeetingProposalStatus.PENDING, lead.getId())).thenReturn(List.of());
 		lenient().when(programRepository.findAllById(List.of(program.getId()))).thenReturn(List.of(program));
 		lead.setOrganization(lumen);
-		member.setOrganization(lumen);
+		member.setOrganization(null);
 
 		assertThat(service.mine(lead.getId())).isEmpty();
 		assertThat(service.mine(member.getId())).singleElement().satisfies(shown -> {

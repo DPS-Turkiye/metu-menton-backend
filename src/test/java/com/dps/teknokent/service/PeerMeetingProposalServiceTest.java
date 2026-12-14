@@ -242,6 +242,9 @@ class PeerMeetingProposalServiceTest {
 		assertThat(service.slotsFor(mentor.getId(), request.getId())).containsExactly(free);
 		assertThatThrownBy(() -> service.slotsFor(outsider.getId(), request.getId()))
 				.isInstanceOf(ResourceNotFoundException.class);
+		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.of(new Meeting()));
+		assertThatThrownBy(() -> service.slotsFor(mentee.getId(), request.getId()))
+				.isInstanceOf(ConflictException.class);
 		request.setStatus(MentorshipRequestStatus.CANCELLED);
 		assertThatThrownBy(() -> service.slotsFor(mentee.getId(), request.getId()))
 				.isInstanceOf(ConflictException.class);

@@ -28,6 +28,10 @@ public interface MeetingProposalRepository extends JpaRepository<MeetingProposal
 	List<MeetingProposal> findByStatusAndOrganizationIdOrderByScheduledAtAsc(
 			MeetingProposalStatus status, UUID organizationId);
 
+	/** The times proposed for the peer matches a student asked for, whatever team they are on now. */
+	List<MeetingProposal> findByStatusAndMentorshipRequestRequesterIdOrderByScheduledAtAsc(
+			MeetingProposalStatus status, UUID requesterId);
+
 	/** A peer match's proposals in one state; at most one is pending at a time. */
 	List<MeetingProposal> findByMentorshipRequestIdAndStatus(UUID mentorshipRequestId, MeetingProposalStatus status);
 
