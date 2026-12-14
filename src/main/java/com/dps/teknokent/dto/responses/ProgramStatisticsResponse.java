@@ -45,6 +45,7 @@ public record ProgramStatisticsResponse(
 			ProgramParticipantRole role,
 			RequestCounts requests,
 			SessionCounts sessions,
+			MentoringActivity mentoring,
 			@Nullable Instant lastSessionAt,
 			@Nullable MentorLoad mentorLoad) {
 	}
@@ -63,6 +64,14 @@ public record ProgramStatisticsResponse(
 	 * {@code cancelled} counts one per cancelled meeting, as {@code /cancelled-sessions} lists them.
 	 */
 	public record SessionCounts(int scheduled, int held, int cancelled, int minutes) {
+	}
+
+	/**
+	 * Booked sessions split by the participant's side, for finding who is not taking or giving mentoring. Unlike
+	 * {@link SessionCounts}, every session that was booked counts, held, still to come or past and not yet marked;
+	 * cancelled sessions and sessions marked "Gelmedi" do not. One per start time on each side.
+	 */
+	public record MentoringActivity(int sessionsTaken, int sessionsGiven) {
 	}
 
 	/** Peer-mentor load inside this program: distinct active mentees, optional capacity, and waiting requests. */
