@@ -328,6 +328,10 @@ class ProgramStatisticsServiceTest {
 				.filteredOn(r -> ProgramStatisticsService.matches(
 						r, ProgramParticipantRole.STUDENT, ParticipantActivityFilter.NOT_TAKING))
 				.containsExactly(idleStudent);
+		assertThat(rows)
+				.filteredOn(r -> ProgramStatisticsService.matches(
+						r, ProgramParticipantRole.STUDENT, ParticipantActivityFilter.NOT_GIVING))
+				.isEmpty();
 	}
 
 	@Test

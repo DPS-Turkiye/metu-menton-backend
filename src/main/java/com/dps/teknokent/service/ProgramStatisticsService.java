@@ -179,7 +179,10 @@ public class ProgramStatisticsService {
 				.toList());
 	}
 
-	/** The web app's filter pills apply the same rule (src/lib/program-statistics.ts); keep the two in step. */
+	/**
+	 * The web app's activity pills apply the same rule to the list on screen; keep the two in step. Only peer mentors
+	 * can give mentoring, so {@code NOT_GIVING} never lists a student.
+	 */
 	static boolean matches(ParticipantRow row, @Nullable ProgramParticipantRole role,
 			ParticipantActivityFilter activity) {
 		if (role != null && row.role() != role) {
