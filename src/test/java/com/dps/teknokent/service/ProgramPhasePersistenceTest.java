@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.dps.teknokent.domain.DocumentKind;
 import com.dps.teknokent.domain.UserRole;
@@ -48,6 +49,9 @@ class ProgramPhasePersistenceTest {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	@MockitoBean
+	private CoordinatorPeerOverviewService peerOverview;
 
 	private AppUser coordinator;
 	private Program program;
