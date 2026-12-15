@@ -41,9 +41,16 @@ public interface MeetingProposalRepository extends JpaRepository<MeetingProposal
 	boolean existsByMentorshipRequestIdAndStatusAndScheduledAtAfter(UUID mentorshipRequestId,
 			MeetingProposalStatus status, Instant after);
 
-	/** The mentor of a peer match's proposal; empty for any other proposal. */
-	@Query("select p.mentor.id from MeetingProposal p where p.id = :id and p.mentorshipRequest is not null")
-	Optional<UUID> findPeerMentorIdById(@Param("id") UUID id);
+	/** The two students of a peer match's proposal; empty for any other proposal. */
+	@Query("select p.mentor.id as mentorId, r.requester.id as requesterId from MeetingProposal p"
+			+ " join p.mentorshipRequest r where p.id = :id")
+	Optional<PeerParties> findPeerPartiesById(@Param("id") UUID id);
+
+	interface PeerParties {
+		UUID getMentorId();
+
+		UUID getRequesterId();
+	}
 
 	List<MeetingProposal> findByMentorshipRequestIdInAndStatus(Collection<UUID> mentorshipRequestIds,
 			MeetingProposalStatus status);

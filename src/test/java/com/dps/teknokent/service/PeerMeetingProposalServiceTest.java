@@ -177,7 +177,7 @@ class PeerMeetingProposalServiceTest {
 		assertThat(saved.getValue().getMentorshipRequest()).isSameAs(request);
 		assertThat(saved.getValue().getScheduledAt()).isEqualTo(proposal.getScheduledAt());
 		assertThat(saved.getValue().getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
-		verify(holds).lock(mentor.getId());
+		verify(holds).lockPair(mentor.getId(), mentee.getId());
 	}
 
 	@Test
@@ -209,16 +209,19 @@ class PeerMeetingProposalServiceTest {
 	}
 
 	@Test
-	void aPeerProposalIsAnsweredUnderItsMentorsLockAndAnyOtherIsLeftAlone() {
+	void aPeerProposalIsAnsweredUnderBothStudentsLocksAndAnyOtherIsLeftAlone() {
 		UUID peer = UUID.randomUUID();
 		UUID menton = UUID.randomUUID();
-		when(proposals.findPeerMentorIdById(peer)).thenReturn(Optional.of(mentor.getId()));
-		when(proposals.findPeerMentorIdById(menton)).thenReturn(Optional.empty());
+		MeetingProposalRepository.PeerParties parties = mock(MeetingProposalRepository.PeerParties.class);
+		when(parties.getMentorId()).thenReturn(mentor.getId());
+		when(parties.getRequesterId()).thenReturn(mentee.getId());
+		when(proposals.findPeerPartiesById(peer)).thenReturn(Optional.of(parties));
+		when(proposals.findPeerPartiesById(menton)).thenReturn(Optional.empty());
 
 		service.lockMatchOf(peer);
 		service.lockMatchOf(menton);
 
-		verify(holds).lock(mentor.getId());
+		verify(holds).lockPair(mentor.getId(), mentee.getId());
 		verifyNoMoreInteractions(holds);
 	}
 
@@ -322,7 +325,7 @@ class PeerMeetingProposalServiceTest {
 		request.setSupportArea("Pazarlama");
 		assertThatThrownBy(() -> service.suggest(mentee.getId(), request.getId(), UUID.randomUUID()))
 				.isInstanceOf(ResourceNotFoundException.class);
-		verify(holds, never()).lock(any());
+		verify(holds, never()).lockPair(any(), any());
 	}
 
 	@Test
