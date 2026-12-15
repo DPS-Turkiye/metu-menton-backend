@@ -45,4 +45,8 @@ public interface IskurTaskRepository extends JpaRepository<IskurTask, UUID> {
 	@Modifying(flushAutomatically = true)
 	@Query("update IskurTask t set t.groupTaskId = null where t.groupTaskId = :groupTaskId")
 	int unlinkGroupTask(@Param("groupTaskId") UUID groupTaskId);
+
+	/** Open tasks of the programs that were due before {@code day}. */
+	long countByProgramIdInAndStatusAndDueDateBefore(Collection<UUID> programIds, IskurTaskStatus status,
+			LocalDate day);
 }

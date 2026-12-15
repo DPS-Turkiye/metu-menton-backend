@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -147,6 +149,8 @@ class CoordinatorProgramServiceTest {
 	private ProgramWorkBlockers workBlockers;
 	@Mock
 	private ProgramFeatureAccess featureAccess;
+	@Mock
+	private CoordinatorPeerOverviewService peerOverview;
 	@InjectMocks
 	private CoordinatorProgramService service;
 
@@ -162,6 +166,13 @@ class CoordinatorProgramServiceTest {
 	private static final UUID KAVUN_ID = UUID.fromString("10000000-0000-0000-0000-000000000003");
 
 	private final LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
+
+	/** A startup program has no peer side; the tests that need one stub it themselves. */
+	@BeforeEach
+	void noPeerSide() {
+		lenient().when(peerOverview.of(any(), anyList(), any(), any(), any()))
+				.thenReturn(CoordinatorPeerOverviewService.Overview.NONE);
+	}
 
 	@Test
 	void classifiesByDaysSinceContactThenByOpenIssues() {
@@ -956,6 +967,37 @@ class CoordinatorProgramServiceTest {
 		assertThat(home.actions().awaitingTeams()).isEmpty();
 		assertThat(home.actions().missingNotes()).isEmpty();
 		verifyNoInteractions(actionItemRepository, mentorshipRequestRepository, meetingNoteRepository);
+	}
+
+	@Test
+	void theHomeAddsThePeerSideToItsCardsWeekAndActions() {
+		stubCoordinatorHome(program(COORDINATOR_ID));
+		stubProgramRows(List.of(), List.of(), List.of());
+		when(programEventRepository.findByProgramIdInAndStartsAtBetweenOrderByStartsAtAsc(anyCollection(), any(),
+				any()))
+				.thenReturn(List.of());
+		Instant soon = Instant.now().plus(2, ChronoUnit.HOURS);
+		var session = new CoordinatorOverviewResponse.NextMeeting(UUID.randomUUID(), "Akran görüşmesi", soon, 45,
+				null, 2, MENTOR_ID, "Ece Mentor", null, TERRA_ID, "Can Mentee", null, true);
+		var sessionItem = new CoordinatorOverviewResponse.AgendaItem(CoordinatorAgendaKind.MEETING,
+				"Akran görüşmesi", "Ece Mentor ↔ Can Mentee", soon, false);
+		var report = new CoordinatorOverviewResponse.ReportToReview(UUID.randomUUID(), PROGRAM_ID, "İŞKUR",
+				"Ece Mentor", today, 1);
+		var wait = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), PROGRAM_ID, "İŞKUR", "Ece Mentor",
+				"Can Mentee", 4);
+		when(peerOverview.of(any(), anyList(), any(), any(), any())).thenReturn(
+				new CoordinatorPeerOverviewService.Overview(3, Set.of(MENTEE_ID, KAVUN_ID), Set.of(MENTOR_ID), 1, 2,
+						1, Set.of(MENTOR_ID), session, List.of(sessionItem), List.of(report), List.of(wait),
+						List.of(wait)));
+
+		var home = service.overview(COORDINATOR_ID, null);
+
+		assertThat(home.metrics()).isEqualTo(new CoordinatorOverviewResponse.Metrics(3, 2, 1, 1, 2, 1, 1));
+		assertThat(home.nextMeeting()).isEqualTo(session);
+		assertThat(home.agenda()).containsExactly(sessionItem);
+		assertThat(home.actions().reportsToReview()).containsExactly(report);
+		assertThat(home.actions().unscheduledMatches()).containsExactly(wait);
+		assertThat(home.actions().waitingRequests()).containsExactly(wait);
 	}
 
 	@Test

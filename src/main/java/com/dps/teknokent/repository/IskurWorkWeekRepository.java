@@ -1,5 +1,6 @@
 package com.dps.teknokent.repository;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -16,4 +17,7 @@ public interface IskurWorkWeekRepository extends JpaRepository<IskurWorkWeek, UU
 
 	List<IskurWorkWeek> findByProgramIdAndWeekStartAndUserIdIn(UUID programId, LocalDate weekStart,
 			Collection<UUID> userIds);
+
+	/** Weeks whose current decision the intern objected to since {@code since}; a resend clears the objection. */
+	long countByProgramIdInAndObjectedAtAfter(Collection<UUID> programIds, Instant since);
 }

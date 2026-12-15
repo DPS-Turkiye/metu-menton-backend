@@ -43,4 +43,6 @@ public interface PeerMeetingReportRepository extends JpaRepository<PeerMeetingRe
 			""")
 	long countUnsentByProgramIdAndMentorId(@Param("programId") UUID programId, @Param("mentorId") UUID mentorId,
 			@Param("statuses") Collection<PeerReportStatus> statuses);
+
+	List<PeerMeetingReport> findByMeetingIdIn(Collection<UUID> meetingIds);
 }
