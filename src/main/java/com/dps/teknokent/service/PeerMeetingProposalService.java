@@ -1,8 +1,6 @@
 package com.dps.teknokent.service;
 
-import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -14,7 +12,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.MeetingProposalStatus;
-import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
@@ -25,7 +22,6 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
 import com.dps.teknokent.entity.MentorshipRequest;
-import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
@@ -34,6 +30,7 @@ import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.service.PeerBusyTimes.Busy;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.Texts;
 
@@ -54,9 +51,6 @@ public class PeerMeetingProposalService {
 	static final String APPOINTMENTS = "/student/appointments";
 	/** The coordinator's Mentorluklarım, which opens on Akran eşleşmeleri. */
 	static final String COORDINATOR_MATCHES = "/coordinator/mentorships";
-	/** How far ahead a time is checked against the two students' other sessions. */
-	private static final Duration LOOK_AHEAD = Duration.ofDays(366);
-
 	private final PeerMentoringService peerMentoringService;
 	private final MentorshipRequestRepository requests;
 	private final MeetingProposalRepository proposals;
@@ -65,6 +59,7 @@ public class PeerMeetingProposalService {
 	private final MentorSlotHolds holds;
 	private final AppUserRepository users;
 	private final NotificationService notifications;
+	private final PeerBusyTimes busyTimes;
 
 	/**
 	 * "Başka saat öner": either student of an accepted peer match suggests one of the mentor's free times for its
@@ -113,7 +108,7 @@ public class PeerMeetingProposalService {
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
 		requireNoLiveSession(request);
-		List<Busy> busy = busyTimes(request.getMentor(), request.getRequester(), request.getId());
+		List<Busy> busy = busyTimes.of(request.getMentor(), request.getRequester(), request.getId());
 		return holds.freeSlots(request.getMentor().getId()).stream()
 				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))
 				.map(slot -> new MentorAvailabilitySlotResponse(slot.getId(), slot.getStartsAt(),
@@ -127,7 +122,7 @@ public class PeerMeetingProposalService {
 	 */
 	@Transactional(readOnly = true)
 	public List<MentorAvailabilitySlot> freeSlotsFor(AppUser mentor, AppUser mentee) {
-		List<Busy> busy = busyTimes(mentor, mentee, null);
+		List<Busy> busy = busyTimes.of(mentor, mentee, null);
 		return holds.freeSlots(mentor.getId()).stream()
 				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))
 				.toList();
@@ -149,7 +144,7 @@ public class PeerMeetingProposalService {
 		if (holds.isTaken(mentor.getId(), slot.getStartsAt())) {
 			throw new ConflictException(Texts.forRequest("error.peerSlotUnavailable"));
 		}
-		if (busyTimes(mentor, mentee, ownRequestId).stream().anyMatch(taken -> taken.overlaps(slot))) {
+		if (busyTimes.of(mentor, mentee, ownRequestId).stream().anyMatch(taken -> taken.overlaps(slot))) {
 			throw new ConflictException(Texts.forRequest("error.peerSlotClash"));
 		}
 		return slot;
@@ -212,7 +207,7 @@ public class PeerMeetingProposalService {
 			throw new ConflictException(Texts.forRequest("error.meetingInPast"));
 		}
 		Busy time = Busy.of(proposal.getScheduledAt(), proposal.getDurationMinutes());
-		if (busyTimes(request.getMentor(), request.getRequester(), request.getId()).stream()
+		if (busyTimes.of(request.getMentor(), request.getRequester(), request.getId()).stream()
 				.anyMatch(taken -> taken.overlaps(time))) {
 			throw new ConflictException(Texts.forRequest("error.peerSlotClash"));
 		}
@@ -282,56 +277,6 @@ public class PeerMeetingProposalService {
 	private static void requireAccepted(MentorshipRequestStatus status) {
 		if (status != MentorshipRequestStatus.ACCEPTED) {
 			throw new ConflictException(Texts.forRequest("error.peerMentoringNotActive"));
-		}
-	}
-
-	/**
-	 * What either student already has from now on: their sessions as the mentor or as the mentee, and the times
-	 * pending proposals hold for them, apart from {@code ownRequestId}'s.
-	 */
-	private List<Busy> busyTimes(AppUser mentor, AppUser mentee, @Nullable UUID ownRequestId) {
-		Instant now = Instant.now();
-		// A session that started a while ago may still be running at the first free slot.
-		Instant from = now.minus(Duration.ofDays(1));
-		Instant until = now.plus(LOOK_AHEAD);
-		List<UUID> people = List.of(mentor.getId(), mentee.getId());
-		List<UUID> teams = Stream.of(mentor.getOrganization(), mentee.getOrganization())
-				.filter(Objects::nonNull)
-				.map(Organization::getId)
-				.distinct()
-				.toList();
-		List<Meeting> booked = new ArrayList<>(meetings
-				.findByMentorIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(people,
-						MeetingStatus.SCHEDULED, from, until));
-		List<MeetingProposal> proposed = new ArrayList<>(proposals.findPendingPeerByMentorIdIn(people, now));
-		if (!teams.isEmpty()) {
-			booked.addAll(meetings.findByOrganizationIdInAndStatusAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
-					teams, MeetingStatus.SCHEDULED, from, until));
-			proposed.addAll(proposals.findPendingPeerByOrganizationIdIn(teams, now));
-		}
-		List<Busy> busy = new ArrayList<>();
-		booked.forEach(meeting -> busy.add(Busy.of(meeting.getScheduledAt(), meeting.getDurationMinutes())));
-		proposed.stream()
-				.filter(proposal -> ownRequestId == null
-						|| !ownRequestId.equals(Objects.requireNonNull(proposal.getMentorshipRequest()).getId()))
-				.forEach(proposal -> busy.add(Busy.of(proposal.getScheduledAt(), proposal.getDurationMinutes())));
-		return busy;
-	}
-
-	/** A stretch of time someone is taken, [start, end). */
-	private record Busy(Instant start, Instant end) {
-
-		static Busy of(Instant start, @Nullable Integer minutes) {
-			return new Busy(start, start.plus(Duration.ofMinutes(minutes == null ? MentorSlotHolds.DEFAULT_MINUTES
-					: minutes)));
-		}
-
-		boolean overlaps(MentorAvailabilitySlot slot) {
-			return overlaps(Busy.of(slot.getStartsAt(), slot.getDurationMinutes()));
-		}
-
-		boolean overlaps(Busy other) {
-			return other.start().isBefore(end) && other.end().isAfter(start);
 		}
 	}
 }

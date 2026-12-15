@@ -56,7 +56,7 @@ class PeerMeetingProposalServiceTest {
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final NotificationService notifications = mock(NotificationService.class);
 	private final PeerMeetingProposalService service = new PeerMeetingProposalService(peerMentoring, requests,
-			proposals, meetings, slots, holds, users, notifications);
+			proposals, meetings, slots, holds, users, notifications, new PeerBusyTimes(meetings, proposals));
 
 	private AppUser mentee;
 	private AppUser mentor;
