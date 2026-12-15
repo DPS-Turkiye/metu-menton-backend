@@ -2,6 +2,7 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -191,6 +192,26 @@ class CoordinatorCalendarServiceTest {
 			assertThat(conflict.mentorName()).isEqualTo("Deniz Kaya");
 			assertThat(conflict.meetingIds()).containsExactly(canSession.getId(), mertSession.getId());
 		});
+		assertThat(calendar.summary().meetings()).isEqualTo(2);
+	}
+
+	@Test
+	void aTeamMeetingAndAPeerSessionOfOneMentorClashAndAMeetingIsNeverListedTwice() {
+		Meeting teamMeeting = meeting(ahmet, nova, at(MONDAY.plusDays(2), 11, 0));
+		stubScope(List.of(teamMeeting));
+		AppUser can = user("Can Aksoy", UserRole.MENTEE);
+		Meeting peerSession = meeting(ahmet, organization("Can Aksoy"), at(MONDAY.plusDays(2), 11, 30));
+		MentorshipRequest withCan = match(ahmet, can, "CAREER_INTERNSHIP");
+		when(peerOverview.sessions(eq(coordinator), eq(List.of(program)), any(), any())).thenReturn(List.of(
+				new PlacedSession(peerSession, withCan, program, 1),
+				new PlacedSession(teamMeeting, withCan, program, 1)));
+
+		var calendar = service.calendar(COORDINATOR_ID, null, MONDAY, MONDAY.plusDays(6));
+
+		assertThat(calendar.items()).extracting(item -> item.id(), item -> item.peer())
+				.containsExactly(tuple(teamMeeting.getId(), false), tuple(peerSession.getId(), true));
+		assertThat(calendar.conflicts()).singleElement().satisfies(conflict -> assertThat(conflict.meetingIds())
+				.containsExactly(teamMeeting.getId(), peerSession.getId()));
 		assertThat(calendar.summary().meetings()).isEqualTo(2);
 	}
 
