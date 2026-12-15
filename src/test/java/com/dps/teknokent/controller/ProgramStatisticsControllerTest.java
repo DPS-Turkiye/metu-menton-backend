@@ -52,14 +52,14 @@ class ProgramStatisticsControllerTest {
 
 	private final ProgramStatisticsResponse sample = new ProgramStatisticsResponse(
 			PROGRAM,
-			new Summary(1, 0, 1, 2, 1, 0, 1, 1, 1, 0, 45),
+			new Summary(1, 0, 1, 2, 1, 0, 1, 0, 1, 1, 0, 45),
 			List.of(new ParticipantRow(
 					USER,
 					"Mentor Alpha",
 					"mentor@example.invalid",
 					"Computer Engineering",
 					ProgramParticipantRole.PEER_MENTOR,
-					new RequestCounts(2, 1, 0, 1),
+					new RequestCounts(2, 1, 0, 1, 0),
 					new SessionCounts(1, 1, 0, 45),
 					new MentoringActivity(0, 2),
 					Instant.parse("2026-12-10T10:00:00Z"),

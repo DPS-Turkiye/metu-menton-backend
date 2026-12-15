@@ -20,7 +20,8 @@ public record ProgramStatisticsResponse(
 	/**
 	 * Program-wide totals. The people are today's participants; the requests and sessions are everything that
 	 * happened in the program, those of people who have since left included, so they can be more than the rows add
-	 * up to. Session counts take each session once across mentor and mentee.
+	 * up to. Session counts take each session once across mentor and mentee. A coordinator's hand match counts in
+	 * {@code requestsHandMatched}, not as a request sent.
 	 */
 	public record Summary(
 			int totalParticipants,
@@ -30,6 +31,7 @@ public record ProgramStatisticsResponse(
 			int requestsAccepted,
 			int requestsDeclined,
 			int requestsOpen,
+			int requestsHandMatched,
 			int sessionsScheduled,
 			int sessionsHeld,
 			int sessionsCancelled,
@@ -53,9 +55,10 @@ public record ProgramStatisticsResponse(
 	/**
 	 * Mentorship requests sent by the participant inside this program. {@code accepted} includes {@code CANCELLED}
 	 * requests (an accepted peer mentoring that ended later), whereas {@code WITHDRAWN} requests count only in
-	 * {@code sent}.
+	 * {@code sent}. A match a coordinator made for the participant by hand was never sent by them: it counts only in
+	 * {@code handMatched}, ended or not.
 	 */
-	public record RequestCounts(int sent, int accepted, int declined, int open) {
+	public record RequestCounts(int sent, int accepted, int declined, int open, int handMatched) {
 	}
 
 	/**
