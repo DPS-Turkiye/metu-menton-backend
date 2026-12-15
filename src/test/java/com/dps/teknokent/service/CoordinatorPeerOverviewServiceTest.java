@@ -237,6 +237,19 @@ class CoordinatorPeerOverviewServiceTest {
 	}
 
 	@Test
+	void aFlaggedReportWhoseWeekRanOutItsSevenDaysNoLongerWaits() {
+		MentorshipRequest match = match(MentorshipRequestStatus.ACCEPTED, days(-30));
+		Meeting held = session(match, days(-12), MeetingStatus.SCHEDULED);
+		when(meetingReports.findByProgramIdInAndStatusInOrderBySubmittedAtAsc(anyCollection(), anyCollection()))
+				.thenReturn(List.of(report(held, PeerReportStatus.IN_REVIEW, true)));
+		when(meetings.findAllById(any())).thenReturn(List.of(held));
+		when(weeklyReports.findByMentorIdAndWeekStart(eq(mentor.getId()), any()))
+				.thenReturn(Optional.of(week(PeerReportStatus.IN_REVIEW, days(-8))));
+
+		assertThat(service.of(actor, List.of(program), NOW, FROM, TO).needsCoordinator()).isZero();
+	}
+
+	@Test
 	void reportsToReviewAreTheWeeksStillInReviewAndNeverTheCallersOwn() {
 		PeerWeeklyReport waiting = week(PeerReportStatus.IN_REVIEW, days(-2));
 		PeerWeeklyReport ownWeek = week(PeerReportStatus.IN_REVIEW, days(-1));

@@ -289,13 +289,15 @@ public class CoordinatorPeerOverviewService {
 	private static CoordinatorOverviewResponse.@Nullable NextMeeting nextSession(List<Meeting> ahead,
 			Map<UUID, List<Meeting>> sessions, Instant now) {
 		Meeting next = ahead.stream()
-				.filter(meeting -> !meeting.getScheduledAt().isBefore(now) && meeting.getMentor() != null)
+				.filter(meeting -> !meeting.getScheduledAt().isBefore(now))
 				.findFirst()
 				.orElse(null);
 		if (next == null) {
 			return null;
 		}
 		MentorshipRequest match = next.getMentorshipRequest();
+		// The match's mentor, loaded with it: a peer session is always with the mentor who took the request.
+		AppUser mentor = match.getMentor();
 		int sequence = (int) sessions.getOrDefault(match.getId(), List.of()).stream()
 				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED
 						&& !meeting.getScheduledAt().isAfter(next.getScheduledAt()))
@@ -307,9 +309,9 @@ public class CoordinatorPeerOverviewService {
 				next.getDurationMinutes(),
 				next.getMeetLink(),
 				sequence,
-				next.getMentor().getId(),
-				next.getMentor().getFullName(),
-				next.getMentor().getJobTitle(),
+				mentor.getId(),
+				mentor.getFullName(),
+				mentor.getJobTitle(),
 				next.getOrganization().getId(),
 				match.getRequester().getFullName(),
 				null,
