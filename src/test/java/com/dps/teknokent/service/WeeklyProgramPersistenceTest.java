@@ -61,6 +61,8 @@ class WeeklyProgramPersistenceTest {
 	private AiProviderClient aiProviderClient;
 	@MockitoBean
 	private JsonUtils jsonUtils;
+	@MockitoBean
+	private CoordinatorPeerOverviewService peerOverview;
 
 	private AppUser coordinator;
 	private Program program;
