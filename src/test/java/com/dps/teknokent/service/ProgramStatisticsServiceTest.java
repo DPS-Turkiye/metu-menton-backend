@@ -171,6 +171,9 @@ class ProgramStatisticsServiceTest {
 		Organization orgLeft = personalOrg("Left Student");
 		AppUser leftStudent = student("Left Student", "left@example.invalid", null, orgLeft);
 		MentorshipRequest leftReq = request(leftStudent, orgLeft, peerMentor, MentorshipRequestStatus.DECLINED);
+		// A coordinator paired the idle student with the peer mentor: not a request the student sent.
+		MentorshipRequest handMatch = request(idleStudent, orgIdle, peerMentor, MentorshipRequestStatus.ACCEPTED);
+		handMatch.setMatchedBy(student("Coordinator", "coordinator@example.invalid", null, personalOrg("Coordinator")));
 
 		// Ongoing mentorship for same org (must not double-count activeMentees) + another org (makes activeMentees=2).
 		Mentorship sameOrgMentorship = mentorship(peerMentor, orgActive, program, MentorshipStatus.ACTIVE);
@@ -204,7 +207,7 @@ class ProgramStatisticsServiceTest {
 		when(mentorProfileRepository.findAllById(any())).thenReturn(List.of(mentorProfile));
 		when(institutionPersonRepository.findByUserIdIn(any())).thenReturn(List.of(activeDept));
 		when(mentorshipRequestRepository.findByProgramId(program.getId()))
-				.thenReturn(List.of(acceptedReq, endedReq, declinedReq, openReq, withdrawnReq, leftReq));
+				.thenReturn(List.of(acceptedReq, endedReq, declinedReq, openReq, withdrawnReq, leftReq, handMatch));
 		when(mentorshipRepository.findByProgramId(program.getId()))
 				.thenReturn(List.of(sameOrgMentorship, secondOrgMentorship));
 		when(programReportService.teamsOf(program)).thenReturn(teams);
@@ -221,6 +224,7 @@ class ProgramStatisticsServiceTest {
 		assertThat(response.summary().requestsAccepted()).isEqualTo(2);
 		assertThat(response.summary().requestsDeclined()).isEqualTo(2);
 		assertThat(response.summary().requestsOpen()).isEqualTo(1);
+		assertThat(response.summary().requestsHandMatched()).isEqualTo(1);
 		assertThat(response.summary().sessionsScheduled()).isEqualTo(1);
 		assertThat(response.summary().sessionsHeld()).isEqualTo(2);
 		assertThat(response.summary().sessionsCancelled()).isEqualTo(1);
@@ -233,7 +237,7 @@ class ProgramStatisticsServiceTest {
 		assertThat(activeRow.role()).isEqualTo(ProgramParticipantRole.STUDENT);
 		assertThat(activeRow.department()).isEqualTo("Physics");
 		// ACCEPTED + CANCELLED count in accepted; WITHDRAWN counts only in sent.
-		assertThat(activeRow.requests()).isEqualTo(new RequestCounts(5, 2, 1, 1));
+		assertThat(activeRow.requests()).isEqualTo(new RequestCounts(5, 2, 1, 1, 0));
 		assertThat(activeRow.sessions()).isEqualTo(new SessionCounts(1, 2, 1, 75));
 		assertThat(activeRow.lastSessionAt()).isEqualTo(latest);
 		// Booked and not cancelled, held or not: earlier, latest, the upcoming one and the never-confirmed one.
@@ -242,7 +246,7 @@ class ProgramStatisticsServiceTest {
 
 		var idleRow = response.participants().get(1);
 		assertThat(idleRow.role()).isEqualTo(ProgramParticipantRole.STUDENT);
-		assertThat(idleRow.requests()).isEqualTo(new RequestCounts(0, 0, 0, 0));
+		assertThat(idleRow.requests()).isEqualTo(new RequestCounts(0, 0, 0, 0, 1));
 		assertThat(idleRow.sessions()).isEqualTo(new SessionCounts(0, 0, 0, 0));
 		assertThat(idleRow.lastSessionAt()).isNull();
 		assertThat(idleRow.mentoring()).isEqualTo(new MentoringActivity(0, 0));
@@ -251,13 +255,14 @@ class ProgramStatisticsServiceTest {
 		var mentorRow = response.participants().get(2);
 		assertThat(mentorRow.role()).isEqualTo(ProgramParticipantRole.PEER_MENTOR);
 		assertThat(mentorRow.department()).isEqualTo("Computer Engineering");
-		assertThat(mentorRow.requests()).isEqualTo(new RequestCounts(0, 0, 0, 0));
+		assertThat(mentorRow.requests()).isEqualTo(new RequestCounts(0, 0, 0, 0, 0));
 		// Group session at 'earlier' takes max(45, 60) = 60, plus 30 at 'latest' = 90 across 2 held slots.
 		assertThat(mentorRow.sessions()).isEqualTo(new SessionCounts(1, 2, 1, 90));
 		assertThat(mentorRow.lastSessionAt()).isEqualTo(latest);
 		// The group slot at 'earlier' counts once on the mentor's side.
 		assertThat(mentorRow.mentoring()).isEqualTo(new MentoringActivity(0, 4));
-		assertThat(mentorRow.mentorLoad()).isEqualTo(new MentorLoad(2, 4, 1, false));
+		// The hand match is an accepted mentee too: the idle student's team joins the two ongoing ones.
+		assertThat(mentorRow.mentorLoad()).isEqualTo(new MentorLoad(3, 4, 1, false));
 	}
 
 	@Test
@@ -497,7 +502,7 @@ class ProgramStatisticsServiceTest {
 
 	private static ParticipantRow row(ProgramParticipantRole role, int taken, int given) {
 		return new ParticipantRow(UUID.randomUUID(), role + " " + taken + "/" + given, "row@example.invalid", null,
-				role, new RequestCounts(0, 0, 0, 0), new SessionCounts(0, 0, 0, 0),
+				role, new RequestCounts(0, 0, 0, 0, 0), new SessionCounts(0, 0, 0, 0),
 				new MentoringActivity(taken, given), null, null);
 	}
 

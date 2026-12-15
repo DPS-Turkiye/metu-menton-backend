@@ -173,6 +173,13 @@ class CoordinatorPeerHandMatchIntegrationTest {
 				.andExpect(jsonPath("$[0].matchedByCoordinator").value(true))
 				.andExpect(jsonPath("$[0].proposedAt").isNotEmpty())
 				.andExpect(jsonPath("$[0].sessions.length()").value(0));
+		// The statistics show it as the coordinator's match, not as a request the student sent.
+		mockMvc.perform(get("/api/coordinator/programs/" + program.getId() + "/statistics").with(as(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.summary.requestsSent").value(0))
+				.andExpect(jsonPath("$.summary.requestsHandMatched").value(1))
+				.andExpect(jsonPath("$.participants[?(@.fullName == 'Ayşe Yıldız')].requests.handMatched").value(1))
+				.andExpect(jsonPath("$.participants[?(@.fullName == 'Ayşe Yıldız')].requests.sent").value(0));
 		// The proposed time is held: nobody else is offered it.
 		slotsFor(coordinator)
 				.andExpect(jsonPath("$.length()").value(1))
