@@ -21,6 +21,7 @@ public record CoordinatorCalendarResponse(
 	/**
 	 * {@code id} is the meeting's id for MEETING and the program event's id otherwise.
 	 * {@code recordingLoad}: most meeting rooms the transcript bot records at once during a MEETING, platform-wide.
+	 * {@code peer}: a peer session; then {@code organizationName} is the mentee and there is no mentorship.
 	 */
 	public record Item(
 			UUID id,
@@ -40,7 +41,8 @@ public record CoordinatorCalendarResponse(
 			@Nullable String meetLink,
 			@Nullable String description,
 			boolean conflict,
-			@Nullable Integer recordingLoad) {
+			@Nullable Integer recordingLoad,
+			boolean peer) {
 	}
 
 	/** Meetings of one mentor that overlap in time. */

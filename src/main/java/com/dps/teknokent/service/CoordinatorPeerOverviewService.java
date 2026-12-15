@@ -195,6 +195,53 @@ public class CoordinatorPeerOverviewService {
 				waiting.stream().map(request -> wait(request, request.getCreatedAt(), now)).toList());
 	}
 
+	/** A peer session for the Takvim: its match, the program it runs in, and its number within the match. */
+	public record PlacedSession(Meeting meeting, MentorshipRequest match, Program program, int sequence) {
+	}
+
+	/**
+	 * The peer sessions of {@code scope} that start in [{@code from}, {@code to}) and were not cancelled, also those of
+	 * a match ended since, in time order.
+	 */
+	@Transactional(readOnly = true)
+	public List<PlacedSession> sessions(AppUser actor, List<Program> scope, Instant from, Instant to) {
+		Map<UUID, Program> peer = runningWith(actor, scope, ProgramFeature.PEER_MENTORING).stream()
+				.collect(Collectors.toMap(Program::getId, Function.identity()));
+		if (peer.isEmpty()) {
+			return List.of();
+		}
+		List<MentorshipRequest> matches = requestRepository
+				.findByProgramIdInAndStatusIn(peer.keySet(), EnumSet.of(MentorshipRequestStatus.ACCEPTED,
+						MentorshipRequestStatus.CANCELLED))
+				.stream()
+				.filter(request -> PeerTopicCategory.fromText(request.getSupportArea()) != null)
+				.toList();
+		if (matches.isEmpty()) {
+			return List.of();
+		}
+		Map<UUID, List<Meeting>> held = meetingRepository
+				.findByMentorshipRequestIdIn(ids(matches, MentorshipRequest::getId))
+				.stream()
+				.filter(meeting -> meeting.getScheduledAt() != null && meeting.getStatus() != MeetingStatus.CANCELLED)
+				.sorted(Comparator.comparing(Meeting::getScheduledAt).thenComparing(Meeting::getId))
+				.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getId()));
+		List<PlacedSession> placed = new ArrayList<>();
+		for (MentorshipRequest match : matches) {
+			List<Meeting> sessions = held.getOrDefault(match.getId(), List.of());
+			for (int index = 0; index < sessions.size(); index++) {
+				Meeting meeting = sessions.get(index);
+				if (!meeting.getScheduledAt().isBefore(from) && meeting.getScheduledAt().isBefore(to)) {
+					// The request was found by its program id, so the program is one of these.
+					Program program = Objects.requireNonNull(peer.get(match.getProgram().getId()));
+					placed.add(new PlacedSession(meeting, match, program, index + 1));
+				}
+			}
+		}
+		placed.sort(Comparator.comparing((PlacedSession session) -> session.meeting().getScheduledAt())
+				.thenComparing(session -> session.meeting().getId()));
+		return placed;
+	}
+
 	/** The running programs of {@code scope} with {@code feature} on that the caller runs it in. */
 	private List<Program> runningWith(AppUser actor, List<Program> scope, ProgramFeature feature) {
 		return scope.stream()
