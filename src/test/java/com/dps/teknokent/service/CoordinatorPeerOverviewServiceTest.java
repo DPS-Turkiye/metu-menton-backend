@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -278,6 +280,38 @@ class CoordinatorPeerOverviewServiceTest {
 		assertThat(CoordinatorPeerOverviewService.isStale(match, List.of(longAgo), NOW)).isTrue();
 		assertThat(CoordinatorPeerOverviewService.isStale(match(MentorshipRequestStatus.ACCEPTED, days(-13)),
 				List.of(), NOW)).isFalse();
+	}
+
+	@Test
+	void theTakvimGetsTheSessionsInRangeNumberedWithinTheirMatchAlsoOfAnEndedMatch() {
+		MentorshipRequest current = match(MentorshipRequestStatus.ACCEPTED, days(-30));
+		session(current, days(-10), MeetingStatus.SCHEDULED);
+		session(current, days(-3), MeetingStatus.CANCELLED);
+		Meeting second = session(current, days(2), MeetingStatus.SCHEDULED);
+		session(current, days(9), MeetingStatus.SCHEDULED);
+		MentorshipRequest ended = match(MentorshipRequestStatus.CANCELLED, days(-20));
+		Meeting endedSession = session(ended, days(1), MeetingStatus.COMPLETED);
+		session(ended, days(3), MeetingStatus.CANCELLED);
+		MentorshipRequest startupStyle = match(MentorshipRequestStatus.ACCEPTED, days(-20));
+		startupStyle.setSupportArea("Pazarlama");
+		session(startupStyle, days(2), MeetingStatus.SCHEDULED);
+
+		var sessions = service.sessions(actor, List.of(program), FROM, TO);
+
+		assertThat(sessions).extracting(CoordinatorPeerOverviewService.PlacedSession::meeting)
+				.containsExactly(endedSession, second);
+		assertThat(sessions).extracting(CoordinatorPeerOverviewService.PlacedSession::sequence).containsExactly(1, 2);
+		assertThat(sessions).allSatisfy(session -> assertThat(session.program()).isSameAs(program));
+		verify(requests).findByProgramIdInAndStatusIn(Set.of(program.getId()),
+				EnumSet.of(MentorshipRequestStatus.ACCEPTED, MentorshipRequestStatus.CANCELLED));
+	}
+
+	@Test
+	void theTakvimGetsNoPeerSessionsWhereTheCoordinatorDoesNotRunPeerMentoring() {
+		doReturn(EnumSet.of(ProgramFeature.ISKUR)).when(featureAccess).of(any(), any());
+
+		assertThat(service.sessions(actor, List.of(program), FROM, TO)).isEmpty();
+		verifyNoInteractions(requests, meetings);
 	}
 
 	private static Instant days(long offset) {

@@ -21,16 +21,20 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.CoordinatorAgendaKind;
 import com.dps.teknokent.domain.CoordinatorMentorshipHealth;
 import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramEventKind;
 import com.dps.teknokent.dto.responses.CoordinatorCalendarResponse;
 import com.dps.teknokent.dto.responses.CoordinatorMentorshipResponse;
+import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramEvent;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.ProgramEventRepository;
+import com.dps.teknokent.service.CoordinatorPeerOverviewService.PlacedSession;
 import com.dps.teknokent.service.CoordinatorProgramService.Snapshot;
 import com.dps.teknokent.util.MeetingSlotTimes;
+import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
 
@@ -49,6 +53,7 @@ public class CoordinatorCalendarService {
 	private final CoordinatorMentorshipService mentorshipService;
 	private final ProgramEventRepository programEventRepository;
 	private final TranscriptBotCapacityService transcriptBotCapacity;
+	private final CoordinatorPeerOverviewService peerOverview;
 
 	@Transactional(readOnly = true)
 	public CoordinatorCalendarResponse calendar(UUID actorId, UUID programId, LocalDate from, LocalDate to) {
@@ -58,7 +63,8 @@ public class CoordinatorCalendarService {
 		if (ChronoUnit.DAYS.between(from, to) >= MAX_RANGE_DAYS) {
 			throw new InvalidRequestException("The calendar range is limited to " + MAX_RANGE_DAYS + " days.");
 		}
-		List<Program> managed = programService.managedPrograms(programService.requireCoordinatorOrAdmin(actorId));
+		AppUser actor = programService.requireCoordinatorOrAdmin(actorId);
+		List<Program> managed = programService.managedPrograms(actor);
 		List<Program> scope = programService.scopeOf(actorId, managed, programId);
 		Snapshot snapshot = programService.snapshot(scope);
 		Instant rangeStart = from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
@@ -90,7 +96,18 @@ public class CoordinatorCalendarService {
 				}
 			}
 		}
-		List<CoordinatorCalendarResponse.Conflict> conflicts = conflicts(placed.stream().map(Placed::meeting).toList());
+		List<PlacedSession> peerSessions = peerOverview.sessions(actor, scope, rangeStart, rangeEnd).stream()
+				.filter(session -> !seen.contains(session.meeting().getId()))
+				.toList();
+		List<Booked> booked = new ArrayList<>();
+		for (Placed entry : placed) {
+			AppUser mentor = entry.meeting().getMentor();
+			if (mentor != null) {
+				booked.add(new Booked(entry.meeting(), mentor));
+			}
+		}
+		peerSessions.forEach(session -> booked.add(new Booked(session.meeting(), session.match().getMentor())));
+		List<CoordinatorCalendarResponse.Conflict> conflicts = conflicts(booked);
 		Set<UUID> conflicting = conflicts.stream()
 				.flatMap(conflict -> conflict.meetingIds().stream())
 				.collect(Collectors.toSet());
@@ -123,7 +140,33 @@ public class CoordinatorCalendarService {
 					meeting.getMeetLink(),
 					null,
 					conflicting.contains(meeting.getId()),
-					TranscriptBotCapacityService.peak(recorded, meeting.getScheduledAt(), endOf(meeting), null)));
+					TranscriptBotCapacityService.peak(recorded, meeting.getScheduledAt(), endOf(meeting), null),
+					false));
+		}
+		for (PlacedSession session : peerSessions) {
+			Meeting meeting = session.meeting();
+			AppUser mentor = session.match().getMentor();
+			PeerTopicCategory category = PeerTopicCategory.fromText(session.match().getSupportArea());
+			items.add(new CoordinatorCalendarResponse.Item(
+					meeting.getId(),
+					CoordinatorAgendaKind.MEETING,
+					Texts.forRequest("label.peerSession"),
+					meeting.getScheduledAt(),
+					endOf(meeting),
+					session.program().getId(),
+					session.program().getName(),
+					null,
+					mentor.getId(),
+					mentor.getFullName(),
+					meeting.getOrganization().getId(),
+					session.match().getRequester().getFullName(),
+					category == null ? null : category.turkishLabel(),
+					session.sequence(),
+					meeting.getMeetLink(),
+					null,
+					conflicting.contains(meeting.getId()),
+					TranscriptBotCapacityService.peak(recorded, meeting.getScheduledAt(), endOf(meeting), null),
+					true));
 		}
 		Map<UUID, String> programNames = scope.stream().collect(Collectors.toMap(Program::getId, Program::getName));
 		List<ProgramEvent> events = scope.isEmpty()
@@ -150,7 +193,8 @@ public class CoordinatorCalendarService {
 					null,
 					event.getDescription(),
 					false,
-					null));
+					null,
+					false));
 		}
 		items.sort(Comparator.comparing(CoordinatorCalendarResponse.Item::startsAt));
 
@@ -163,43 +207,46 @@ public class CoordinatorCalendarService {
 				to,
 				items,
 				conflicts,
-				new CoordinatorCalendarResponse.Summary(placed.size(), events.size() - deadlines, deadlines,
+				new CoordinatorCalendarResponse.Summary(placed.size() + peerSessions.size(), events.size() - deadlines,
+						deadlines,
 						unscheduledRisky),
 				transcriptBotCapacity.capacity());
 	}
 
+	/** A meeting with the mentor holding it: a team meeting's own mentor, or a peer session's match mentor. */
+	record Booked(Meeting meeting, AppUser mentor) {
+	}
+
 	/** Groups each mentor's meetings into runs that overlap in time; every run of two or more is a conflict. */
-	static List<CoordinatorCalendarResponse.Conflict> conflicts(List<Meeting> meetings) {
-		Map<UUID, List<Meeting>> byMentor = new HashMap<>();
-		for (Meeting meeting : meetings) {
-			if (meeting.getMentor() != null) {
-				byMentor.computeIfAbsent(meeting.getMentor().getId(), key -> new ArrayList<>()).add(meeting);
-			}
+	static List<CoordinatorCalendarResponse.Conflict> conflicts(List<Booked> booked) {
+		Map<UUID, List<Booked>> byMentor = new HashMap<>();
+		for (Booked entry : booked) {
+			byMentor.computeIfAbsent(entry.mentor().getId(), key -> new ArrayList<>()).add(entry);
 		}
-		List<List<Meeting>> runs = new ArrayList<>();
-		for (List<Meeting> mentorMeetings : byMentor.values()) {
-			mentorMeetings.sort(Comparator.comparing(Meeting::getScheduledAt));
-			List<Meeting> run = new ArrayList<>();
+		List<List<Booked>> runs = new ArrayList<>();
+		for (List<Booked> mentorMeetings : byMentor.values()) {
+			mentorMeetings.sort(Comparator.comparing(entry -> entry.meeting().getScheduledAt()));
+			List<Booked> run = new ArrayList<>();
 			Instant runEnd = null;
-			for (Meeting meeting : mentorMeetings) {
-				if (runEnd != null && meeting.getScheduledAt().isBefore(runEnd)) {
-					run.add(meeting);
-					runEnd = later(runEnd, endOf(meeting));
+			for (Booked entry : mentorMeetings) {
+				if (runEnd != null && entry.meeting().getScheduledAt().isBefore(runEnd)) {
+					run.add(entry);
+					runEnd = later(runEnd, endOf(entry.meeting()));
 					continue;
 				}
 				runs.add(run);
-				run = new ArrayList<>(List.of(meeting));
-				runEnd = endOf(meeting);
+				run = new ArrayList<>(List.of(entry));
+				runEnd = endOf(entry.meeting());
 			}
 			runs.add(run);
 		}
 		return runs.stream()
 				.filter(run -> run.size() > 1)
-				.sorted(Comparator.comparing(run -> run.getFirst().getScheduledAt()))
+				.sorted(Comparator.comparing(run -> run.getFirst().meeting().getScheduledAt()))
 				.map(run -> new CoordinatorCalendarResponse.Conflict(
-						run.getFirst().getMentor().getId(),
-						run.getFirst().getMentor().getFullName(),
-						run.stream().map(Meeting::getId).toList()))
+						run.getFirst().mentor().getId(),
+						run.getFirst().mentor().getFullName(),
+						run.stream().map(entry -> entry.meeting().getId()).toList()))
 				.toList();
 	}
 

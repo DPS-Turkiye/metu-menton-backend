@@ -1,6 +1,9 @@
 package com.dps.teknokent.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,6 +49,7 @@ import com.dps.teknokent.repository.OrganizationRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
+import com.dps.teknokent.util.MeetingSlotTimes;
 
 import jakarta.persistence.EntityManager;
 
@@ -145,6 +150,26 @@ class CoordinatorHomePeerIntegrationTest {
 				.andExpect(jsonPath("$.actions.waitingRequests[0].requestId").value(waiting.getId().toString()))
 				.andExpect(jsonPath("$.actions.waitingRequests[0].waitingDays").value(5))
 				.andExpect(jsonPath("$.actions.reportsToReview.length()").value(0));
+	}
+
+	@Test
+	void theTakvimShowsTheCoordinatorsPeerSessionsWithTheirMentee() throws Exception {
+		LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
+		String calendar = mockMvc.perform(get("/api/coordinator/calendar")
+				.param("from", today.minusDays(7).toString())
+				.param("to", today.plusDays(7).toString())
+				.with(as(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items.length()").value(2))
+				.andExpect(jsonPath("$.items[*].peer").value(everyItem(is(true))))
+				.andExpect(jsonPath("$.items[*].organizationName").value(everyItem(is("Ayşe Yıldız"))))
+				.andExpect(jsonPath("$.items[*].mentorName").value(everyItem(is("Mert Demir"))))
+				.andExpect(jsonPath("$.items[*].sequence").value(contains(1, 2)))
+				.andExpect(jsonPath("$.items[1].id").value(nextSession.getId().toString()))
+				.andExpect(jsonPath("$.summary.meetings").value(2))
+				.andReturn().getResponse().getContentAsString();
+
+		assertThat(calendar).doesNotContain("Ece Yılmaz");
 	}
 
 	@Test

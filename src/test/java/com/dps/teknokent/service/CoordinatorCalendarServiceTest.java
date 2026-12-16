@@ -2,6 +2,7 @@ package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,12 +34,15 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.CoordinatorMentorshipResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramEvent;
 import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.ProgramEventRepository;
+import com.dps.teknokent.service.CoordinatorCalendarService.Booked;
+import com.dps.teknokent.service.CoordinatorPeerOverviewService.PlacedSession;
 import com.dps.teknokent.service.CoordinatorProgramService.Snapshot;
 import com.dps.teknokent.util.MeetingSlotTimes;
 
@@ -52,6 +57,8 @@ class CoordinatorCalendarServiceTest {
 	private ProgramEventRepository programEventRepository;
 	@Mock
 	private TranscriptBotCapacityService transcriptBotCapacity;
+	@Mock
+	private CoordinatorPeerOverviewService peerOverview;
 	@InjectMocks
 	private CoordinatorCalendarService service;
 
@@ -75,8 +82,8 @@ class CoordinatorCalendarServiceTest {
 		Meeting afterIt = meeting(ahmet, vega, at(MONDAY.plusDays(3), 11, 0));
 		Meeting otherMentor = meeting(ayse, lumen, at(MONDAY.plusDays(2), 11, 15));
 
-		var conflicts = CoordinatorCalendarService
-				.conflicts(List.of(first, overlapping, backToBack, afterIt, otherMentor));
+		var conflicts = CoordinatorCalendarService.conflicts(Stream.of(first, overlapping, backToBack, afterIt,
+				otherMentor).map(meeting -> new Booked(meeting, meeting.getMentor())).toList());
 
 		assertThat(conflicts).singleElement().satisfies(conflict -> {
 			assertThat(conflict.mentorName()).isEqualTo("Ahmet Can");
@@ -148,6 +155,83 @@ class CoordinatorCalendarServiceTest {
 		assertThat(calendar.summary().events()).isEqualTo(1);
 		assertThat(calendar.summary().deadlines()).isEqualTo(1);
 		assertThat(calendar.summary().unscheduledRisky()).isEqualTo(1);
+	}
+
+	@Test
+	void aPeerProgramsSessionsJoinTheWeekWithTheirMenteeAndClashesOfOneMentor() {
+		stubScope(List.of());
+		AppUser deniz = user("Deniz Kaya", UserRole.MENTEE);
+		AppUser can = user("Can Aksoy", UserRole.MENTEE);
+		AppUser mert = user("Mert Öz", UserRole.MENTEE);
+		MentorshipRequest withCan = match(deniz, can, "CAREER_INTERNSHIP");
+		MentorshipRequest withMert = match(deniz, mert, "free text");
+		Meeting canSession = meeting(deniz, organization("Can Aksoy"), at(MONDAY.plusDays(1), 14, 0));
+		canSession.setMeetLink("https://meet.example.test/abc");
+		Meeting mertSession = meeting(deniz, organization("Mert Öz"), at(MONDAY.plusDays(1), 14, 30));
+		when(peerOverview.sessions(eq(coordinator), eq(List.of(program)), any(), any())).thenReturn(List.of(
+				new PlacedSession(canSession, withCan, program, 2),
+				new PlacedSession(mertSession, withMert, program, 1)));
+
+		var calendar = service.calendar(COORDINATOR_ID, null, MONDAY, MONDAY.plusDays(6));
+
+		assertThat(calendar.items()).hasSize(2).allSatisfy(item -> {
+			assertThat(item.peer()).isTrue();
+			assertThat(item.kind()).isEqualTo(CoordinatorAgendaKind.MEETING);
+			assertThat(item.mentorshipId()).isNull();
+			assertThat(item.mentorName()).isEqualTo("Deniz Kaya");
+			assertThat(item.conflict()).isTrue();
+		});
+		var first = calendar.items().getFirst();
+		assertThat(first.organizationName()).isEqualTo("Can Aksoy");
+		assertThat(first.topic()).isEqualTo("Kariyer ve Staj");
+		assertThat(first.sequence()).isEqualTo(2);
+		assertThat(first.programName()).isEqualTo("METU Stars 2026");
+		assertThat(first.meetLink()).isEqualTo("https://meet.example.test/abc");
+		assertThat(calendar.items().get(1).topic()).isNull();
+		assertThat(calendar.conflicts()).singleElement().satisfies(conflict -> {
+			assertThat(conflict.mentorName()).isEqualTo("Deniz Kaya");
+			assertThat(conflict.meetingIds()).containsExactly(canSession.getId(), mertSession.getId());
+		});
+		assertThat(calendar.summary().meetings()).isEqualTo(2);
+	}
+
+	@Test
+	void aTeamMeetingAndAPeerSessionOfOneMentorClashAndAMeetingIsNeverListedTwice() {
+		Meeting teamMeeting = meeting(ahmet, nova, at(MONDAY.plusDays(2), 11, 0));
+		stubScope(List.of(teamMeeting));
+		AppUser can = user("Can Aksoy", UserRole.MENTEE);
+		Meeting peerSession = meeting(ahmet, organization("Can Aksoy"), at(MONDAY.plusDays(2), 11, 30));
+		MentorshipRequest withCan = match(ahmet, can, "CAREER_INTERNSHIP");
+		when(peerOverview.sessions(eq(coordinator), eq(List.of(program)), any(), any())).thenReturn(List.of(
+				new PlacedSession(peerSession, withCan, program, 1),
+				new PlacedSession(teamMeeting, withCan, program, 1)));
+
+		var calendar = service.calendar(COORDINATOR_ID, null, MONDAY, MONDAY.plusDays(6));
+
+		assertThat(calendar.items()).extracting(item -> item.id(), item -> item.peer())
+				.containsExactly(tuple(teamMeeting.getId(), false), tuple(peerSession.getId(), true));
+		assertThat(calendar.conflicts()).singleElement().satisfies(conflict -> assertThat(conflict.meetingIds())
+				.containsExactly(teamMeeting.getId(), peerSession.getId()));
+		assertThat(calendar.summary().meetings()).isEqualTo(2);
+	}
+
+	@Test
+	void aTeamMeetingsItemIsNotMarkedAsPeer() {
+		stubScope(List.of(meeting(ahmet, nova, at(MONDAY.plusDays(2), 11, 0))));
+
+		var calendar = service.calendar(COORDINATOR_ID, null, MONDAY, MONDAY.plusDays(6));
+
+		assertThat(calendar.items()).singleElement().satisfies(item -> assertThat(item.peer()).isFalse());
+	}
+
+	private MentorshipRequest match(AppUser mentor, AppUser mentee, String supportArea) {
+		MentorshipRequest request = new MentorshipRequest();
+		request.setId(UUID.randomUUID());
+		request.setMentor(mentor);
+		request.setRequester(mentee);
+		request.setSupportArea(supportArea);
+		request.setProgram(program);
+		return request;
 	}
 
 	private void stubScope(List<Meeting> meetings) {
