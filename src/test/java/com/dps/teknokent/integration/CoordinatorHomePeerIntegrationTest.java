@@ -173,6 +173,22 @@ class CoordinatorHomePeerIntegrationTest {
 	}
 
 	@Test
+	void theAdminHomeCarriesEachRunningPeerProgramsMatches() throws Exception {
+		String programId = program.getId().toString();
+		String row = "$.peerPrograms[?(@.programId == '" + programId + "')]";
+		mockMvc.perform(get("/api/admin/overview").with(as(admin)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath(row + ".students").value(contains(3)))
+				.andExpect(jsonPath(row + ".mentors").value(contains(1)))
+				.andExpect(jsonPath(row + ".activeMatches").value(contains(3)))
+				.andExpect(jsonPath(row + ".stale").value(contains(1)))
+				.andExpect(jsonPath(row + ".unscheduled").value(contains(1)))
+				.andExpect(jsonPath(row + ".waitingRequests").value(contains(1)))
+				.andExpect(jsonPath(row + ".staleMatches[0].menteeName").value(contains("Can Kaya")))
+				.andExpect(jsonPath(row + ".staleMatches[0].waitingDays").value(contains(20)));
+	}
+
+	@Test
 	void anotherProgramsCoordinatorSeesOnlyTheirOwnMatch() throws Exception {
 		String home = mockMvc.perform(get(HOME).with(as(otherCoordinator)))
 				.andExpect(status().isOk())

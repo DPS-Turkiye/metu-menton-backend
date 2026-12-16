@@ -26,7 +26,26 @@ public record AdminOverviewResponse(
 		List<RequestRow> requests,
 		List<BottleneckRow> bottlenecks,
 		long meetingsLast8Weeks,
-		List<MeetingMark> meetings) {
+		List<MeetingMark> meetings,
+		List<PeerProgram> peerPrograms) {
+
+	/**
+	 * A running peer-mentoring program's matches, by the coordinator home's rules: {@code students} and
+	 * {@code mentors} are the people of its active matches, {@code staleMatches} the ones with no session in 14 days
+	 * and none ahead, oldest first. Empty in a program report.
+	 */
+	public record PeerProgram(
+			UUID programId,
+			int students,
+			int mentors,
+			int activeMatches,
+			int stale,
+			int unscheduled,
+			int waitingRequests,
+			int flaggedReports,
+			@Nullable Instant firstMatchedAt,
+			List<CoordinatorOverviewResponse.PeerWait> staleMatches) {
+	}
 
 	public record ProgramRow(
 			UUID id,
