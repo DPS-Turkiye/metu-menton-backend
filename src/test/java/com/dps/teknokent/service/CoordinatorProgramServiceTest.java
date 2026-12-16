@@ -363,6 +363,22 @@ class CoordinatorProgramServiceTest {
 	}
 
 	@Test
+	void aCoordinatorWhoDoesNotRunItsPeerMentoringGetsNoPeerSide() {
+		Program program = program(COORDINATOR_ID);
+		program.setProgramType(ProgramType.SEMESTER);
+		program.setPeerMentoringEnabled(true);
+		program.setIskurEnabled(true);
+		stubManagedProgram(program);
+		stubProgramRows(List.of(), List.of(), List.of());
+		when(programEventRepository.findByProgramIdInAndStartsAtGreaterThanEqualOrderByStartsAtAsc(anyList(), any()))
+				.thenReturn(List.of());
+		when(featureAccess.of(any(), any())).thenReturn(EnumSet.of(ProgramFeature.ISKUR));
+
+		assertThat(service.detail(COORDINATOR_ID, PROGRAM_ID).peer()).isNull();
+		verify(peerOverview, never()).of(any(), anyList(), any(), any(), any());
+	}
+
+	@Test
 	void aMentorWithoutAnOwnLimitIsFullAtTheProgramsDefaultCapacity() {
 		Program program = program(COORDINATOR_ID);
 		program.setDefaultMentorCapacity(2);

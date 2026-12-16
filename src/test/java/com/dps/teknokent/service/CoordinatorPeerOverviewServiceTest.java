@@ -194,6 +194,9 @@ class CoordinatorPeerOverviewServiceTest {
 		// On the Monday itself, until the minute passes.
 		assertThat(service.nextReportDue(Instant.parse("2026-12-14T20:00:00Z"))).isEqualTo(mondayDue);
 		assertThat(service.nextReportDue(mondayDue)).isEqualTo(mondayDue);
+		// Tuesday 00:00 in Istanbul already waits for the next Monday.
+		assertThat(service.nextReportDue(Instant.parse("2026-12-14T21:00:00Z")))
+				.isEqualTo(Instant.parse("2026-12-21T20:59:00Z"));
 		assertThat(service.nextReportDue(Instant.parse("2026-12-14T21:30:00Z")))
 				.isEqualTo(Instant.parse("2026-12-21T20:59:00Z"));
 	}

@@ -705,8 +705,9 @@ public class CoordinatorProgramService {
 	private CoordinatorProgramResponse.Detail detailOf(UUID actorId, Program program) {
 		Snapshot snapshot = snapshot(List.of(program));
 		AppUser actor = domainLookupService.requireUser(actorId);
+		Set<ProgramFeature> access = featureAccess.of(actor, program);
 		CoordinatorProgramResponse summary = summarize(program, snapshot, participantCounts.of(List.of(program)),
-				featureAccess.of(actor, program));
+				access);
 		List<ProgramStartup> startups = snapshot.startups().getOrDefault(program.getId(), List.of());
 		List<ProgramStartup> awaiting = awaitingMatch(program, startups, snapshot);
 		List<CoordinatorProgramResponse.AwaitingTeam> awaitingTeams = awaiting.stream()
@@ -746,14 +747,14 @@ public class CoordinatorProgramService {
 				missingNotes(programMeetings(List.of(program), snapshot), snapshot.now()).size(),
 				syllabusOf(program),
 				pendingApprovalCount(program.getId()),
-				peerDetail(actor, program, snapshot));
+				peerDetail(actor, program, access, snapshot));
 	}
 
 	/** The Genel bakış of a running peer program, from the same numbers as the coordinator home; null otherwise. */
 	private CoordinatorProgramResponse.@Nullable PeerDetail peerDetail(AppUser actor, Program program,
-			Snapshot snapshot) {
+			Set<ProgramFeature> access, Snapshot snapshot) {
 		if (program.getStatus() != ProgramStatus.ACTIVE || !program.has(ProgramFeature.PEER_MENTORING)
-				|| !featureAccess.of(actor, program).contains(ProgramFeature.PEER_MENTORING)) {
+				|| !access.contains(ProgramFeature.PEER_MENTORING)) {
 			return null;
 		}
 		Instant now = snapshot.now();
