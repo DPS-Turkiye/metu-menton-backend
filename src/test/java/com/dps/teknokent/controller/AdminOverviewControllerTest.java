@@ -71,7 +71,8 @@ class AdminOverviewControllerTest {
 				List.of(new AdminOverviewResponse.BottleneckRow(UUID.randomUUID(), "Hukuk", BottleneckSeverity.HIGH,
 						BottleneckStatus.IN_PROGRESS, ORG_ID, "Vega", AT)),
 				1,
-				List.of(new AdminOverviewResponse.MeetingMark(MENTOR_ID, ORG_ID, AT, MeetingStatus.COMPLETED))));
+				List.of(new AdminOverviewResponse.MeetingMark(MENTOR_ID, ORG_ID, AT, MeetingStatus.COMPLETED)),
+				List.of()));
 
 		mockMvc.perform(get("/api/admin/overview").with(signedInAs(ACTOR_ID, UserRole.ADMIN)))
 				.andExpect(status().isOk())

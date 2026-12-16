@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,6 +37,7 @@ import com.dps.teknokent.domain.StartupSector;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
+import com.dps.teknokent.dto.responses.CoordinatorOverviewResponse;
 import com.dps.teknokent.dto.responses.MentorshipResponse;
 import com.dps.teknokent.dto.responses.ProgramCountsResponse;
 import com.dps.teknokent.entity.AppUser;
@@ -92,9 +94,46 @@ class AdminOverviewServiceTest {
 	private LoginProvisioner loginProvisioner;
 	@Mock
 	private ProgramParticipantCounts participantCounts;
+	@Mock
+	private CoordinatorPeerOverviewService peerOverview;
 
 	@InjectMocks
 	private AdminOverviewService service;
+
+	@Test
+	void aRunningPeerProgramCarriesItsMatchesAsOnItsCoordinatorsHome() {
+		AppUser admin = person("Platform Yöneticisi", UserRole.ADMIN);
+		Program peer = program("İŞKUR 26-27", admin.getId());
+		peer.setProgramType(ProgramType.SEMESTER);
+		peer.setPeerMentoringEnabled(true);
+		Program draft = program("Bahar 2027", admin.getId());
+		draft.setProgramType(ProgramType.SEMESTER);
+		draft.setPeerMentoringEnabled(true);
+		draft.setStatus(ProgramStatus.DRAFT);
+		Program startups = program("METU Stars 2026", admin.getId());
+		when(domainLookupService.requireUser(admin.getId())).thenReturn(admin);
+		when(programRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(peer, draft, startups));
+		Instant firstMatch = Instant.parse("2026-10-01T09:00:00Z");
+		UUID ayse = UUID.randomUUID();
+		UUID can = UUID.randomUUID();
+		UUID deniz = UUID.randomUUID();
+		UUID mert = UUID.randomUUID();
+		var stale = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), peer.getId(), "İŞKUR 26-27",
+				"Mert Demir", "Ayşe Yıldız", 20);
+		var unscheduled = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), peer.getId(), "İŞKUR 26-27",
+				"Mert Demir", "Can Kaya", 5);
+		when(peerOverview.of(eq(admin), eq(List.of(peer)), any(), any(), any())).thenReturn(
+				new CoordinatorPeerOverviewService.Overview(5, Set.of(ayse, can, deniz), Set.of(mert), 1, 2, 3,
+						Set.of(), null, List.of(), List.of(),
+						List.of(stale, unscheduled), List.of(unscheduled), 2, firstMatch, List.of(stale)));
+
+		var overview = service.overview(admin.getId());
+
+		assertThat(overview.peerPrograms()).singleElement().isEqualTo(new AdminOverviewResponse.PeerProgram(
+				peer.getId(), 3, 1, 5, 1, 2, 1, 1, 2, firstMatch, List.of(stale)));
+		verify(peerOverview, never()).of(any(), eq(List.of(draft)), any(), any(), any());
+		verify(peerOverview, never()).of(any(), eq(List.of(startups)), any(), any(), any());
+	}
 
 	@Test
 	void rejectsAnyoneWhoIsNotAnAdmin() {

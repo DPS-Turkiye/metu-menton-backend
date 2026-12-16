@@ -988,7 +988,7 @@ class CoordinatorProgramServiceTest {
 		when(peerOverview.of(any(), anyList(), any(), any(), any())).thenReturn(
 				new CoordinatorPeerOverviewService.Overview(3, Set.of(MENTEE_ID, KAVUN_ID), Set.of(MENTOR_ID), 1, 2,
 						1, Set.of(MENTOR_ID), session, List.of(sessionItem), List.of(report), List.of(wait),
-						List.of(wait)));
+						List.of(wait), 1, null, List.of()));
 
 		var home = service.overview(COORDINATOR_ID, null);
 

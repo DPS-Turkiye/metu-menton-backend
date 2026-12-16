@@ -93,6 +93,8 @@ public class CoordinatorPeerOverviewService {
 	/**
 	 * The peer numbers of a scope. {@code mentees} and {@code mentors} are the people of the active matches;
 	 * {@code slowMentors} the mentors holding a request unanswered; the agenda covers the window asked for.
+	 * {@code flaggedReports} is the part of {@code needsCoordinator} that are reports asking for support;
+	 * {@code staleMatches} lists the stale ones, each waiting since its last session (or its acceptance).
 	 */
 	public record Overview(
 			int activeMatches,
@@ -106,10 +108,13 @@ public class CoordinatorPeerOverviewService {
 			List<CoordinatorOverviewResponse.AgendaItem> agenda,
 			List<CoordinatorOverviewResponse.ReportToReview> reportsToReview,
 			List<CoordinatorOverviewResponse.PeerWait> unscheduledMatches,
-			List<CoordinatorOverviewResponse.PeerWait> waitingRequests) {
+			List<CoordinatorOverviewResponse.PeerWait> waitingRequests,
+			int flaggedReports,
+			@Nullable Instant firstMatchedAt,
+			List<CoordinatorOverviewResponse.PeerWait> staleMatches) {
 
 		static final Overview NONE = new Overview(0, Set.of(), Set.of(), 0, 0, 0, Set.of(), null, List.of(), List.of(),
-				List.of(), List.of());
+				List.of(), List.of(), 0, null, List.of());
 	}
 
 	/** The peer side of {@code scope} for {@code actor}, with the agenda of [{@code from}, {@code to}). */
@@ -139,14 +144,23 @@ public class CoordinatorPeerOverviewService {
 						.filter(meeting -> meeting.getScheduledAt() != null)
 						.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getId()));
 
-		int stale = (int) active.stream()
-				.filter(match -> isStale(match, sessions.getOrDefault(match.getId(), List.of()), now))
-				.count();
+		record Stale(MentorshipRequest match, Instant since) {
+		}
+		List<Stale> staleMatches = new ArrayList<>();
+		for (MentorshipRequest match : active) {
+			Instant since = staleSince(match, sessions.getOrDefault(match.getId(), List.of()), now);
+			if (since != null) {
+				staleMatches.add(new Stale(match, since));
+			}
+		}
+		staleMatches.sort(Comparator.comparing(Stale::since));
+		int stale = staleMatches.size();
 		int overdue = lateMeetingReports(sessions, now) + (iskurIds.isEmpty()
 				? 0
 				: (int) taskRepository.countByProgramIdInAndStatusAndDueDateBefore(iskurIds, IskurTaskStatus.OPEN,
 						calendar.dateOf(now)));
-		int needsCoordinator = flaggedReports(peerIds) + (iskurIds.isEmpty()
+		int flagged = flaggedReports(peerIds);
+		int needsCoordinator = flagged + (iskurIds.isEmpty()
 				? 0
 				: (int) (teamChangeRepository.countByProgramIdInAndStatus(iskurIds, IskurTeamChangeStatus.PENDING)
 						+ workWeekRepository.countByProgramIdInAndObjectedAtAfter(iskurIds,
@@ -192,7 +206,11 @@ public class CoordinatorPeerOverviewService {
 				agenda,
 				reportsToReview(actor, peer, now),
 				unscheduled.stream().map(match -> wait(match, matchedAt(match), now)).toList(),
-				waiting.stream().map(request -> wait(request, request.getCreatedAt(), now)).toList());
+				waiting.stream().map(request -> wait(request, request.getCreatedAt(), now)).toList(),
+				flagged,
+				active.stream().map(CoordinatorPeerOverviewService::matchedAt).min(Comparator.naturalOrder())
+						.orElse(null),
+				staleMatches.stream().map(entry -> wait(entry.match(), entry.since(), now)).toList());
 	}
 
 	/** A peer session for the Takvim: its match, the program it runs in, and its number within the match. */
@@ -252,17 +270,22 @@ public class CoordinatorPeerOverviewService {
 
 	/** No session ahead, and none took place in the last two weeks (counting from the match while none ever did). */
 	static boolean isStale(MentorshipRequest match, List<Meeting> sessions, Instant now) {
+		return staleSince(match, sessions, now) != null;
+	}
+
+	/** When a stale match last met, or was accepted if it never did; null while it is not stale. */
+	static @Nullable Instant staleSince(MentorshipRequest match, List<Meeting> sessions, Instant now) {
 		Instant last = matchedAt(match);
 		for (Meeting meeting : sessions) {
 			PeerSessionState state = ProgramPeerSessionService.stateOf(meeting, now);
 			if (state == PeerSessionState.PLANNED) {
-				return false;
+				return null;
 			}
 			if (TOOK_PLACE.contains(state) && meeting.getScheduledAt().isAfter(last)) {
 				last = meeting.getScheduledAt();
 			}
 		}
-		return last.isBefore(now.minus(STALE_DAYS, ChronoUnit.DAYS));
+		return last.isBefore(now.minus(STALE_DAYS, ChronoUnit.DAYS)) ? last : null;
 	}
 
 	/** Sessions that took place and ended over 48 hours ago with no meeting report sent for them. */

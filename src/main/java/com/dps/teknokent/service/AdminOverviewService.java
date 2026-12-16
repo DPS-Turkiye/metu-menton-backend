@@ -21,7 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.BottleneckStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorStatus;
+import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
@@ -29,6 +31,7 @@ import com.dps.teknokent.dto.responses.AdminOverviewResponse.BottleneckRow;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.MeetingMark;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.MentorMembershipRow;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.MentorshipRow;
+import com.dps.teknokent.dto.responses.AdminOverviewResponse.PeerProgram;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.ProgramRow;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.RequestRow;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse.StartupRow;
@@ -87,10 +90,12 @@ public class AdminOverviewService {
 	private final BottleneckRepository bottleneckRepository;
 	private final LoginProvisioner loginProvisioner;
 	private final ProgramParticipantCounts participantCounts;
+	private final CoordinatorPeerOverviewService peerOverview;
 
 	@Transactional(readOnly = true)
 	public AdminOverviewResponse overview(UUID actorId) {
-		AdminAccess.requireAdmin(domainLookupService.requireUser(actorId));
+		AppUser actor = domainLookupService.requireUser(actorId);
+		AdminAccess.requireAdmin(actor);
 		List<AppUser> userEntities = appUserRepository.findByStatusNot(UserAccountStatus.DELETED);
 		Map<String, Boolean> passwords = loginProvisioner.passwordsSet(userEntities.stream()
 				.filter(AdminOverviewService::mayLackPassword)
@@ -110,8 +115,9 @@ public class AdminOverviewService {
 				meetingRepository.findAllByOrderByScheduledAtDesc(),
 				mentorshipService.findAll(),
 				bottleneckRepository.findAll());
-		return build(programRepository.findAllByOrderByCreatedAtDesc(), null, null, Set.of(), sources, users,
-				requests);
+		List<Program> programs = programRepository.findAllByOrderByCreatedAtDesc();
+		return build(programs, null, null, Set.of(), sources, users, requests,
+				peerPrograms(actor, programs, Instant.now()));
 	}
 
 	/**
@@ -140,7 +146,7 @@ public class AdminOverviewService {
 				reached.isEmpty() ? List.of() : mentorshipService.findByOrganizations(reached),
 				teams.isEmpty() ? List.of()
 						: bottleneckRepository.findByOrganizationIdInAndStatusIn(teams, OPEN_BOTTLENECKS));
-		return build(List.of(program), program.getId(), teams, formerTeams, sources, List.of(), List.of());
+		return build(List.of(program), program.getId(), teams, formerTeams, sources, List.of(), List.of(), List.of());
 	}
 
 	/** The rows a report is built from: every one for the overview, only a program's own for its report. */
@@ -175,7 +181,8 @@ public class AdminOverviewService {
 			Set<UUID> formerTeams,
 			Sources sources,
 			List<UserRow> users,
-			List<RequestRow> requests) {
+			List<RequestRow> requests,
+			List<PeerProgram> peerPrograms) {
 		Instant now = Instant.now();
 		Predicate<UUID> inScope = organizationId -> teams == null || teams.contains(organizationId);
 		Map<UUID, AppUser> usersById = sources.usersById();
@@ -228,7 +235,35 @@ public class AdminOverviewService {
 						meeting.getStatus()))
 				.toList();
 		return new AdminOverviewResponse(
-				programs, users, mentorships, requests, bottlenecks, meetingsLast8Weeks, meetings);
+				programs, users, mentorships, requests, bottlenecks, meetingsLast8Weeks, meetings, peerPrograms);
+	}
+
+	/** Every running peer-mentoring program's matches, counted as on its coordinator's home. */
+	private List<PeerProgram> peerPrograms(AppUser actor, List<Program> programs, Instant now) {
+		return programs.stream()
+				.filter(program -> program.getStatus() == ProgramStatus.ACTIVE
+						&& program.has(ProgramFeature.PEER_MENTORING))
+				.map(program -> {
+					// An empty window: the admin home shows no agenda.
+					CoordinatorPeerOverviewService.Overview peer = peerOverview.of(actor, List.of(program), now, now,
+							now);
+					return new PeerProgram(
+							program.getId(),
+							peer.mentees().size(),
+							peer.mentors().size(),
+							peer.activeMatches(),
+							peer.stale(),
+							peer.unscheduledMatches().size(),
+							(int) peer.unscheduledMatches().stream()
+									.filter(match -> peer.staleMatches().stream()
+											.noneMatch(stale -> stale.requestId().equals(match.requestId())))
+									.count(),
+							peer.waitingRequests().size(),
+							peer.flaggedReports(),
+							peer.firstMatchedAt(),
+							peer.staleMatches());
+				})
+				.toList();
 	}
 
 	private Map<UUID, List<Mentorship>> mentorshipsByTeam(Set<UUID> teams, Set<UUID> formerTeams) {

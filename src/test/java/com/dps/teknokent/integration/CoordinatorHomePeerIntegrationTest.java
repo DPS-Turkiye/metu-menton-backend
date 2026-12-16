@@ -23,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -173,6 +174,22 @@ class CoordinatorHomePeerIntegrationTest {
 	}
 
 	@Test
+	void theAdminHomeCarriesEachRunningPeerProgramsMatches() throws Exception {
+		String programId = program.getId().toString();
+		String row = "$.peerPrograms[?(@.programId == '" + programId + "')]";
+		mockMvc.perform(get("/api/admin/overview").with(as(admin)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath(row + ".students").value(contains(3)))
+				.andExpect(jsonPath(row + ".mentors").value(contains(1)))
+				.andExpect(jsonPath(row + ".activeMatches").value(contains(3)))
+				.andExpect(jsonPath(row + ".stale").value(contains(1)))
+				.andExpect(jsonPath(row + ".unscheduled").value(contains(1)))
+				.andExpect(jsonPath(row + ".waitingRequests").value(contains(1)))
+				.andExpect(jsonPath(row + ".staleMatches[0].menteeName").value(contains("Can Kaya")))
+				.andExpect(jsonPath(row + ".staleMatches[0].waitingDays").value(contains(20)));
+	}
+
+	@Test
 	void anotherProgramsCoordinatorSeesOnlyTheirOwnMatch() throws Exception {
 		String home = mockMvc.perform(get(HOME).with(as(otherCoordinator)))
 				.andExpect(status().isOk())
@@ -268,6 +285,6 @@ class CoordinatorHomePeerIntegrationTest {
 	private static RequestPostProcessor as(AppUser user) {
 		return authentication(new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
 				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "coordinator-home-peer-test-uid"),
-				null, List.of()));
+				null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))));
 	}
 }

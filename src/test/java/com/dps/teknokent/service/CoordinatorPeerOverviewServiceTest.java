@@ -146,6 +146,12 @@ class CoordinatorPeerOverviewServiceTest {
 		assertThat(overview.mentors()).containsExactly(mentor.getId());
 		// The one that never met in 20 days and the one whose last session was 20 days ago.
 		assertThat(overview.stale()).isEqualTo(2);
+		// Each waits since its acceptance or its last session; the planned one and the cancelled session never count.
+		assertThat(overview.staleMatches()).extracting(CoordinatorOverviewResponse.PeerWait::requestId,
+				CoordinatorOverviewResponse.PeerWait::waitingDays)
+				.containsExactlyInAnyOrder(tuple(neverMet.getId(), 20), tuple(metLongAgo.getId(), 20));
+		// The earliest acceptance among the active matches.
+		assertThat(overview.firstMatchedAt()).isEqualTo(days(-40));
 		assertThat(overview.slowMentors()).containsExactly(mentor.getId());
 		assertThat(overview.unscheduledMatches()).extracting(CoordinatorOverviewResponse.PeerWait::requestId,
 				CoordinatorOverviewResponse.PeerWait::waitingDays)
