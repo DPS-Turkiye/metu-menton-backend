@@ -130,7 +130,7 @@ class AdminOverviewServiceTest {
 		var overview = service.overview(admin.getId());
 
 		assertThat(overview.peerPrograms()).singleElement().isEqualTo(new AdminOverviewResponse.PeerProgram(
-				peer.getId(), 3, 1, 5, 1, 2, 1, 2, firstMatch, List.of(stale)));
+				peer.getId(), 3, 1, 5, 1, 2, 1, 1, 2, firstMatch, List.of(stale)));
 		verify(peerOverview, never()).of(any(), eq(List.of(draft)), any(), any(), any());
 		verify(peerOverview, never()).of(any(), eq(List.of(startups)), any(), any(), any());
 	}

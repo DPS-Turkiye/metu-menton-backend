@@ -23,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -284,6 +285,6 @@ class CoordinatorHomePeerIntegrationTest {
 	private static RequestPostProcessor as(AppUser user) {
 		return authentication(new UsernamePasswordAuthenticationToken(new AppUserPrincipal(
 				user.getId(), user.getEmail(), user.getRole(), user.getStatus(), "coordinator-home-peer-test-uid"),
-				null, List.of()));
+				null, List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))));
 	}
 }

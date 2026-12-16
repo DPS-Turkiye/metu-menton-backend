@@ -254,6 +254,10 @@ public class AdminOverviewService {
 							peer.activeMatches(),
 							peer.stale(),
 							peer.unscheduledMatches().size(),
+							(int) peer.unscheduledMatches().stream()
+									.filter(match -> peer.staleMatches().stream()
+											.noneMatch(stale -> stale.requestId().equals(match.requestId())))
+									.count(),
 							peer.waitingRequests().size(),
 							peer.flaggedReports(),
 							peer.firstMatchedAt(),

@@ -32,7 +32,9 @@ public record AdminOverviewResponse(
 	/**
 	 * A running peer-mentoring program's matches, by the coordinator home's rules: {@code students} and
 	 * {@code mentors} are the people of its active matches, {@code staleMatches} the ones with no session in 14 days
-	 * and none ahead, oldest first. Empty in a program report.
+	 * and none ahead, oldest first. {@code unscheduled} counts every match still without a session after three days;
+	 * {@code unscheduledNotStale} only those not also stale, so stale, unscheduled-not-stale and the rest split the
+	 * active matches. Empty in a program report.
 	 */
 	public record PeerProgram(
 			UUID programId,
@@ -41,6 +43,7 @@ public record AdminOverviewResponse(
 			int activeMatches,
 			int stale,
 			int unscheduled,
+			int unscheduledNotStale,
 			int waitingRequests,
 			int flaggedReports,
 			@Nullable Instant firstMatchedAt,
