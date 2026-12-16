@@ -125,7 +125,7 @@ class AdminOverviewServiceTest {
 		when(peerOverview.of(eq(admin), eq(List.of(peer)), any(), any(), any())).thenReturn(
 				new CoordinatorPeerOverviewService.Overview(5, Set.of(ayse, can, deniz), Set.of(mert), 1, 2, 3,
 						Set.of(), null, List.of(), List.of(),
-						List.of(stale, unscheduled), List.of(unscheduled), 2, firstMatch, List.of(stale)));
+						List.of(stale, unscheduled), List.of(unscheduled), 2, firstMatch, List.of(stale), Set.of()));
 
 		var overview = service.overview(admin.getId());
 

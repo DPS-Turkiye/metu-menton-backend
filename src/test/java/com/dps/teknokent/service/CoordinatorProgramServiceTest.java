@@ -322,6 +322,44 @@ class CoordinatorProgramServiceTest {
 		assertThat(detail.program().riskyMentorshipCount()).isEqualTo(1);
 		assertThat(detail.rules().meetingFrequencyDays()).isEqualTo(14);
 		assertThat(detail.pendingApprovalCount()).isEqualTo(10);
+		assertThat(detail.peer()).isNull();
+	}
+
+	@Test
+	void aRunningPeerProgramsDetailCountsItsMatchesStudentsAndPeerMentors() {
+		Program program = program(COORDINATOR_ID);
+		program.setProgramType(ProgramType.SEMESTER);
+		program.setPeerMentoringEnabled(true);
+		stubManagedProgram(program);
+		UUID idleMentor = UUID.randomUUID();
+		stubProgramRows(List.of(), List.of(membership(MENTOR_ID, ProgramMentorStatus.ACCEPTED),
+				membership(idleMentor, ProgramMentorStatus.ACCEPTED),
+				membership(UUID.randomUUID(), ProgramMentorStatus.PENDING)), List.of());
+		when(programEventRepository.findByProgramIdInAndStartsAtGreaterThanEqualOrderByStartsAtAsc(anyList(), any()))
+				.thenReturn(List.of());
+		when(featureAccess.of(any(), any())).thenReturn(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		var stale = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), PROGRAM_ID, "İŞKUR", "Ece Mentor",
+				"Can Mentee", 20);
+		var fresh = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), PROGRAM_ID, "İŞKUR", "Ece Mentor",
+				"Ali Mentee", 4);
+		var waiting = new CoordinatorOverviewResponse.PeerWait(UUID.randomUUID(), PROGRAM_ID, "İŞKUR", "Ece Mentor",
+				"Su Mentee", 5);
+		var report = new CoordinatorOverviewResponse.ReportToReview(UUID.randomUUID(), PROGRAM_ID, "İŞKUR",
+				"Ece Mentor", today.minusDays(7), 1);
+		UUID can = UUID.randomUUID();
+		UUID ali = UUID.randomUUID();
+		when(peerOverview.of(any(), eq(List.of(program)), any(), any(), any())).thenReturn(
+				new CoordinatorPeerOverviewService.Overview(5, Set.of(MENTEE_ID, can, ali), Set.of(MENTOR_ID), 1, 0, 0,
+						Set.of(), null, List.of(), List.of(report), List.of(stale, fresh), List.of(waiting), 0, null,
+						List.of(stale), Set.of(KAVUN_ID)));
+		Instant due = Instant.parse("2026-12-14T20:59:00Z");
+		when(peerOverview.nextReportDue(any())).thenReturn(due);
+
+		var detail = service.detail(COORDINATOR_ID, PROGRAM_ID);
+
+		// Of five matches one is stale, one has no session yet, three are on track; one of two pool mentors matched.
+		assertThat(detail.peer()).isEqualTo(new CoordinatorProgramResponse.PeerDetail(5, 3, 1, 1, 3, 1, 1, 1, 1, 2, 1,
+				due));
 	}
 
 	@Test
@@ -988,7 +1026,7 @@ class CoordinatorProgramServiceTest {
 		when(peerOverview.of(any(), anyList(), any(), any(), any())).thenReturn(
 				new CoordinatorPeerOverviewService.Overview(3, Set.of(MENTEE_ID, KAVUN_ID), Set.of(MENTOR_ID), 1, 2,
 						1, Set.of(MENTOR_ID), session, List.of(sessionItem), List.of(report), List.of(wait),
-						List.of(wait), 1, null, List.of()));
+						List.of(wait), 1, null, List.of(), Set.of()));
 
 		var home = service.overview(COORDINATOR_ID, null);
 

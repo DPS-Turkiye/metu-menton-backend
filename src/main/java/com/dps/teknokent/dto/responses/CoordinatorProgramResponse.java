@@ -56,7 +56,29 @@ public record CoordinatorProgramResponse(
 			List<CoordinatorRef> coordinators,
 			int missingNoteMeetings,
 			@Nullable Syllabus syllabus,
-			int pendingApprovalCount) {
+			int pendingApprovalCount,
+			@Nullable PeerDetail peer) {
+	}
+
+	/**
+	 * A running peer program's Genel bakış, by the coordinator home's rules; null for any other program or a
+	 * coordinator who does not run its peer mentoring. Health splits {@code activeMatches} into {@code onTrack},
+	 * {@code unscheduledNotStale} and {@code stale}. Peer mentors are the program's accepted pool, split by whether
+	 * they hold an active match. {@code nextReportDue} is the weekly reports' next Monday 23:59.
+	 */
+	public record PeerDetail(
+			int activeMatches,
+			int onTrack,
+			int unscheduledNotStale,
+			int stale,
+			int studentsMatched,
+			int studentsWaiting,
+			int mentorsWithMatches,
+			int mentorsWithoutMatches,
+			int reportsToReview,
+			int unscheduled,
+			int waitingRequests,
+			Instant nextReportDue) {
 	}
 
 	/**

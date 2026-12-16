@@ -95,6 +95,7 @@ public class CoordinatorPeerOverviewService {
 	 * {@code slowMentors} the mentors holding a request unanswered; the agenda covers the window asked for.
 	 * {@code flaggedReports} is the part of {@code needsCoordinator} that are reports asking for support;
 	 * {@code staleMatches} lists the stale ones, each waiting since its last session (or its acceptance).
+	 * {@code waitingMentees} are the students with a request open and no active match.
 	 */
 	public record Overview(
 			int activeMatches,
@@ -111,10 +112,22 @@ public class CoordinatorPeerOverviewService {
 			List<CoordinatorOverviewResponse.PeerWait> waitingRequests,
 			int flaggedReports,
 			@Nullable Instant firstMatchedAt,
-			List<CoordinatorOverviewResponse.PeerWait> staleMatches) {
+			List<CoordinatorOverviewResponse.PeerWait> staleMatches,
+			Set<UUID> waitingMentees) {
 
 		static final Overview NONE = new Overview(0, Set.of(), Set.of(), 0, 0, 0, Set.of(), null, List.of(), List.of(),
-				List.of(), List.of(), 0, null, List.of());
+				List.of(), List.of(), 0, null, List.of(), Set.of());
+
+		/**
+		 * The matches still without a session that are not also stale: a match that never met for two weeks is both,
+		 * so stale, these and the rest split the active matches.
+		 */
+		public int unscheduledNotStale() {
+			Set<UUID> stale = staleMatches.stream()
+					.map(CoordinatorOverviewResponse.PeerWait::requestId)
+					.collect(Collectors.toSet());
+			return (int) unscheduledMatches.stream().filter(match -> !stale.contains(match.requestId())).count();
+		}
 	}
 
 	/** The peer side of {@code scope} for {@code actor}, with the agenda of [{@code from}, {@code to}). */
@@ -210,7 +223,8 @@ public class CoordinatorPeerOverviewService {
 				flagged,
 				active.stream().map(CoordinatorPeerOverviewService::matchedAt).min(Comparator.naturalOrder())
 						.orElse(null),
-				staleMatches.stream().map(entry -> wait(entry.match(), entry.since(), now)).toList());
+				staleMatches.stream().map(entry -> wait(entry.match(), entry.since(), now)).toList(),
+				waitingMentees(requests, active));
 	}
 
 	/** A peer session for the Takvim: its match, the program it runs in, and its number within the match. */
@@ -258,6 +272,29 @@ public class CoordinatorPeerOverviewService {
 		placed.sort(Comparator.comparing((PlacedSession session) -> session.meeting().getScheduledAt())
 				.thenComparing(session -> session.meeting().getId()));
 		return placed;
+	}
+
+	/** The weekly reports' next due time at or after {@code now}: the Monday 23:59 the agenda also shows. */
+	public Instant nextReportDue(Instant now) {
+		for (LocalDate day = calendar.dateOf(now);; day = day.plusDays(1)) {
+			if (calendar.weekStartOf(day).equals(day) && !dueOn(day).isBefore(now)) {
+				return dueOn(day);
+			}
+		}
+	}
+
+	/** On the Monday {@code monday}, the last minute to send the week before's reports. */
+	private Instant dueOn(LocalDate monday) {
+		return calendar.weeklyDeadline(monday.minusDays(7)).minus(1, ChronoUnit.MINUTES);
+	}
+
+	private static Set<UUID> waitingMentees(List<MentorshipRequest> requests, List<MentorshipRequest> active) {
+		Set<UUID> matched = active.stream().map(match -> match.getRequester().getId()).collect(Collectors.toSet());
+		return requests.stream()
+				.filter(request -> request.getStatus() == MentorshipRequestStatus.PENDING)
+				.map(request -> request.getRequester().getId())
+				.filter(id -> !matched.contains(id))
+				.collect(Collectors.toSet());
 	}
 
 	/** The running programs of {@code scope} with {@code feature} on that the caller runs it in. */
@@ -344,7 +381,7 @@ public class CoordinatorPeerOverviewService {
 			if (!calendar.weekStartOf(day).equals(day)) {
 				continue;
 			}
-			Instant due = calendar.weeklyDeadline(day.minusDays(7)).minus(1, ChronoUnit.MINUTES);
+			Instant due = dueOn(day);
 			if (due.isBefore(from) || !due.isBefore(to)) {
 				continue;
 			}
