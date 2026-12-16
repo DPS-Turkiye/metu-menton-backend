@@ -136,6 +136,7 @@ public class CoordinatorProgramService {
 	private final ProgramParticipantCounts participantCounts;
 	private final ProgramWorkBlockers workBlockers;
 	private final ProgramFeatureAccess featureAccess;
+	private final CoordinatorPeerOverviewService peerOverview;
 
 	public enum HealthBucket {
 		HEALTHY,
@@ -419,7 +420,8 @@ public class CoordinatorProgramService {
 	 */
 	@Transactional(readOnly = true)
 	public CoordinatorOverviewResponse overview(UUID actorId, UUID programId) {
-		List<Program> managed = managedPrograms(requireCoordinatorOrAdmin(actorId));
+		AppUser actor = requireCoordinatorOrAdmin(actorId);
+		List<Program> managed = managedPrograms(actor);
 		List<Program> scope = scopeOf(actorId, managed, programId);
 		Snapshot snapshot = snapshot(scope);
 		List<CoordinatorOverviewResponse.ProgramOption> options = managed.stream()
@@ -436,19 +438,37 @@ public class CoordinatorProgramService {
 		}
 		Set<UUID> organizationIds = programOf.keySet();
 		List<Meeting> meetings = programMeetings(scope, snapshot);
+		Instant from = snapshot.today().atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
+		Instant to = snapshot.today().plusDays(AGENDA_DAYS).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
+		CoordinatorPeerOverviewService.Overview peer = peerOverview.of(actor, scope, snapshot.now(), from, to);
 		return new CoordinatorOverviewResponse(
 				options,
-				overviewMetrics(scope, programOf, snapshot),
-				nextMeeting(meetings, snapshot.now()),
-				agenda(scope, organizationIds, meetings, snapshot),
+				overviewMetrics(scope, programOf, snapshot, peer),
+				earliest(nextMeeting(meetings, snapshot.now()), peer.nextSession()),
+				agenda(scope, organizationIds, meetings, snapshot, peer.agenda()),
 				new CoordinatorOverviewResponse.Actions(
 						pendingMentors(scope, snapshot),
 						awaitingTeamsAcross(scope, snapshot),
-						missingNotes(meetings, snapshot.now())));
+						missingNotes(meetings, snapshot.now()),
+						peer.reportsToReview(),
+						peer.unscheduledMatches(),
+						peer.waitingRequests()));
 	}
 
+	/** The sooner of the startup side's next meeting and the peer side's next session. */
+	private static CoordinatorOverviewResponse.@Nullable NextMeeting earliest(
+			CoordinatorOverviewResponse.@Nullable NextMeeting team,
+			CoordinatorOverviewResponse.@Nullable NextMeeting peer) {
+		if (team == null || peer == null) {
+			return team == null ? peer : team;
+		}
+		return peer.scheduledAt().isBefore(team.scheduledAt()) ? peer : team;
+	}
+
+	/** The startup side's numbers plus the peer side's, which a startup program never has. */
 	private CoordinatorOverviewResponse.Metrics overviewMetrics(
-			List<Program> scope, Map<UUID, Program> programOf, Snapshot snapshot) {
+			List<Program> scope, Map<UUID, Program> programOf, Snapshot snapshot,
+			CoordinatorPeerOverviewService.Overview peer) {
 		Set<UUID> matchedMentorships = new HashSet<>();
 		Set<UUID> mentoredTeams = new HashSet<>();
 		Set<UUID> activeMentors = new HashSet<>();
@@ -479,23 +499,23 @@ public class CoordinatorProgramService {
 								snapshot.today())
 						.size();
 		Instant slowAfter = snapshot.now().minus(SLOW_REPLY_DAYS, ChronoUnit.DAYS);
-		int slowMentors = organizationIds.isEmpty()
-				? 0
-				: (int) mentorshipRequestRepository
-						.findByOrganizationIdInAndStatus(organizationIds, MentorshipRequestStatus.PENDING)
-						.stream()
-						.filter(request -> request.getCreatedAt() != null && request.getCreatedAt().isBefore(slowAfter))
-						.map(request -> request.getMentor().getId())
-						.distinct()
-						.count();
+		Set<UUID> slow = new HashSet<>(peer.slowMentors());
+		if (!organizationIds.isEmpty()) {
+			mentorshipRequestRepository
+					.findByOrganizationIdInAndStatus(organizationIds, MentorshipRequestStatus.PENDING)
+					.stream()
+					.filter(request -> request.getCreatedAt() != null && request.getCreatedAt().isBefore(slowAfter))
+					.forEach(request -> slow.add(request.getMentor().getId()));
+		}
+		activeMentors.addAll(peer.mentors());
 		return new CoordinatorOverviewResponse.Metrics(
-				matchedMentorships.size(),
-				mentoredTeams.size(),
+				matchedMentorships.size() + peer.activeMatches(),
+				mentoredTeams.size() + peer.mentees().size(),
 				activeMentors.size(),
-				stale,
-				overdue,
-				bottlenecks,
-				slowMentors);
+				stale + peer.stale(),
+				overdue + peer.overdue(),
+				bottlenecks + peer.needsCoordinator(),
+				slow.size());
 	}
 
 	private static CoordinatorOverviewResponse.@Nullable NextMeeting nextMeeting(List<Meeting> meetings, Instant now) {
@@ -532,17 +552,19 @@ public class CoordinatorProgramService {
 				next.getMentor().getJobTitle(),
 				organizationId,
 				next.getOrganization().getName(),
-				founder == null ? null : founder.getFullName());
+				founder == null ? null : founder.getFullName(),
+				false);
 	}
 
 	private List<CoordinatorOverviewResponse.AgendaItem> agenda(
 			List<Program> scope,
 			Set<UUID> organizationIds,
 			List<Meeting> meetings,
-			Snapshot snapshot) {
+			Snapshot snapshot,
+			List<CoordinatorOverviewResponse.AgendaItem> peerItems) {
 		Instant from = snapshot.today().atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
 		Instant to = snapshot.today().plusDays(AGENDA_DAYS).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
-		List<CoordinatorOverviewResponse.AgendaItem> items = new ArrayList<>();
+		List<CoordinatorOverviewResponse.AgendaItem> items = new ArrayList<>(peerItems);
 		for (Meeting meeting : meetings) {
 			Instant at = meeting.getScheduledAt();
 			if (meeting.getStatus() != MeetingStatus.SCHEDULED || at == null || at.isBefore(from) || !at.isBefore(to)) {
