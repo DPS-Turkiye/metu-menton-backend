@@ -704,8 +704,10 @@ public class CoordinatorProgramService {
 
 	private CoordinatorProgramResponse.Detail detailOf(UUID actorId, Program program) {
 		Snapshot snapshot = snapshot(List.of(program));
+		AppUser actor = domainLookupService.requireUser(actorId);
+		Set<ProgramFeature> access = featureAccess.of(actor, program);
 		CoordinatorProgramResponse summary = summarize(program, snapshot, participantCounts.of(List.of(program)),
-				featureAccess.of(domainLookupService.requireUser(actorId), program));
+				access);
 		List<ProgramStartup> startups = snapshot.startups().getOrDefault(program.getId(), List.of());
 		List<ProgramStartup> awaiting = awaitingMatch(program, startups, snapshot);
 		List<CoordinatorProgramResponse.AwaitingTeam> awaitingTeams = awaiting.stream()
@@ -744,7 +746,38 @@ public class CoordinatorProgramService {
 				coordinatorsOf(program),
 				missingNotes(programMeetings(List.of(program), snapshot), snapshot.now()).size(),
 				syllabusOf(program),
-				pendingApprovalCount(program.getId()));
+				pendingApprovalCount(program.getId()),
+				peerDetail(actor, program, access, snapshot));
+	}
+
+	/** The Genel bakış of a running peer program, from the same numbers as the coordinator home; null otherwise. */
+	private CoordinatorProgramResponse.@Nullable PeerDetail peerDetail(AppUser actor, Program program,
+			Set<ProgramFeature> access, Snapshot snapshot) {
+		if (program.getStatus() != ProgramStatus.ACTIVE || !program.has(ProgramFeature.PEER_MENTORING)
+				|| !access.contains(ProgramFeature.PEER_MENTORING)) {
+			return null;
+		}
+		Instant now = snapshot.now();
+		// An empty window: Genel bakış shows no agenda.
+		CoordinatorPeerOverviewService.Overview peer = peerOverview.of(actor, List.of(program), now, now, now);
+		Set<UUID> pool = snapshot.mentors().getOrDefault(program.getId(), List.of()).stream()
+				.filter(membership -> membership.getStatus() == ProgramMentorStatus.ACCEPTED)
+				.map(ProgramMentor::getMentorId)
+				.collect(Collectors.toSet());
+		int withMatches = (int) pool.stream().filter(peer.mentors()::contains).count();
+		return new CoordinatorProgramResponse.PeerDetail(
+				peer.activeMatches(),
+				Math.max(0, peer.activeMatches() - peer.stale() - peer.unscheduledNotStale()),
+				peer.unscheduledNotStale(),
+				peer.stale(),
+				peer.mentees().size(),
+				peer.waitingMentees().size(),
+				withMatches,
+				pool.size() - withMatches,
+				peer.reportsToReview().size(),
+				peer.unscheduledMatches().size(),
+				peer.waitingRequests().size(),
+				peerOverview.nextReportDue(now));
 	}
 
 	/**

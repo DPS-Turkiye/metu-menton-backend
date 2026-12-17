@@ -169,6 +169,39 @@ class CoordinatorPeerOverviewServiceTest {
 	}
 
 	@Test
+	void aStudentWaitsOnlyWhileTheyHaveARequestOpenAndNoActiveMatch() {
+		match(MentorshipRequestStatus.ACCEPTED, days(-3));
+		match(MentorshipRequestStatus.PENDING, null);
+		AppUser waiting = user("Su Mentee");
+		match(MentorshipRequestStatus.PENDING, null).setRequester(waiting);
+		match(MentorshipRequestStatus.PENDING, null).setRequester(waiting);
+		AppUser ended = user("Ali Mentee");
+		match(MentorshipRequestStatus.CANCELLED, days(-30)).setRequester(ended);
+		match(MentorshipRequestStatus.PENDING, null).setRequester(ended);
+		match(MentorshipRequestStatus.PENDING, null).setSupportArea("Pazarlama");
+
+		var overview = service.of(actor, List.of(program), NOW, FROM, TO);
+
+		// Not the matched student asking again, nor a request for something that is no peer category.
+		assertThat(overview.waitingMentees()).containsExactlyInAnyOrder(waiting.getId(), ended.getId());
+	}
+
+	@Test
+	void theNextReportDeadlineIsTheComingMondayAtOneMinuteToMidnight() {
+		Instant mondayDue = Instant.parse("2026-12-14T20:59:00Z");
+
+		assertThat(service.nextReportDue(NOW)).isEqualTo(mondayDue);
+		// On the Monday itself, until the minute passes.
+		assertThat(service.nextReportDue(Instant.parse("2026-12-14T20:00:00Z"))).isEqualTo(mondayDue);
+		assertThat(service.nextReportDue(mondayDue)).isEqualTo(mondayDue);
+		// Tuesday 00:00 in Istanbul already waits for the next Monday.
+		assertThat(service.nextReportDue(Instant.parse("2026-12-14T21:00:00Z")))
+				.isEqualTo(Instant.parse("2026-12-21T20:59:00Z"));
+		assertThat(service.nextReportDue(Instant.parse("2026-12-14T21:30:00Z")))
+				.isEqualTo(Instant.parse("2026-12-21T20:59:00Z"));
+	}
+
+	@Test
 	void theWeekHoldsBookedSessionsAndTheWeeklyReportDeadline() {
 		MentorshipRequest match = match(MentorshipRequestStatus.ACCEPTED, days(-10));
 		Meeting soon = session(match, days(1), MeetingStatus.SCHEDULED);
