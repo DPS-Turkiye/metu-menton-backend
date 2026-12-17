@@ -21,6 +21,7 @@ import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.entity.ProgramCoordinatorFeature;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.ProgramCoordinatorFeatureRepository;
@@ -94,6 +95,30 @@ class ProgramFeatureAccessTest {
 		assertThatThrownBy(() -> access.checkAssignment(peerOnly, Set.of()))
 				.isInstanceOf(InvalidRequestException.class);
 		assertThat(access.checkAssignment(program(ProgramType.PEER_MENTORING, Set.of()), null)).isEmpty();
+	}
+
+	@Test
+	void listsTheCoordinatorsWhoHoldAFeatureCreatorFirst() {
+		UUID peerOnly = UUID.randomUUID();
+		UUID iskur = UUID.randomUUID();
+		when(coordinators.findByProgramIdOrderByCreatedAtAsc(semester.getId()))
+				.thenReturn(List.of(added(semester, peerOnly), added(semester, iskur)));
+		when(assignments.findByProgramId(semester.getId())).thenReturn(List.of(
+				new ProgramCoordinatorFeature(semester.getId(), peerOnly, ProgramFeature.PEER_MENTORING),
+				new ProgramCoordinatorFeature(semester.getId(), iskur, ProgramFeature.ISKUR)));
+		Program peer = program(ProgramType.PEER_MENTORING, Set.of());
+		when(coordinators.findByProgramIdOrderByCreatedAtAsc(peer.getId()))
+				.thenReturn(List.of(added(peer, peerOnly)));
+
+		assertThat(access.coordinatorsWith(semester, ProgramFeature.ISKUR)).containsExactly(CREATOR, iskur);
+		assertThat(access.coordinatorsWith(peer, ProgramFeature.ISKUR)).containsExactly(CREATOR, peerOnly);
+	}
+
+	private static ProgramCoordinator added(Program program, UUID userId) {
+		ProgramCoordinator link = new ProgramCoordinator();
+		link.setProgramId(program.getId());
+		link.setUserId(userId);
+		return link;
 	}
 
 	private AppUser coordinatorOf(Program program) {

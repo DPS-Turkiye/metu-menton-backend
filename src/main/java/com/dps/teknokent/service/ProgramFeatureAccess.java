@@ -81,6 +81,17 @@ public class ProgramFeatureAccess {
 		}
 	}
 
+	/**
+	 * The program's coordinators, creator first, who were given {@code feature}: on a semester a co-coordinator holds
+	 * only what was assigned to them, so the others never hear about that feature's work.
+	 */
+	@Transactional(readOnly = true)
+	public List<UUID> coordinatorsWith(Program program, ProgramFeature feature) {
+		List<UUID> ids = ProgramCoordination.coordinatorIds(program, coordinators);
+		Map<UUID, List<ProgramFeature>> held = ofCoordinators(program, ids);
+		return ids.stream().filter(id -> held.getOrDefault(id, List.of()).contains(feature)).toList();
+	}
+
 	/** Each coordinator's features in {@code program}, by the same rule as {@link #of}. */
 	@Transactional(readOnly = true)
 	public Map<UUID, List<ProgramFeature>> ofCoordinators(Program program, Collection<UUID> coordinatorIds) {

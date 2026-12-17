@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.IskurChannelKind;
 import com.dps.teknokent.domain.IskurTeamRole;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -44,6 +46,7 @@ import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
+import com.dps.teknokent.entity.ProgramCoordinatorFeature;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurChannelRepository;
 import com.dps.teknokent.repository.IskurInternEmailRepository;
@@ -51,6 +54,7 @@ import com.dps.teknokent.repository.IskurMessageRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
+import com.dps.teknokent.repository.ProgramCoordinatorFeatureRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
@@ -88,6 +92,8 @@ class IskurChannelIntegrationTest {
 	@Autowired
 	private IskurChannelRepository channelRepository;
 	@Autowired
+	private ProgramCoordinatorFeatureRepository featureRepository;
+	@Autowired
 	private IskurMessageRepository messageRepository;
 	@Autowired
 	private ApplicationEvents recorded;
@@ -95,6 +101,7 @@ class IskurChannelIntegrationTest {
 	private AppUser admin;
 	private AppUser selin;
 	private AppUser kaan;
+	private AppUser ozan;
 	private AppUser otherCoordinator;
 	private Program program;
 	private IskurUnit creative;
@@ -114,7 +121,7 @@ class IskurChannelIntegrationTest {
 		admin = user("Yönetici Test", UserRole.ADMIN, null);
 		selin = user("Selin Er", UserRole.COORDINATOR, null);
 		kaan = user("Kaan Yurt", UserRole.COORDINATOR, null);
-		AppUser ozan = user("Ozan Tek", UserRole.COORDINATOR, null);
+		ozan = user("Ozan Tek", UserRole.COORDINATOR, null);
 		otherCoordinator = user("Başka Koordinatör", UserRole.COORDINATOR, null);
 		program = program("İŞKUR Güz 2026", selin);
 		coordinatorOf(program, kaan);
@@ -424,6 +431,23 @@ class IskurChannelIntegrationTest {
 		postMessage(admin, channelOf(IskurChannelKind.ALL_LEADERS, null).getId(), "{\"body\":\"Merhaba liderler\"}")
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.sender.coordinator").value(true));
+	}
+
+	@Test
+	void aSemesterCoCoordinatorWithoutIskurNeverSeesTheAllLeadersRoom() throws Exception {
+		program.setProgramType(ProgramType.SEMESTER);
+		program.setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR));
+		programRepository.saveAndFlush(program);
+		featureRepository.saveAndFlush(
+				new ProgramCoordinatorFeature(program.getId(), kaan.getId(), ProgramFeature.ISKUR));
+		featureRepository.saveAndFlush(
+				new ProgramCoordinatorFeature(program.getId(), ozan.getId(), ProgramFeature.PEER_MENTORING));
+		UUID room = channelOf(IskurChannelKind.ALL_LEADERS, null).getId();
+
+		messages(ozan, room).andExpect(status().isNotFound());
+		postMessage(ozan, room, "{\"body\":\"Merhaba\"}").andExpect(status().isNotFound());
+		channels(ozan).andExpect(jsonPath("$.channels").isEmpty());
+		messages(selin, room).andExpect(status().isOk()).andExpect(jsonPath("$.channel.memberCount").value(3));
 	}
 
 	@Test

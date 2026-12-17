@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dps.teknokent.domain.IskurChannelKind;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
@@ -69,6 +70,7 @@ public class IskurChannelNotifier {
 	private final Repositories repositories;
 	private final NotificationService notifications;
 	private final MessageMailService messageMailService;
+	private final ProgramFeatureAccess featureAccess;
 	private final PlatformTransactionManager transactionManager;
 	private final Clock clock;
 
@@ -85,16 +87,19 @@ public class IskurChannelNotifier {
 			IskurUnitRepository units, IskurTeamRepository teams, ProgramRepository programs,
 			ProgramCoordinatorRepository programCoordinators, AppUserRepository users,
 			NotificationService notifications, MessageMailService messageMailService,
+			ProgramFeatureAccess featureAccess,
 			PlatformTransactionManager transactionManager) {
 		this(new Repositories(messages, channels, members, reads, mutes, units, teams, programs, programCoordinators,
-				users), notifications, messageMailService, transactionManager, Clock.systemUTC());
+				users), notifications, messageMailService, featureAccess, transactionManager, Clock.systemUTC());
 	}
 
 	IskurChannelNotifier(Repositories repositories, NotificationService notifications,
-			MessageMailService messageMailService, PlatformTransactionManager transactionManager, Clock clock) {
+			MessageMailService messageMailService, ProgramFeatureAccess featureAccess,
+			PlatformTransactionManager transactionManager, Clock clock) {
 		this.repositories = repositories;
 		this.notifications = notifications;
 		this.messageMailService = messageMailService;
+		this.featureAccess = featureAccess;
 		this.transactionManager = transactionManager;
 		this.clock = clock;
 	}
@@ -183,7 +188,9 @@ public class IskurChannelNotifier {
 
 	/**
 	 * The channel's interns, plus a unit channel's coordinator while they still run the program, or every coordinator
-	 * of the program for Liderler odası · Bütün liderler. Each is true when the person reaches the channel through
+	 * of the program who holds İŞKUR for Liderler odası · Bütün liderler (a semester co-coordinator given only other
+	 * features never sees the room, so never hears about it either). Each is true when the person reaches the channel
+	 * through
 	 * their program role rather than as a member.
 	 */
 	private Map<UUID, Boolean> recipients(IskurChannel channel) {
@@ -193,7 +200,7 @@ public class IskurChannelNotifier {
 		}
 		if (channel.getKind() == IskurChannelKind.ALL_LEADERS) {
 			repositories.programs().findById(channel.getProgramId())
-					.map(program -> ProgramCoordination.coordinatorIds(program, repositories.programCoordinators()))
+					.map(program -> featureAccess.coordinatorsWith(program, ProgramFeature.ISKUR))
 					.orElse(List.of())
 					.forEach(coordinatorId -> staff.putIfAbsent(coordinatorId, true));
 		}

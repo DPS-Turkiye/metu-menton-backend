@@ -29,6 +29,7 @@ import org.springframework.transaction.TransactionStatus;
 
 import com.dps.teknokent.domain.IskurChannelKind;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
@@ -40,7 +41,6 @@ import com.dps.teknokent.entity.IskurMessage;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.entity.Program;
-import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurChannelMemberRepository;
 import com.dps.teknokent.repository.IskurChannelMuteRepository;
@@ -69,6 +69,7 @@ class IskurChannelNotifierTest {
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final NotificationService notifications = mock(NotificationService.class);
 	private final MessageMailService messageMailService = mock(MessageMailService.class);
+	private final ProgramFeatureAccess featureAccess = mock(ProgramFeatureAccess.class);
 	private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
 
 	private final UUID programId = UUID.randomUUID();
@@ -230,10 +231,9 @@ class IskurChannelNotifierTest {
 		program.setId(programId);
 		program.setCreatedBy(kaan.getId());
 		when(programs.findById(programId)).thenReturn(Optional.of(program));
-		ProgramCoordinator added = new ProgramCoordinator();
-		added.setProgramId(programId);
-		added.setUserId(admin.getId());
-		when(programCoordinators.findByProgramIdOrderByCreatedAtAsc(programId)).thenReturn(List.of(added));
+		// A semester co-coordinator given only peer mentoring is left out by the feature access.
+		when(featureAccess.coordinatorsWith(program, ProgramFeature.ISKUR))
+				.thenReturn(List.of(kaan.getId(), admin.getId()));
 		when(mutes.findByProgramIdAndKind(programId, IskurChannelKind.LEADERS))
 				.thenReturn(List.of(new IskurChannelMute(programId, ceren.getId(), IskurChannelKind.LEADERS)));
 
@@ -283,7 +283,7 @@ class IskurChannelNotifierTest {
 	private IskurChannelNotifier notifier(Instant now) {
 		return new IskurChannelNotifier(new IskurChannelNotifier.Repositories(messages, channels, members, reads,
 				mutes, units, teams, programs, programCoordinators, users), notifications, messageMailService,
-				transactions, Clock.fixed(now, ZoneOffset.UTC));
+				featureAccess, transactions, Clock.fixed(now, ZoneOffset.UTC));
 	}
 
 	private final List<IskurMessage> posted = new ArrayList<>();

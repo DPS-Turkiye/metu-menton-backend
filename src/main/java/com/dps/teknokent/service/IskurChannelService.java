@@ -76,7 +76,8 @@ import lombok.RequiredArgsConstructor;
  * <ul>
  * <li>Genel Duyurular: every coordinator of the program and the admin read and post;</li>
  * <li>Liderler odası · Bütün liderler: every team leader of the program as a member, and every coordinator of the
- * program, who posts there; the admin reads it, and posts only as one of the program's coordinators;</li>
+ * program who holds İŞKUR, who posts there; the admin reads it, and posts only as one of the program's
+ * coordinators;</li>
  * <li>a unit's Liderler odası: its team leaders as members, and the unit's coordinator, who posts there like in the
  * unit channel (student handbook p.17, the weekly unit meeting); the admin reads it;</li>
  * <li>a unit's channel and its teams' channels: the unit's coordinator ("kendi birimindeki tüm kanalları görür"), or
@@ -432,6 +433,7 @@ public class IskurChannelService {
 		messages.countUnread(ids, actor.getId(), Instant.EPOCH)
 				.forEach(row -> unread.put(row.getChannelId(), row.getCount()));
 		Map<UUID, Integer> coordinatorCount = new HashMap<>();
+		Map<UUID, Integer> iskurCoordinatorCount = new HashMap<>();
 
 		Collator collator = Collator.getInstance(TR);
 		List<IskurChannelResponse> rows = new ArrayList<>();
@@ -462,8 +464,10 @@ public class IskurChannelService {
 			case LEADER_DIRECT -> counterpart == null ? "" : counterpart.fullName();
 			};
 			int staffCount = switch (channel.getKind()) {
-			case ANNOUNCEMENTS, ALL_LEADERS -> coordinatorCount.computeIfAbsent(program.getId(),
+			case ANNOUNCEMENTS -> coordinatorCount.computeIfAbsent(program.getId(),
 					id -> ProgramCoordination.coordinatorIds(program, programCoordinators).size());
+			case ALL_LEADERS -> iskurCoordinatorCount.computeIfAbsent(program.getId(),
+					id -> featureAccess.coordinatorsWith(program, ProgramFeature.ISKUR).size());
 			case UNIT, LEADERS -> unit != null && unit.getCoordinatorId() != null ? 1 : 0;
 			case TEAM, LEADER_DIRECT -> 0;
 			};
