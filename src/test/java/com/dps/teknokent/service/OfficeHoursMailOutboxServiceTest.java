@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -21,7 +22,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
+import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.UserAccountStatus;
+import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.OfficeHoursMailOutbox;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.OfficeHoursMailOutboxRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -34,13 +39,15 @@ class OfficeHoursMailOutboxServiceTest {
 	@Mock
 	private MailService mailService;
 	@Mock
+	private AppUserRepository appUserRepository;
+	@Mock
 	private ApplicationEventPublisher events;
 
 	private OfficeHoursMailOutboxService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new OfficeHoursMailOutboxService(outboxRepository, mailService, events,
+		service = new OfficeHoursMailOutboxService(outboxRepository, mailService, appUserRepository, events,
 				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
@@ -125,6 +132,71 @@ class OfficeHoursMailOutboxServiceTest {
 		verify(events).publishEvent(new MailDroppedEvent(mail.getId()));
 		verify(outboxRepository).remove(mail.getId());
 		verify(outboxRepository, never()).retryAt(any(), any());
+	}
+
+	@Test
+	void queuesAnOptionalMailWithItsAccountOnlyWhenThePersonWantsIt() {
+		AppUser student = student(UserAccountStatus.APPROVED);
+		when(mailService.reaches("ayse@metu.edu.tr")).thenReturn(true);
+		when(mailService.wanted(student, NotificationCategory.MEETING_CHANGE)).thenReturn(true);
+
+		UUID id = service.enqueueOptional(student, NotificationCategory.MEETING_CHANGE, "Konu", "Gövde");
+
+		ArgumentCaptor<OfficeHoursMailOutbox> saved = ArgumentCaptor.forClass(OfficeHoursMailOutbox.class);
+		verify(outboxRepository).save(saved.capture());
+		assertThat(saved.getValue().getId()).isEqualTo(id);
+		assertThat(saved.getValue().getRecipientId()).isEqualTo(student.getId());
+		assertThat(saved.getValue().getCategory()).isEqualTo(NotificationCategory.MEETING_CHANGE);
+
+		when(mailService.wanted(student, NotificationCategory.MEETING_CHANGE)).thenReturn(false);
+		assertThat(service.enqueueOptional(student, NotificationCategory.MEETING_CHANGE, "Konu", "Gövde")).isNull();
+		verify(outboxRepository).save(any());
+	}
+
+	@Test
+	void aQueuedOptionalMailGoesThroughThePersonsPreferencesWhenItIsSent() {
+		AppUser student = student(UserAccountStatus.APPROVED);
+		OfficeHoursMailOutbox mail = optional(student);
+		due(mail);
+		claimable(mail);
+		when(appUserRepository.findById(student.getId())).thenReturn(Optional.of(student));
+		when(mailService.sendOptionalNow(student, NotificationCategory.MEETING_CHANGE, mail.getSubject(), "Merhaba"))
+				.thenReturn(true);
+
+		assertThat(service.deliverDue(NOW)).isEqualTo(1);
+
+		verify(outboxRepository).remove(mail.getId());
+		verify(mailService, never()).sendNow(any(), any(), any());
+	}
+
+	@Test
+	void aQueuedOptionalMailForAnAccountErasedSinceIsDroppedUnsent() {
+		AppUser student = student(UserAccountStatus.DELETED);
+		OfficeHoursMailOutbox mail = optional(student);
+		due(mail);
+		claimable(mail);
+		when(appUserRepository.findById(student.getId())).thenReturn(Optional.of(student));
+
+		service.deliverDue(NOW);
+
+		verify(outboxRepository).remove(mail.getId());
+		verify(mailService, never()).sendOptionalNow(any(), any(), any(), any());
+		verify(mailService, never()).sendNow(any(), any(), any());
+	}
+
+	private static AppUser student(UserAccountStatus status) {
+		AppUser student = new AppUser();
+		student.setId(UUID.randomUUID());
+		student.setEmail("ayse@metu.edu.tr");
+		student.setStatus(status);
+		return student;
+	}
+
+	private static OfficeHoursMailOutbox optional(AppUser recipient) {
+		OfficeHoursMailOutbox mail = queued(0);
+		mail.setRecipientId(recipient.getId());
+		mail.setCategory(NotificationCategory.MEETING_CHANGE);
+		return mail;
 	}
 
 	@Test

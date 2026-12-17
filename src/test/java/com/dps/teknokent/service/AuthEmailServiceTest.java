@@ -44,7 +44,7 @@ class AuthEmailServiceTest {
 		service.sendVerification(" Mentor@Bilkent.edu.tr ");
 
 		verify(mailService).sendNow(
-				eq("mentor@bilkent.edu.tr"), eq("menton e-posta adresinizi doğrulayın"), contains("https://verify"));
+				eq("mentor@bilkent.edu.tr"), eq("hocam e-posta adresinizi doğrulayın"), contains("https://verify"));
 	}
 
 	@Test
@@ -54,7 +54,7 @@ class AuthEmailServiceTest {
 		service.sendPasswordReset("mentor@metu.edu.tr");
 
 		verify(mailService).sendNow(
-				eq("mentor@metu.edu.tr"), eq("menton şifrenizi sıfırlayın"), contains("https://reset"));
+				eq("mentor@metu.edu.tr"), eq("hocam şifrenizi sıfırlayın"), contains("https://reset"));
 	}
 
 	@Test

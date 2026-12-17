@@ -42,12 +42,24 @@ transport, chosen at start-up. A failed send is logged and never fails the reque
 |---|---|
 | `APP_MAIL_TRANSPORT` | `ses` (the default; empty means `ses` too), `smtp`, `log` or `off`. Anything else stops the start-up. |
 | `MAIL_FROM` | The sender address. With `ses`, empty sends no e-mail. With `smtp` it is required. |
+| `MAIL_FROM_NAME` | The display name in front of `MAIL_FROM` (default `hocam`), so inboxes show "hocam <address>". Empty sends the bare address. |
+| `MAIL_REPLY_TO` | Where replies go. Empty: back to `MAIL_FROM`. An address the mail library refuses stops the start-up, since every mail would fail. |
+| `MAIL_UNSUBSCRIBE_SECRET` | Signs the unsubscribe link in mail. Empty uses `REALTIME_TOKEN_SECRET`. Changing it breaks the links in mail already sent. |
 | `MAIL_SKIP_DOMAINS` | Comma-separated domains that never get mail, exact match. The default is the test accounts' `hocam-test.metu.edu.tr`, whose made-up addresses would only bounce. |
 | `SMTP_HOST` | The mail server, a host name or IP address alone. Required with `smtp`. |
 | `SMTP_PORT` | When empty: `587`, or `465` with `SMTP_TLS=implicit`. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | The login; set both, or neither for a server that accepts this machine without one. A login needs `SMTP_STARTTLS=required` or `SMTP_TLS=implicit`. The password is never logged. |
 | `SMTP_TLS` | `starttls` (the default): a plain connection that upgrades, usually port 587 or 25. `implicit`: TLS from the first byte, usually port 465. |
 | `SMTP_STARTTLS` | Only with `SMTP_TLS=starttls`. `required` (the default): encrypted, or not sent. `optional`: encrypted when the server offers it. `off`: plain. |
+
+**Which mails can be turned off.** Account mails always go: e-mail verification, password reset, a coordinator's
+account and invitations, the mentor-pool invitation and a team code. Every other mail to an account follows its
+notification preferences: the "E-posta bildirimleri" switch, which the unsubscribe link turns off, and the switch for
+its kind (messages and channel posts: Mesajlar; peer matches, cancellations and office-hours steps: Görüşme
+değişiklikleri; the office-hours reminder: Görüşme hatırlatmaları). Such a mail ends with an unsubscribe link and
+carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058); both point at the site
+(`APP_PUBLIC_URL`), whose `/api/email-center/unsubscribe` route passes the request on to the API. Office-hours mail to
+someone with no account (a Moodle-only person) has no preferences to follow, so it always goes.
 
 - **`ses`** is Amazon SES with the `AWS_*` region and keys above, exactly as before the setting existed.
 - **`smtp`** is for a deployment with its own mail server (ODTÜ). A missing `SMTP_HOST` or `MAIL_FROM`, half a

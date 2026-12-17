@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 import com.dps.teknokent.domain.AppLanguage;
+import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.OfficeHoursCourse;
@@ -75,6 +76,14 @@ public class OfficeHoursMailService {
 			this.times = times;
 			this.choice = choice;
 		}
+
+		/**
+		 * The preference a Menton account's mail for this step follows. A new request is no change to a meeting yet;
+		 * the academician's own switch above already covers it.
+		 */
+		NotificationCategory category() {
+			return this == NEW_REQUEST ? NotificationCategory.GENERAL : NotificationCategory.MEETING_CHANGE;
+		}
 	}
 
 	/**
@@ -121,7 +130,7 @@ public class OfficeHoursMailService {
 		if (wanted(event, request.getInstructorId())) {
 			compose(people.get(to), people.get(from), course(request), request.getTopic(), event.key, times, note,
 					event.toInstructor)
-					.ifPresent(mail -> outbox.enqueue(mail.to(), mail.subject(), mail.body()));
+					.ifPresent(mail -> queue(mail, event.category()));
 		}
 		inAppNotifications.requestChanged(people.get(to), people.get(from), event.key, request.getTopic(),
 				event.toInstructor);
@@ -159,10 +168,29 @@ public class OfficeHoursMailService {
 		if (mail.isEmpty()) {
 			return Delivery.NOTHING_TO_SEND;
 		}
-		if (mailService.sendNow(mail.get().to(), mail.get().subject(), mail.get().body())) {
-			return Delivery.SENT;
+		AppUser account = mail.get().account();
+		if (account == null) {
+			return mailService.sendNow(mail.get().to(), mail.get().subject(), mail.get().body()) ? Delivery.SENT
+					: Delivery.FAILED;
 		}
-		return Delivery.FAILED;
+		if (!mailService.wanted(account, NotificationCategory.MEETING_REMINDER)) {
+			return Delivery.NOTHING_TO_SEND;
+		}
+		return mailService.sendOptionalNow(account, NotificationCategory.MEETING_REMINDER, mail.get().subject(),
+				mail.get().body()) ? Delivery.SENT : Delivery.FAILED;
+	}
+
+	/**
+	 * A Menton account's mail follows its notification preferences and carries its unsubscribe link. A Moodle-only
+	 * person has no preferences to follow, so theirs always goes.
+	 */
+	private void queue(Mail mail, NotificationCategory category) {
+		AppUser account = mail.account();
+		if (account == null) {
+			outbox.enqueue(mail.to(), mail.subject(), mail.body());
+		} else {
+			outbox.enqueueOptional(account, category, mail.subject(), mail.body());
+		}
 	}
 
 	/** An academician with no settings row yet has never turned anything off. */
@@ -176,11 +204,13 @@ public class OfficeHoursMailService {
 		};
 	}
 
-	private record Mail(String to, String subject, String body) {
+	/** {@code account} is the Menton account it goes to, if any. */
+	private record Mail(String to, String subject, String body, @Nullable AppUser account) {
 	}
 
 	/** Where and how an e-mail reaches one person, and the page it sends them to. */
-	private record Recipient(String name, String email, AppLanguage language, String link) {
+	private record Recipient(String name, String email, AppLanguage language, String link,
+			@Nullable AppUser account) {
 	}
 
 	/**
@@ -221,7 +251,7 @@ public class OfficeHoursMailService {
 				recipient.link());
 		// A step with no times or note leaves an empty paragraph; fold it away.
 		return Optional.of(new Mail(recipient.email(), Texts.get(language, key + ".subject", subjectName),
-				text.replaceAll("\n{3,}", "\n\n")));
+				text.replaceAll("\n{3,}", "\n\n"), recipient.account()));
 	}
 
 	/**
@@ -241,13 +271,13 @@ public class OfficeHoursMailService {
 				link = courseLink(course);
 			}
 			return Optional.of(new Recipient(person.getFullName(), account.get().getEmail(),
-					account.get().getPreferredLanguage(), link));
+					account.get().getPreferredLanguage(), link, account.get()));
 		}
 		if (person.getEmail() == null || course == null) {
 			return Optional.empty();
 		}
 		return Optional.of(new Recipient(person.getFullName(), person.getEmail(), person.getPreferredLanguage(),
-				courseLink(course)));
+				courseLink(course), null));
 	}
 
 	/** The academician's Randevularım or the student's Ofis Saatleri page in Menton. */

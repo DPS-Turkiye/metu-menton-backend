@@ -19,6 +19,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
 
+import com.dps.teknokent.domain.OutgoingMail;
 import com.dps.teknokent.domain.SmtpStartTls;
 import com.dps.teknokent.domain.SmtpTls;
 import com.dps.teknokent.service.DisabledMailTransport;
@@ -133,7 +134,8 @@ class MailConfigTest {
 					MailTransport transport = started.getBean(MailTransport.class);
 					assertThat(transport).isInstanceOf(DisabledMailTransport.class);
 					assertThat(transport.readyWith("noreply@example.test")).isFalse();
-					assertThat(transport.send("noreply@example.test", "student@example.test", "Konu", "Metin"))
+					assertThat(transport
+							.send(OutgoingMail.plain("noreply@example.test", "student@example.test", "Konu", "Metin")))
 							.isFalse();
 				});
 

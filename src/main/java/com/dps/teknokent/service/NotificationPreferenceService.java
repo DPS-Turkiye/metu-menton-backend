@@ -33,12 +33,29 @@ public class NotificationPreferenceService {
 		preference.setNewTasks(request.newTasks());
 		preference.setTaskDeadlines(request.taskDeadlines());
 		preference.setStartupActivity(request.startupActivity());
+		if (request.emails() != null) {
+			preference.setEmails(request.emails());
+		}
 		return NotificationPreferencesResponse.fromEntity(notificationPreferenceRepository.save(preference));
 	}
 
 	@Transactional(readOnly = true)
 	public boolean allows(UUID userId, NotificationCategory category) {
 		return find(userId).allows(category);
+	}
+
+	/** Whether an e-mail of this kind that can be turned off may go to this person. */
+	@Transactional(readOnly = true)
+	public boolean allowsEmail(UUID userId, NotificationCategory category) {
+		return find(userId).allowsEmail(category);
+	}
+
+	/** What the unsubscribe link in a mail does: every e-mail that can be turned off stops; nothing else changes. */
+	@Transactional
+	public void turnOffEmails(UUID userId) {
+		NotificationPreference preference = find(userId);
+		preference.setEmails(false);
+		notificationPreferenceRepository.save(preference);
 	}
 
 	private NotificationPreference find(UUID userId) {

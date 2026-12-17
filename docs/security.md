@@ -56,7 +56,10 @@ Public (`SecurityConfig`):
 - Swagger, when enabled.
 - Password reset (one answer for known and unknown addresses, rate-limited).
 - The invite-code check.
-- The one-click unsubscribe link (its token is the proof).
+- The one-click unsubscribe link (`POST /api/email-center/unsubscribe?token=…`): the token is the account id and an
+  HMAC of it (`MailUnsubscribeTokens`, keyed from `MAIL_UNSUBSCRIBE_SECRET` or the realtime secret), so it cannot be
+  made up for someone else. It only turns that account's optional e-mail off, never anything else, and only on POST,
+  so a mail scanner that opens the link changes nothing.
 - The AI feature list.
 - The sign-up picker's program names.
 - Which institution logins are on (`GET /api/auth/institution/providers`, ids only), for the login page.

@@ -80,7 +80,7 @@ class AdminCoordinatorServiceTest {
 		verify(notificationService, never()).create(any(), anyString(), anyString(), anyString());
 		verify(mailService).sendAfterCommit(
 				eq("elif@teknokent.org"),
-				eq("menton koordinatör hesabınız hazır"),
+				eq("hocam koordinatör hesabınız hazır"),
 				contains("https://auth.example/reset?oobCode=1"));
 	}
 

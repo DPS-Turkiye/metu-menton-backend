@@ -53,7 +53,6 @@ public class MessageMailService {
 			Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
 	private final MailService mailService;
-	private final NotificationPreferenceService notificationPreferenceService;
 
 	/**
 	 * The instant after which an existing message from the same side means the reader was already notified for the
@@ -73,9 +72,6 @@ public class MessageMailService {
 			return;
 		}
 		try {
-			if (!notificationPreferenceService.allows(recipient.getId(), NotificationCategory.MESSAGE)) {
-				return;
-			}
 			String sender = sanitizeSenderName(senderName);
 			if (sender == null) {
 				sender = Texts.get(recipient, "mail.newMessage.unknownSender");
@@ -84,7 +80,7 @@ public class MessageMailService {
 			String subject = Texts.get(recipient, "mail.newMessage.subject", sender);
 			String body = Texts.get(recipient, "mail.newMessage.body", recipientName == null ? "" : recipientName,
 					sender, mailService.link(safePath(path)));
-			mailService.sendAfterCommit(recipient.getEmail(), subject, body);
+			mailService.sendOptionalAfterCommit(recipient, NotificationCategory.MESSAGE, subject, body);
 		} catch (RuntimeException failure) {
 			log.warn("New-message email for user {} could not be prepared", recipient.getId(), failure);
 		}

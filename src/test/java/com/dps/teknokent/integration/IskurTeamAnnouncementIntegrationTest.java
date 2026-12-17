@@ -297,7 +297,7 @@ class IskurTeamAnnouncementIntegrationTest {
 	void aMailTheServerRefusesEveryTimeEndsUpFailedOnTheScreen() throws Exception {
 		place(ayse, media, IskurTeamRole.MEMBER, null);
 		announce("{}").andExpect(status().isOk());
-		when(transport.send(any(), any(), any(), any())).thenReturn(false);
+		when(transport.send(any())).thenReturn(false);
 		Instant now = Instant.now();
 		for (int attempt = 1; attempt <= 6; attempt++) {
 			workspace().andExpect(jsonPath("$..people[0].announcement.mail").value("WAITING"));
@@ -382,7 +382,7 @@ class IskurTeamAnnouncementIntegrationTest {
 
 	private void mail(boolean on) {
 		when(transport.readyWith(anyString())).thenReturn(on);
-		when(transport.send(any(), any(), any(), any())).thenReturn(on);
+		when(transport.send(any())).thenReturn(on);
 	}
 
 	private List<String> bells(AppUser user) {

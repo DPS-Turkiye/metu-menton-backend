@@ -1,23 +1,28 @@
 package com.dps.teknokent.service;
 
+import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.mail.javamail.MimeMessageHelper;
 
 import com.dps.teknokent.config.SmtpProperties;
+import com.dps.teknokent.domain.OutgoingMail;
 import com.dps.teknokent.domain.SmtpStartTls;
 import com.dps.teknokent.domain.SmtpTls;
 import com.dps.teknokent.util.EmailDomains;
 
+import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
+import jakarta.mail.internet.MimeMessage;
 import lombok.extern.slf4j.Slf4j;
 
 /** An SMTP server, such as ODTÜ's own relay. Every send opens its own connection and closes it. */
@@ -46,19 +51,35 @@ public class SmtpMailTransport implements MailTransport {
 	}
 
 	@Override
-	public boolean send(String from, String to, String subject, String body) {
-		SimpleMailMessage message = new SimpleMailMessage();
-		message.setFrom(from);
-		message.setTo(to.trim());
-		// A subject can carry a person's name; a line break in it would start a header of its own.
-		message.setSubject(BREAKS_AND_CONTROLS.matcher(subject).replaceAll(" "));
-		message.setText(body);
+	public boolean send(OutgoingMail mail) {
 		try {
+			MimeMessage message = sender.createMimeMessage();
+			MimeMessageHelper helper = new MimeMessageHelper(message, StandardCharsets.UTF_8.name());
+			if (mail.fromName().isBlank()) {
+				helper.setFrom(mail.fromAddress());
+			} else {
+				helper.setFrom(mail.fromAddress(), mail.fromName());
+			}
+			if (mail.replyTo() != null) {
+				helper.setReplyTo(mail.replyTo());
+			}
+			helper.setTo(mail.to().trim());
+			// A subject can carry a person's name; a line break in it would start a header of its own.
+			helper.setSubject(BREAKS_AND_CONTROLS.matcher(mail.subject()).replaceAll(" "));
+			helper.setText(mail.body());
+			for (Map.Entry<String, String> header : mail.headers().entrySet()) {
+				message.setHeader(header.getKey(), header.getValue());
+			}
 			sender.send(message);
 			return true;
+		} catch (MessagingException | UnsupportedEncodingException unwritable) {
+			// The message itself could not be put together (an address the mail library refuses, say).
+			log.warn("E-mail to an address at {} could not be written: {}", EmailDomains.domainOf(mail.to()),
+					unwritable.getClass().getSimpleName());
+			return false;
 		} catch (RuntimeException failed) {
 			// Whatever went wrong, an e-mail never fails the request that caused it. No address in the log (KVKK).
-			log.warn("E-mail to an address at {} could not be sent over SMTP: {}", EmailDomains.domainOf(to),
+			log.warn("E-mail to an address at {} could not be sent over SMTP: {}", EmailDomains.domainOf(mail.to()),
 					reason(failed));
 			return false;
 		}

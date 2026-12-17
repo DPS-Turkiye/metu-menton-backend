@@ -318,8 +318,9 @@ class MentorshipRequestServiceTest {
 		assertThat(result.status()).isEqualTo(MentorshipRequestStatus.PENDING);
 		assertThat(result.mentorId()).isEqualTo(mentorId);
 		assertThat(result.summary()).isEqualTo("We need help validating our roadmap.");
-		verify(mailService).sendAfterCommit(
-				eq("mentor@tekno.com"),
+		verify(mailService).sendOptionalAfterCommit(
+				argThat((AppUser to) -> "mentor@tekno.com".equals(to.getEmail())),
+				eq(NotificationCategory.GENERAL),
 				eq("Yeni mentorluk talebi"),
 				argThat((String body) -> body.contains("Ayşe Demir")
 						&& body.contains("Product strategy")));

@@ -204,8 +204,9 @@ public class PeerCancellationService {
 				: body + " " + Texts.get(recipient, "notification.peerCancelled.reason", reason);
 		notifications.create(recipient, NotificationCategory.MEETING_CHANGE, title,
 				TextUtils.clip(text, NOTIFICATION_BODY_MAX), APPOINTMENTS);
-		mail.sendAfterCommit(recipient.getEmail(), title, Texts.get(recipient, "mail.peerCancelled.body",
-				recipient.getFullName(), text, mail.link(APPOINTMENTS)));
+		mail.sendOptionalAfterCommit(recipient, NotificationCategory.MEETING_CHANGE, title,
+				Texts.get(recipient, "mail.peerCancelled.body",
+						recipient.getFullName(), text, mail.link(APPOINTMENTS)));
 	}
 
 	private static boolean isUpcoming(Meeting meeting, Instant now) {

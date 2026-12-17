@@ -116,7 +116,8 @@ class PeerCancellationServiceTest {
 				eq("Ayşe Mentee akran mentorluğunuzu sonlandırdı. Planlı 2 görüşme iptal edildi."
 						+ " Sebep: Staj buldum, artık gerek kalmadı."),
 				eq("/student/appointments"));
-		verify(mail).sendAfterCommit(eq(mentor.getEmail()), eq("Akran mentorluğu sonlandırıldı"),
+		verify(mail).sendOptionalAfterCommit(eq(mentor), eq(NotificationCategory.MEETING_CHANGE),
+				eq("Akran mentorluğu sonlandırıldı"),
 				argThat(body -> body.contains("Merhaba Mert Mentor")
 						&& body.contains("Sebep: Staj buldum")
 						&& body.contains("https://hocam.test/student/appointments")));
@@ -185,7 +186,7 @@ class PeerCancellationServiceTest {
 
 		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.CANCELLED);
 		verify(notifications, never()).create(any(), any(), anyString(), anyString(), anyString());
-		verify(mail, never()).sendAfterCommit(anyString(), anyString(), anyString());
+		verify(mail, never()).sendOptionalAfterCommit(any(), any(), anyString(), anyString());
 	}
 
 	@Test
@@ -231,7 +232,8 @@ class PeerCancellationServiceTest {
 				eq("Akran görüşmesi iptal edildi"),
 				eq("Mert Mentor, 12 Aralık Cumartesi · 14:00 görüşmenizi iptal etti. Sebep: Sınav / ders"),
 				eq("/student/appointments"));
-		verify(mail).sendAfterCommit(eq(mentee.getEmail()), eq("Akran görüşmesi iptal edildi"), anyString());
+		verify(mail).sendOptionalAfterCommit(eq(mentee), eq(NotificationCategory.MEETING_CHANGE),
+				eq("Akran görüşmesi iptal edildi"), anyString());
 	}
 
 	@Test
@@ -341,7 +343,8 @@ class PeerCancellationServiceTest {
 				eq("/student/appointments"));
 		assertThat(body.getValue()).endsWith("Sebep: Diğer").doesNotContain("çç");
 		ArgumentCaptor<String> mailBody = ArgumentCaptor.forClass(String.class);
-		verify(mail).sendAfterCommit(eq(mentor.getEmail()), anyString(), mailBody.capture());
+		verify(mail).sendOptionalAfterCommit(eq(mentor), eq(NotificationCategory.MEETING_CHANGE), anyString(),
+				mailBody.capture());
 		assertThat(mailBody.getValue()).contains("Sebep: Diğer").doesNotContain("ççç");
 	}
 
@@ -379,7 +382,8 @@ class PeerCancellationServiceTest {
 		verify(notifications).create(eq(mentor), eq(NotificationCategory.MEETING_CHANGE),
 				eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
 				argThat(body -> body.startsWith("Koordinatörün Ayşe Mentee ile")), eq("/student/appointments"));
-		verify(mail, times(2)).sendAfterCommit(anyString(), eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
+		verify(mail, times(2)).sendOptionalAfterCommit(any(), eq(NotificationCategory.MEETING_CHANGE),
+				eq("Akran mentorluğu koordinatör tarafından sonlandırıldı"),
 				anyString());
 	}
 
