@@ -24,7 +24,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dps.teknokent.domain.IskurChannelKind;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
+import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurChannel;
 import com.dps.teknokent.entity.IskurChannelMember;
@@ -68,6 +70,7 @@ public class IskurChannelNotifier {
 	private final Repositories repositories;
 	private final NotificationService notifications;
 	private final MessageMailService messageMailService;
+	private final ProgramFeatureAccess featureAccess;
 	private final PlatformTransactionManager transactionManager;
 	private final Clock clock;
 
@@ -84,16 +87,19 @@ public class IskurChannelNotifier {
 			IskurUnitRepository units, IskurTeamRepository teams, ProgramRepository programs,
 			ProgramCoordinatorRepository programCoordinators, AppUserRepository users,
 			NotificationService notifications, MessageMailService messageMailService,
+			ProgramFeatureAccess featureAccess,
 			PlatformTransactionManager transactionManager) {
 		this(new Repositories(messages, channels, members, reads, mutes, units, teams, programs, programCoordinators,
-				users), notifications, messageMailService, transactionManager, Clock.systemUTC());
+				users), notifications, messageMailService, featureAccess, transactionManager, Clock.systemUTC());
 	}
 
 	IskurChannelNotifier(Repositories repositories, NotificationService notifications,
-			MessageMailService messageMailService, PlatformTransactionManager transactionManager, Clock clock) {
+			MessageMailService messageMailService, ProgramFeatureAccess featureAccess,
+			PlatformTransactionManager transactionManager, Clock clock) {
 		this.repositories = repositories;
 		this.notifications = notifications;
 		this.messageMailService = messageMailService;
+		this.featureAccess = featureAccess;
 		this.transactionManager = transactionManager;
 		this.clock = clock;
 	}
@@ -120,15 +126,16 @@ public class IskurChannelNotifier {
 		if (message == null || channel == null || sender == null) {
 			return;
 		}
-		Map<UUID, String> hrefs = recipients(channel);
-		hrefs.remove(sender.getId());
+		Map<UUID, Boolean> staff = recipients(channel);
+		staff.remove(sender.getId());
 		Map<UUID, IskurChannelRead> readsByUser = new HashMap<>();
 		repositories.reads().findByChannelId(channel.getId())
 				.forEach(read -> readsByUser.put(read.getUserId(), read));
 		boolean workingDay = duringTheWorkingDay();
-		Set<UUID> muted = channel.getKind().mutable()
+		IskurChannelKind muteKind = channel.getKind().muteKind();
+		Set<UUID> muted = muteKind != null
 				? new HashSet<>(repositories.mutes()
-						.findByProgramIdAndKind(channel.getProgramId(), channel.getKind()).stream()
+						.findByProgramIdAndKind(channel.getProgramId(), muteKind).stream()
 						.map(IskurChannelMute::getUserId)
 						.toList())
 				: Set.of();
@@ -136,22 +143,23 @@ public class IskurChannelNotifier {
 			if (!workingDay) {
 				return;
 			}
-			muted.forEach(hrefs::remove);
-			hrefs.keySet().removeIf(userId -> {
+			muted.forEach(staff::remove);
+			staff.keySet().removeIf(userId -> {
 				IskurChannelRead read = readsByUser.get(userId);
 				return read != null && !read.readSinceLastNotified();
 			});
 		}
-		if (hrefs.isEmpty()) {
+		if (staff.isEmpty()) {
 			return;
 		}
 		String placeName = placeName(channel);
 		List<IskurChannelRead> notified = new ArrayList<>();
-		for (AppUser recipient : repositories.users().findAllById(hrefs.keySet())) {
+		for (AppUser recipient : repositories.users().findAllById(staff.keySet())) {
 			if (recipient.getStatus() != UserAccountStatus.APPROVED) {
 				continue;
 			}
-			String href = hrefs.getOrDefault(recipient.getId(), internHref(channel));
+			String href = Boolean.TRUE.equals(staff.get(recipient.getId())) ? staffHref(channel, recipient)
+					: internHref(channel);
 			if (message.isImportant()) {
 				String about = message.getTitle() != null ? message.getTitle()
 						: TextUtils.clip(message.getBody(), PREVIEW_LENGTH);
@@ -178,19 +186,29 @@ public class IskurChannelNotifier {
 		repositories.reads().saveAll(notified);
 	}
 
-	/** The channel's interns, plus a unit channel's coordinator while they still run the program. */
-	private Map<UUID, String> recipients(IskurChannel channel) {
-		Map<UUID, String> hrefs = new LinkedHashMap<>();
-		String internHref = internHref(channel);
+	/**
+	 * The channel's interns, plus a unit channel's coordinator while they still run the program, or every coordinator
+	 * of the program who holds İŞKUR for Liderler odası · Bütün liderler (a semester co-coordinator given only other
+	 * features never sees the room, so never hears about it either). Each is true when the person reaches the channel
+	 * through
+	 * their program role rather than as a member.
+	 */
+	private Map<UUID, Boolean> recipients(IskurChannel channel) {
+		Map<UUID, Boolean> staff = new LinkedHashMap<>();
 		for (IskurChannelMember member : repositories.members().findByChannelIdAndLeftAtIsNull(channel.getId())) {
-			hrefs.put(member.getUserId(), internHref);
+			staff.put(member.getUserId(), false);
+		}
+		if (channel.getKind() == IskurChannelKind.ALL_LEADERS) {
+			repositories.programs().findById(channel.getProgramId())
+					.map(program -> featureAccess.coordinatorsWith(program, ProgramFeature.ISKUR))
+					.orElse(List.of())
+					.forEach(coordinatorId -> staff.putIfAbsent(coordinatorId, true));
 		}
 		UUID coordinatorId = unitCoordinator(channel);
 		if (coordinatorId != null) {
-			hrefs.putIfAbsent(coordinatorId, "/coordinator/programs/" + channel.getProgramId()
-					+ "/iskur/messages?channel=" + channel.getId());
+			staff.putIfAbsent(coordinatorId, true);
 		}
-		return hrefs;
+		return staff;
 	}
 
 	private @Nullable UUID unitCoordinator(IskurChannel channel) {
@@ -234,10 +252,17 @@ public class IskurChannelNotifier {
 		return "/student/messages?channel=" + channel.getId();
 	}
 
+	/** A program's creator can be the admin, who opens the program's channels from the admin pages. */
+	private static String staffHref(IskurChannel channel, AppUser recipient) {
+		String area = recipient.has(UserRole.ADMIN) ? "/admin" : "/coordinator";
+		return area + "/programs/" + channel.getProgramId() + "/iskur/messages?channel=" + channel.getId();
+	}
+
 	private static String channelName(IskurChannel channel, @Nullable String placeName, AppUser sender,
 			AppUser recipient) {
 		return switch (channel.getKind()) {
 		case ANNOUNCEMENTS -> Texts.get(recipient, "iskur.channel.announcements");
+		case ALL_LEADERS -> Texts.get(recipient, "iskur.channel.allLeaders");
 		case LEADER_DIRECT -> sender.getFullName();
 		case UNIT, TEAM -> placeName == null ? "" : placeName;
 		case LEADERS -> placeName == null ? Texts.get(recipient, "iskur.channel.leaders")

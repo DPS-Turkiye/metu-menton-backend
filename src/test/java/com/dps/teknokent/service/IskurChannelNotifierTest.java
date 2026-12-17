@@ -29,6 +29,7 @@ import org.springframework.transaction.TransactionStatus;
 
 import com.dps.teknokent.domain.IskurChannelKind;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
@@ -68,6 +69,7 @@ class IskurChannelNotifierTest {
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final NotificationService notifications = mock(NotificationService.class);
 	private final MessageMailService messageMailService = mock(MessageMailService.class);
+	private final ProgramFeatureAccess featureAccess = mock(ProgramFeatureAccess.class);
 	private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
 
 	private final UUID programId = UUID.randomUUID();
@@ -217,6 +219,38 @@ class IskurChannelNotifierTest {
 	}
 
 	@Test
+	void theAllLeadersRoomReachesEveryCoordinatorOfTheProgramAndFollowsTheLeadersRoomSwitch() {
+		AppUser kaan = user("Kaan Yurt");
+		AppUser admin = user("Yönetici Test");
+		admin.setRole(UserRole.ADMIN);
+		known.addAll(List.of(kaan, admin));
+		IskurChannel room = new IskurChannel(programId, IskurChannelKind.ALL_LEADERS, THURSDAY_MORNING);
+		when(members.findByChannelIdAndLeftAtIsNull(room.getId()))
+				.thenReturn(List.of(member(room, sender), member(room, ayse), member(room, ceren)));
+		Program program = new Program();
+		program.setId(programId);
+		program.setCreatedBy(kaan.getId());
+		when(programs.findById(programId)).thenReturn(Optional.of(program));
+		// A semester co-coordinator given only peer mentoring is left out by the feature access.
+		when(featureAccess.coordinatorsWith(program, ProgramFeature.ISKUR))
+				.thenReturn(List.of(kaan.getId(), admin.getId()));
+		when(mutes.findByProgramIdAndKind(programId, IskurChannelKind.LEADERS))
+				.thenReturn(List.of(new IskurChannelMute(programId, ceren.getId(), IskurChannelKind.LEADERS)));
+
+		notifier(THURSDAY_MORNING).messagePosted(posted(room, false));
+
+		String title = "Yeni mesaj · Liderler odası · Bütün liderler";
+		verify(notifications).create(ayse, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/student/messages?channel=" + room.getId());
+		verify(notifications).create(kaan, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/coordinator/programs/" + programId + "/iskur/messages?channel=" + room.getId());
+		verify(notifications).create(admin, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/admin/programs/" + programId + "/iskur/messages?channel=" + room.getId());
+		verify(notifications, never()).create(eq(ceren), any(), anyString(), anyString(), anyString());
+		verify(notifications, never()).create(eq(sender), any(), anyString(), anyString(), anyString());
+	}
+
+	@Test
 	void aOneToOneIsNamedAfterTheSenderAndSkipsAccountsThatAreNotApproved() {
 		IskurChannel direct = new IskurChannel(programId, IskurChannelKind.LEADER_DIRECT, THURSDAY_MORNING);
 		when(members.findByChannelIdAndLeftAtIsNull(direct.getId()))
@@ -249,7 +283,7 @@ class IskurChannelNotifierTest {
 	private IskurChannelNotifier notifier(Instant now) {
 		return new IskurChannelNotifier(new IskurChannelNotifier.Repositories(messages, channels, members, reads,
 				mutes, units, teams, programs, programCoordinators, users), notifications, messageMailService,
-				transactions, Clock.fixed(now, ZoneOffset.UTC));
+				featureAccess, transactions, Clock.fixed(now, ZoneOffset.UTC));
 	}
 
 	private final List<IskurMessage> posted = new ArrayList<>();
