@@ -58,7 +58,8 @@ public class NotificationPreference {
 		return preference;
 	}
 
-	// GENERAL covers account and request decisions, and BADGE badge decisions; neither is ever muted.
+	// GENERAL covers account and request decisions, and BADGE badge decisions; neither is ever muted in the app. An
+	// optional e-mail of either kind still follows the e-mail switch (allowsEmail).
 	public boolean allows(NotificationCategory category) {
 		return switch (category) {
 		case GENERAL -> true;

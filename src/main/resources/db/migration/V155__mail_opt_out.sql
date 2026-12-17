@@ -7,3 +7,5 @@ ALTER TABLE office_hours_mail_outbox ADD COLUMN recipient_id UUID;
 ALTER TABLE office_hours_mail_outbox ADD COLUMN category VARCHAR(32);
 ALTER TABLE office_hours_mail_outbox ADD CONSTRAINT fk_office_hours_mail_outbox_recipient
     FOREIGN KEY (recipient_id) REFERENCES app_user(id) ON DELETE CASCADE;
+-- For that cascade and for erasing an account's queued mail.
+CREATE INDEX idx_office_hours_mail_outbox_recipient ON office_hours_mail_outbox (recipient_id);

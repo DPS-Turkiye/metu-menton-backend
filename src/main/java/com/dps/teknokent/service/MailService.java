@@ -113,8 +113,12 @@ public class MailService {
 	 * that retries failures does not retry one the person turned off.
 	 */
 	public boolean sendOptionalNow(AppUser recipient, NotificationCategory category, String subject, String body) {
-		if (!isConfigured() || recipient.getEmail() == null || recipient.getEmail().isBlank()) {
+		if (!isConfigured()) {
 			return false;
+		}
+		// An account without an address can never be mailed, so trying again would only wait out the retries.
+		if (recipient.getEmail() == null || recipient.getEmail().isBlank()) {
+			return true;
 		}
 		return !wanted(recipient, category) || send(optional(recipient, subject, body));
 	}

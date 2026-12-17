@@ -255,6 +255,19 @@ class MailServiceTest {
 				.sendOptionalNow(student, NotificationCategory.MEETING_REMINDER, "Konu", "Metin")).isFalse();
 	}
 
+	@Test
+	void anOptionalMailToAnAccountWithoutAnAddressIsDoneRatherThanRetried() {
+		AppUser student = student();
+		student.setEmail(" ");
+		MailService mailService = mailService(transport, "hocam@example.test", "https://hocam.example.test",
+				Runnable::run, List.of());
+
+		assertThat(mailService.sendOptionalNow(student, NotificationCategory.MESSAGE, "Konu", "Metin")).isTrue();
+		mailService.sendOptionalAfterCommit(student, NotificationCategory.MESSAGE, "Konu", "Metin");
+
+		verify(sesClient, never()).sendEmail(any(SendEmailRequest.class));
+	}
+
 	private MailService mailService(MailTransport mailTransport, String from, String publicUrl, Executor executor,
 			List<String> skippedDomains) {
 		return new MailService(mailTransport, from, "", "", publicUrl, executor, skippedDomains, preferences, tokens);

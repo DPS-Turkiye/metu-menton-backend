@@ -28,6 +28,7 @@ public class PlaceholderSecretCheck {
 	static final Map<String, String> SECRETS = Map.of(
 			"spring.datasource.password", "DATABASE_PASSWORD",
 			"app.realtime.token-secret", "REALTIME_TOKEN_SECRET",
+			"app.mail.unsubscribe-secret", "MAIL_UNSUBSCRIBE_SECRET",
 			"app.session.signing-key", "SESSION_SIGNING_KEY");
 
 	private static final Set<String> PLACEHOLDERS = Set.of("change-me", "changeme", "change_me",
