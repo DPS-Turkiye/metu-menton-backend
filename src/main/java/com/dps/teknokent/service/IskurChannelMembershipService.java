@@ -168,6 +168,7 @@ public class IskurChannelMembershipService {
 			join(wanted, new ChannelKey(IskurChannelKind.UNIT, team.getUnitId(), null), userId, true);
 			join(wanted, new ChannelKey(IskurChannelKind.TEAM, team.getId(), null), userId, true);
 			if (placement.getTeamRole() == IskurTeamRole.LEADER) {
+				join(wanted, ChannelKey.allLeaders(), userId, true);
 				join(wanted, new ChannelKey(IskurChannelKind.LEADERS, team.getUnitId(), null), userId, true);
 			}
 			IskurPlacement leader = placement.getLeaderId() == null ? null : byUser.get(placement.getLeaderId());
@@ -197,9 +198,14 @@ public class IskurChannelMembershipService {
 			return new ChannelKey(IskurChannelKind.ANNOUNCEMENTS, null, null);
 		}
 
+		static ChannelKey allLeaders() {
+			return new ChannelKey(IskurChannelKind.ALL_LEADERS, null, null);
+		}
+
 		static ChannelKey of(IskurChannel channel) {
 			return switch (channel.getKind()) {
 			case ANNOUNCEMENTS -> announcements();
+			case ALL_LEADERS -> allLeaders();
 			case UNIT -> new ChannelKey(IskurChannelKind.UNIT, channel.getUnitId(), null);
 			case LEADERS -> new ChannelKey(IskurChannelKind.LEADERS, channel.getUnitId(), null);
 			case TEAM -> new ChannelKey(IskurChannelKind.TEAM, channel.getTeamId(), null);
@@ -217,7 +223,7 @@ public class IskurChannelMembershipService {
 				channel.setLeaderId(ref);
 				channel.setMemberId(other);
 			}
-			case ANNOUNCEMENTS -> {
+			case ANNOUNCEMENTS, ALL_LEADERS -> {
 				// The program is the whole scope.
 			}
 			}

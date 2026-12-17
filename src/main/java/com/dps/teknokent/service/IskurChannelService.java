@@ -75,6 +75,8 @@ import lombok.RequiredArgsConstructor;
  * through their program role, checked on every call:
  * <ul>
  * <li>Genel Duyurular: every coordinator of the program and the admin read and post;</li>
+ * <li>Liderler odası · Bütün liderler: every team leader of the program as a member, and every coordinator of the
+ * program, who posts there; the admin reads it, and posts only as one of the program's coordinators;</li>
  * <li>a unit's Liderler odası: its team leaders as members, and the unit's coordinator, who posts there like in the
  * unit channel (student handbook p.17, the weekly unit meeting); the admin reads it;</li>
  * <li>a unit's channel and its teams' channels: the unit's coordinator ("kendi birimindeki tüm kanalları görür"), or
@@ -277,8 +279,11 @@ public class IskurChannelService {
 		UUID programId = request.programId();
 		requireProgramReach(actor, programId);
 		Set<IskurChannelKind> wanted = Set.copyOf(request.mutedKinds());
-		if (wanted.stream().anyMatch(kind -> !kind.mutable())) {
+		if (wanted.contains(IskurChannelKind.ANNOUNCEMENTS)) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurAnnouncementsAlwaysNotify"));
+		}
+		if (wanted.stream().anyMatch(kind -> !kind.mutable())) {
+			throw new InvalidRequestException(Texts.forRequest("error.iskurMuteFollowsLeadersRoom"));
 		}
 		List<IskurChannelMute> current = mutes.findByProgramIdAndUserId(programId, actor.getId());
 		mutes.deleteAll(current.stream().filter(mute -> !wanted.contains(mute.getKind())).toList());
@@ -384,6 +389,7 @@ public class IskurChannelService {
 		return managed.stream()
 				.filter(program -> featureAccess.of(actor, program).contains(ProgramFeature.ISKUR))
 				.map(program -> new StaffScope(program, admin,
+						!admin || ProgramCoordination.coordinates(program, actor.getId(), programCoordinators),
 						units.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).stream()
 								.collect(Collectors.toMap(IskurUnit::getId, Function.identity())),
 						teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).stream()
@@ -447,6 +453,7 @@ public class IskurChannelService {
 			}
 			String name = switch (channel.getKind()) {
 			case ANNOUNCEMENTS -> Texts.get(actor, "iskur.channel.announcements");
+			case ALL_LEADERS -> Texts.get(actor, "iskur.channel.allLeaders");
 			case UNIT -> unit == null ? "" : unit.getName();
 			// The unit is in the name: a coordinator can see several units' rooms side by side.
 			case LEADERS -> unit == null ? Texts.get(actor, "iskur.channel.leaders")
@@ -455,7 +462,7 @@ public class IskurChannelService {
 			case LEADER_DIRECT -> counterpart == null ? "" : counterpart.fullName();
 			};
 			int staffCount = switch (channel.getKind()) {
-			case ANNOUNCEMENTS -> coordinatorCount.computeIfAbsent(program.getId(),
+			case ANNOUNCEMENTS, ALL_LEADERS -> coordinatorCount.computeIfAbsent(program.getId(),
 					id -> ProgramCoordination.coordinatorIds(program, programCoordinators).size());
 			case UNIT, LEADERS -> unit != null && unit.getCoordinatorId() != null ? 1 : 0;
 			case TEAM, LEADER_DIRECT -> 0;
@@ -529,9 +536,11 @@ public class IskurChannelService {
 	/**
 	 * One peer program a coordinator or the admin runs.
 	 *
-	 * @param teamUnits each team's unit
+	 * @param coordinates whether the caller is one of the program's coordinators (an admin may not be)
+	 * @param teamUnits   each team's unit
 	 */
-	private record StaffScope(Program program, boolean admin, Map<UUID, IskurUnit> units, Map<UUID, UUID> teamUnits) {
+	private record StaffScope(Program program, boolean admin, boolean coordinates, Map<UUID, IskurUnit> units,
+			Map<UUID, UUID> teamUnits) {
 
 		@Nullable
 		Reach reach(AppUser actor, IskurChannel channel) {
@@ -540,6 +549,7 @@ public class IskurChannelService {
 			}
 			return switch (channel.getKind()) {
 			case ANNOUNCEMENTS -> new Reach(true, true);
+			case ALL_LEADERS -> new Reach(coordinates, true);
 			case UNIT, LEADERS -> {
 				IskurUnit unit = units.get(channel.getUnitId());
 				yield unit == null ? null : unitReach(actor, unit, true);

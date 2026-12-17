@@ -40,6 +40,7 @@ import com.dps.teknokent.entity.IskurMessage;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurChannelMemberRepository;
 import com.dps.teknokent.repository.IskurChannelMuteRepository;
@@ -214,6 +215,39 @@ class IskurChannelNotifierTest {
 		program.setCreatedBy(UUID.randomUUID());
 		notifier(THURSDAY_MORNING).messagePosted(posted(unitChannel, false));
 		verify(notifications, times(1)).create(eq(kaan), any(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void theAllLeadersRoomReachesEveryCoordinatorOfTheProgramAndFollowsTheLeadersRoomSwitch() {
+		AppUser kaan = user("Kaan Yurt");
+		AppUser admin = user("Yönetici Test");
+		admin.setRole(UserRole.ADMIN);
+		known.addAll(List.of(kaan, admin));
+		IskurChannel room = new IskurChannel(programId, IskurChannelKind.ALL_LEADERS, THURSDAY_MORNING);
+		when(members.findByChannelIdAndLeftAtIsNull(room.getId()))
+				.thenReturn(List.of(member(room, sender), member(room, ayse), member(room, ceren)));
+		Program program = new Program();
+		program.setId(programId);
+		program.setCreatedBy(kaan.getId());
+		when(programs.findById(programId)).thenReturn(Optional.of(program));
+		ProgramCoordinator added = new ProgramCoordinator();
+		added.setProgramId(programId);
+		added.setUserId(admin.getId());
+		when(programCoordinators.findByProgramIdOrderByCreatedAtAsc(programId)).thenReturn(List.of(added));
+		when(mutes.findByProgramIdAndKind(programId, IskurChannelKind.LEADERS))
+				.thenReturn(List.of(new IskurChannelMute(programId, ceren.getId(), IskurChannelKind.LEADERS)));
+
+		notifier(THURSDAY_MORNING).messagePosted(posted(room, false));
+
+		String title = "Yeni mesaj · Liderler odası · Bütün liderler";
+		verify(notifications).create(ayse, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/student/messages?channel=" + room.getId());
+		verify(notifications).create(kaan, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/coordinator/programs/" + programId + "/iskur/messages?channel=" + room.getId());
+		verify(notifications).create(admin, NotificationCategory.MESSAGE, title, "Burak Tan yazdı.",
+				"/admin/programs/" + programId + "/iskur/messages?channel=" + room.getId());
+		verify(notifications, never()).create(eq(ceren), any(), anyString(), anyString(), anyString());
+		verify(notifications, never()).create(eq(sender), any(), anyString(), anyString(), anyString());
 	}
 
 	@Test

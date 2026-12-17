@@ -163,10 +163,10 @@ class IskurChannelIntegrationTest {
 
 		channels(ayse)
 				.andExpect(jsonPath("$.channels[*].name").value(Matchers.contains(
-						"Genel Duyurular", "Kreatif ve Dijital Üretim", "Liderler odası · Kreatif ve Dijital Üretim",
-						"Medya ve Kreatif Üretim",
+						"Genel Duyurular", "Kreatif ve Dijital Üretim", "Liderler odası · Bütün liderler",
+						"Liderler odası · Kreatif ve Dijital Üretim", "Medya ve Kreatif Üretim",
 						"Burak Tan", "Deniz Arslan")))
-				.andExpect(jsonPath("$.channels[4].counterpart.leader").value(false));
+				.andExpect(jsonPath("$.channels[5].counterpart.leader").value(false));
 	}
 
 	@Test
@@ -269,13 +269,13 @@ class IskurChannelIntegrationTest {
 				.andExpect(jsonPath("$.receipts").doesNotExist());
 
 		channels(ayse)
-				.andExpect(jsonPath("$.channels[3].unreadCount").value(1))
+				.andExpect(jsonPath("$.channels[4].unreadCount").value(1))
 				.andExpect(jsonPath("$.totalUnread").value(1));
 		channels(burak).andExpect(jsonPath("$.totalUnread").value(0));
 		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
 		channels(ayse)
-				.andExpect(jsonPath("$.channels[3].unreadCount").value(0))
-				.andExpect(jsonPath("$.channels[3].unopened").value(false));
+				.andExpect(jsonPath("$.channels[4].unreadCount").value(0))
+				.andExpect(jsonPath("$.channels[4].unopened").value(false));
 	}
 
 	@Test
@@ -301,11 +301,11 @@ class IskurChannelIntegrationTest {
 		channels(kaan)
 				.andExpect(jsonPath("$.channels[*].name").value(Matchers.contains(
 						"Genel Duyurular", "Etkinlik ve Topluluk", "Kreatif ve Dijital Üretim",
-						"Liderler odası · Kreatif ve Dijital Üretim",
+						"Liderler odası · Bütün liderler", "Liderler odası · Kreatif ve Dijital Üretim",
 						"Dijital Dönüşüm ve Teknoloji", "Etkinlik ve Topluluk Yönetimi", "Medya ve Kreatif Üretim")))
 				.andExpect(jsonPath("$.channels[*].coordinatorView").value(Matchers.everyItem(Matchers.is(true))))
-				.andExpect(jsonPath("$.channels[3].canWrite").value(true))
-				.andExpect(jsonPath("$.channels[4].canWrite").value(false));
+				.andExpect(jsonPath("$.channels[4].canWrite").value(true))
+				.andExpect(jsonPath("$.channels[5].canWrite").value(false));
 
 		postMessage(kaan, channelOf(IskurChannelKind.UNIT, creative.getId()).getId(), "{\"body\":\"Hoş geldiniz\"}")
 				.andExpect(status().isOk())
@@ -318,11 +318,11 @@ class IskurChannelIntegrationTest {
 	void theLeadersOfAUnitMeetTheirCoordinatorInTheLeadersRoom() throws Exception {
 		UUID room = channelOf(IskurChannelKind.LEADERS, creative.getId()).getId();
 		channels(ayse)
-				.andExpect(jsonPath("$.channels[2].kind").value("LEADERS"))
-				.andExpect(jsonPath("$.channels[2].name").value("Liderler odası · Kreatif ve Dijital Üretim"))
-				.andExpect(jsonPath("$.channels[2].unitName").value("Kreatif ve Dijital Üretim"))
-				.andExpect(jsonPath("$.channels[2].canWrite").value(true))
-				.andExpect(jsonPath("$.channels[2].memberCount").value(2));
+				.andExpect(jsonPath("$.channels[3].kind").value("LEADERS"))
+				.andExpect(jsonPath("$.channels[3].name").value("Liderler odası · Kreatif ve Dijital Üretim"))
+				.andExpect(jsonPath("$.channels[3].unitName").value("Kreatif ve Dijital Üretim"))
+				.andExpect(jsonPath("$.channels[3].canWrite").value(true))
+				.andExpect(jsonPath("$.channels[3].memberCount").value(2));
 		postMessage(ayse, room, "{\"body\":\"Bu haftanın gündemi\"}").andExpect(status().isOk());
 		postMessage(kaan, room, "{\"body\":\"Perşembe 10:00\"}")
 				.andExpect(status().isOk())
@@ -365,21 +365,85 @@ class IskurChannelIntegrationTest {
 	}
 
 	@Test
+	void everyLeaderOfTheProgramMeetsAllItsCoordinatorsInTheAllLeadersRoom() throws Exception {
+		place(unplaced, community, IskurTeamRole.LEADER, null, false);
+		membership.reconcile(program.getId());
+		UUID room = channelOf(IskurChannelKind.ALL_LEADERS, null).getId();
+
+		channels(ayse)
+				.andExpect(jsonPath("$.channels[2].kind").value("ALL_LEADERS"))
+				.andExpect(jsonPath("$.channels[2].name").value("Liderler odası · Bütün liderler"))
+				.andExpect(jsonPath("$.channels[2].unitName").doesNotExist())
+				.andExpect(jsonPath("$.channels[2].canWrite").value(true))
+				.andExpect(jsonPath("$.channels[2].coordinatorView").value(false))
+				.andExpect(jsonPath("$.channels[2].memberCount").value(5));
+		channels(unplaced).andExpect(jsonPath("$.channels[*].name").value(Matchers.hasItem(
+				"Liderler odası · Bütün liderler")));
+
+		postMessage(ayse, room, "{\"body\":\"Birimlerden haberler\"}").andExpect(status().isOk());
+		postMessage(unplaced, room, "{\"body\":\"Etkinlik birimi hazır\"}").andExpect(status().isOk());
+		postMessage(selin, room, "{\"body\":\"Cuma 10:00 bütün liderler\"}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.sender.coordinator").value(true));
+		postMessage(kaan, room, "{\"body\":\"Kreatif birim de hazır\"}").andExpect(status().isOk());
+		postMessage(selin, room, "{\"body\":\"Duyuru\",\"important\":true}").andExpect(status().isBadRequest());
+		messages(admin, room).andExpect(status().isOk());
+		postMessage(admin, room, "{\"body\":\"Merhaba\"}").andExpect(status().isForbidden());
+
+		messages(burak, room).andExpect(status().isNotFound());
+		messages(emre, room).andExpect(status().isNotFound());
+		messages(otherCoordinator, room).andExpect(status().isNotFound());
+		assertThat(channelRepository.findByProgramId(program.getId()).stream()
+				.filter(channel -> channel.getKind() == IskurChannelKind.ALL_LEADERS)).hasSize(1);
+	}
+
+	@Test
+	void aLeaderWhoStepsDownLeavesTheAllLeadersRoomAndANewLeaderReadsItsHistory() throws Exception {
+		UUID room = channelOf(IskurChannelKind.ALL_LEADERS, null).getId();
+		postMessage(ayse, room, "{\"body\":\"Bu haftanın gündemi\"}").andExpect(status().isOk());
+		IskurPlacement placement = placementRepository.findByProgramIdAndUserId(program.getId(), ayse.getId())
+				.orElseThrow();
+		placement.setTeamRole(IskurTeamRole.MEMBER);
+		placementRepository.saveAndFlush(placement);
+		membership.reconcile(program.getId());
+
+		messages(ayse, room).andExpect(status().isNotFound());
+		channels(ayse).andExpect(jsonPath("$.channels[*].kind").value(Matchers.not(Matchers.hasItem("ALL_LEADERS"))));
+		messages(selin, room).andExpect(status().isOk()).andExpect(jsonPath("$.channel.memberCount").value(3));
+
+		place(unplaced, community, IskurTeamRole.LEADER, null, false);
+		membership.reconcile(program.getId());
+		messages(unplaced, room)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.messages[*].body").value(Matchers.contains("Bu haftanın gündemi")));
+	}
+
+	@Test
+	void anAdminWhoCoordinatesTheProgramPostsInTheAllLeadersRoom() throws Exception {
+		coordinatorOf(program, admin);
+		postMessage(admin, channelOf(IskurChannelKind.ALL_LEADERS, null).getId(), "{\"body\":\"Merhaba liderler\"}")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.sender.coordinator").value(true));
+	}
+
+	@Test
 	void anotherProgramCoordinatorSeesOnlyGenelDuyurularAndUnitsWithoutTheirOwnCoordinator() throws Exception {
 		channels(selin)
 				.andExpect(jsonPath("$.channels[*].name").value(Matchers.contains(
-						"Genel Duyurular", "Etkinlik ve Topluluk", "Etkinlik ve Topluluk Yönetimi")))
+						"Genel Duyurular", "Etkinlik ve Topluluk", "Liderler odası · Bütün liderler",
+						"Etkinlik ve Topluluk Yönetimi")))
 				.andExpect(jsonPath("$.channels[0].canWrite").value(true))
-				.andExpect(jsonPath("$.channels[1].canWrite").value(true));
+				.andExpect(jsonPath("$.channels[1].canWrite").value(true))
+				.andExpect(jsonPath("$.channels[2].canWrite").value(true));
 		messages(selin, channelOf(IskurChannelKind.UNIT, creative.getId()).getId()).andExpect(status().isNotFound());
-		channels(selin, program.getId()).andExpect(jsonPath("$.channels.length()").value(3));
+		channels(selin, program.getId()).andExpect(jsonPath("$.channels.length()").value(4));
 		channels(selin, UUID.randomUUID()).andExpect(jsonPath("$.channels").isEmpty());
 	}
 
 	@Test
 	void theAdminReadsEveryUnitAndTeamButPostsOnlyInGenelDuyurular() throws Exception {
 		channels(admin)
-				.andExpect(jsonPath("$.channels.length()").value(7))
+				.andExpect(jsonPath("$.channels.length()").value(8))
 				.andExpect(jsonPath("$.channels[0].canWrite").value(true))
 				.andExpect(jsonPath("$.channels[1].canWrite").value(false));
 		postMessage(admin, channelOf(IskurChannelKind.UNIT, events.getId()).getId(), "{\"body\":\"Merhaba\"}")
@@ -460,6 +524,7 @@ class IskurChannelIntegrationTest {
 		send(burak, put(path), preferences(burak, "\"UNIT\""))
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.contains("UNIT")));
 		send(burak, put(path), preferences(burak, "\"ANNOUNCEMENTS\"")).andExpect(status().isBadRequest());
+		send(ayse, put(path), preferences(ayse, "\"ALL_LEADERS\"")).andExpect(status().isBadRequest());
 		send(ayse, put(path), preferences(ayse, "\"LEADERS\",\"UNIT\""))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.mutedKinds").value(Matchers.containsInAnyOrder("UNIT", "LEADERS")));
@@ -544,7 +609,7 @@ class IskurChannelIntegrationTest {
 		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
 		send(ayse, post(CHANNELS + "/{id}/read", team), actor(ayse)).andExpect(status().isNoContent());
 		postMessage(burak, team, "{\"body\":\"İki\"}").andExpect(status().isOk());
-		channels(ayse).andExpect(jsonPath("$.channels[3].unreadCount").value(1));
+		channels(ayse).andExpect(jsonPath("$.channels[4].unreadCount").value(1));
 	}
 
 	@Test
@@ -620,7 +685,7 @@ class IskurChannelIntegrationTest {
 		return channelRepository.findByProgramId(program.getId()).stream()
 				.filter(channel -> channel.getKind() == kind)
 				.filter(channel -> switch (kind) {
-				case ANNOUNCEMENTS -> true;
+				case ANNOUNCEMENTS, ALL_LEADERS -> true;
 				case UNIT, LEADERS -> ref.equals(channel.getUnitId());
 				case TEAM -> ref.equals(channel.getTeamId());
 				case LEADER_DIRECT -> ref.equals(channel.getLeaderId());
