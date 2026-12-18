@@ -398,21 +398,29 @@ public class IskurWorkWeekService {
 		}
 	}
 
-	/** Who reviews a week no leader can: the unit's coordinator, or else the program's İŞKUR coordinators. */
+	/**
+	 * Who reviews a week no leader can: the unit's coordinator while they still run the program, or else the program's
+	 * İŞKUR coordinators.
+	 */
 	Set<UUID> fallbackReviewers(IskurPlacement me) {
+		Program program = programs.findById(me.getProgramId()).orElse(null);
+		if (program == null) {
+			return Set.of();
+		}
+		List<CoordinatorProgramResponse.CoordinatorRef> coordinators = coordinatorProgramService
+				.coordinatorsOf(program);
 		UUID unitCoordinator = teams.findById(me.getTeamId())
 				.flatMap(team -> units.findById(team.getUnitId()))
 				.map(IskurUnit::getCoordinatorId)
 				.orElse(null);
-		if (unitCoordinator != null) {
+		if (unitCoordinator != null
+				&& coordinators.stream().anyMatch(coordinator -> coordinator.id().equals(unitCoordinator))) {
 			return Set.of(unitCoordinator);
 		}
-		return programs.findById(me.getProgramId())
-				.map(program -> coordinatorProgramService.coordinatorsOf(program).stream()
-						.filter(coordinator -> coordinator.features().contains(ProgramFeature.ISKUR))
-						.map(CoordinatorProgramResponse.CoordinatorRef::id)
-						.collect(Collectors.toSet()))
-				.orElse(Set.of());
+		return coordinators.stream()
+				.filter(coordinator -> coordinator.features().contains(ProgramFeature.ISKUR))
+				.map(CoordinatorProgramResponse.CoordinatorRef::id)
+				.collect(Collectors.toSet());
 	}
 
 	/** The objection goes to the coordinators of the intern's unit (18 Dec: a coordinator sees only their units). */

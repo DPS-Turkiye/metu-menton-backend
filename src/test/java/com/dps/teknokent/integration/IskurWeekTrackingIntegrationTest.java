@@ -288,7 +288,20 @@ class IskurWeekTrackingIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.rows.length()").value(7));
 
-		// A unit without a coordinator is every coordinator's to see.
+		// Ece leaves the program: her unit counts as one without a coordinator, so Selin sees it, and the nudge
+		// about Elif's week goes to the program's coordinators, not to Ece.
+		programCoordinatorRepository.delete(
+				programCoordinatorRepository.findByProgramIdAndUserId(program.getId(), ece.getId()).orElseThrow());
+		programCoordinatorRepository.flush();
+		coordinatorWeek(coordinator, elifsWeek).andExpect(status().isOk());
+		tracking(coordinator).andExpect(jsonPath("$.rows[*].fullName").value(Matchers.hasItem("Elif Su")));
+		reminders.nudgeReviewers();
+		String elifsNudge = "/coordinator/programs/" + program.getId() + "/iskur/weeks/" + elifsWeek.getId()
+				+ "?from=reminder";
+		assertThat(notificationsOf(coordinator)).extracting(Notification::getHref).contains(elifsNudge);
+		assertThat(notificationsOf(ece)).extracting(Notification::getHref).doesNotContain(elifsNudge);
+
+		// A unit without a coordinator at all is every coordinator's to see too.
 		field.setCoordinatorId(null);
 		unitRepository.saveAndFlush(field);
 		coordinatorWeek(coordinator, elifsWeek).andExpect(status().isOk());
