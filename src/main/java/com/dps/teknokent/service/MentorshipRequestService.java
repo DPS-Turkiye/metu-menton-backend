@@ -294,9 +294,11 @@ public class MentorshipRequestService {
 			Instant chosen = MeetingSlotTimes.parseFromDecisionMessage(message);
 			@Nullable
 			Instant startsAt = chosen != null ? chosen : firstOpenPreferredSlot(savedRequest);
-			// The student may have been booked with another peer mentor at this time since sending; the throw rolls
-			// the acceptance back, so the request stays open for the mentor to decline or try later.
-			if (startsAt != null && peerClash(savedRequest, startsAt)) {
+			// The student may have been booked with another peer mentor at this time since sending, or the mentor at
+			// the student's picked time once its hold ran out; the throw rolls the acceptance back, so the request
+			// stays
+			// open for the mentor to decline or try later, rather than accepted with no session.
+			if (startsAt != null ? peerClash(savedRequest, startsAt) : peerTimeTaken(savedRequest)) {
 				throw new ConflictException(Texts.forRequest("error.peerAcceptClash"));
 			}
 			ensureMeetingForAccepted(savedRequest, startsAt);
@@ -483,7 +485,7 @@ public class MentorshipRequestService {
 	public List<MentorAvailabilitySlotResponse> findAvailability(UUID id, UUID actorId) {
 		MentorshipRequest request = requireReadable(id, actorId);
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
-			throw new InvalidRequestException("Availability is available after the request is accepted");
+			throw new InvalidRequestException(Texts.forRequest("error.sessionNeedsAcceptedRequest"));
 		}
 		// A peer match's times also clear the student's other sessions, as "Randevu al" will refuse those.
 		List<Busy> busy = isPeer(request)
@@ -500,22 +502,23 @@ public class MentorshipRequestService {
 	public MeetingResponse scheduleMeeting(UUID id, ScheduleMentorshipRequest booking) {
 		MentorshipRequest request = requireRequest(id);
 		if (!request.getRequester().getId().equals(booking.requesterId())) {
-			throw new InvalidRequestException("Only the requester can schedule this meeting");
+			throw new InvalidRequestException(Texts.forRequest("error.sessionBookOnlyRequester"));
 		}
 		if (request.getStatus() != MentorshipRequestStatus.ACCEPTED) {
-			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
+			throw new InvalidRequestException(Texts.forRequest("error.sessionNeedsAcceptedRequest"));
 		}
 
 		boolean peer = isPeer(request);
 		lockFor(request);
-		// Under the lock: a peer match's proposal confirmed meanwhile (it takes the same lock) has booked its session.
-		if (meetingRepository.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
-			throw new InvalidRequestException("A meeting has already been scheduled for this request");
+		// Under the lock, so a session booked meanwhile (a second tab, a confirmed proposal) counts: a match books its
+		// next session once the one ahead has ended or been cancelled.
+		if (upcomingSession(request).isPresent()) {
+			throw new ConflictException(Texts.forRequest("error.peerSessionAlreadyBooked"));
 		}
 		// Read again under the lock: a peer mentoring ended meanwhile has committed by now (it takes the same lock).
 		if (mentorshipRequestRepository.findStatusById(request.getId())
 				.filter(MentorshipRequestStatus.ACCEPTED::equals).isEmpty()) {
-			throw new InvalidRequestException("A meeting can only be scheduled after the request is accepted");
+			throw new InvalidRequestException(Texts.forRequest("error.sessionNeedsAcceptedRequest"));
 		}
 		// A time proposed for the peer match waits for both students (proposing takes the same lock); booking another
 		// one now would leave it unconfirmable.
@@ -524,15 +527,15 @@ public class MentorshipRequestService {
 			throw new ConflictException(Texts.forRequest("error.peerProposalPending"));
 		}
 		MentorAvailabilitySlot slot = mentorAvailabilitySlotRepository.findById(booking.slotId())
-				.orElseThrow(() -> new ResourceNotFoundException("Availability slot not found: " + booking.slotId()));
+				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.peerSlotUnavailable")));
 		if (!slot.getMentor().getId().equals(request.getMentor().getId())) {
-			throw new InvalidRequestException("The selected slot is not available for this request");
+			throw new InvalidRequestException(Texts.forRequest("error.peerSlotUnavailable"));
 		}
 		if (slot.getStartsAt().isBefore(MeetingSlotTimes.earliestBookable())) {
 			throw new InvalidRequestException(Texts.forRequest("error.slotTooSoon"));
 		}
 		if (mentorSlotHolds.isTaken(request.getMentor().getId(), slot.getStartsAt())) {
-			throw new InvalidRequestException("This slot has just been booked. Please choose another time");
+			throw new InvalidRequestException(Texts.forRequest("error.peerSlotUnavailable"));
 		}
 		if (peer && peerBusyTimes.of(request.getMentor(), request.getRequester(), request.getId()).stream()
 				.anyMatch(taken -> taken.overlaps(slot))) {
@@ -573,6 +576,21 @@ public class MentorshipRequestService {
 		Busy time = Busy.of(startsAt, minutesAt(request, startsAt));
 		return peerBusyTimes.of(request.getMentor(), request.getRequester(), request.getId()).stream()
 				.anyMatch(taken -> taken.overlaps(time));
+	}
+
+	/** A peer request's picked time is still ahead but no longer free on the mentor's calendar. */
+	private boolean peerTimeTaken(MentorshipRequest request) {
+		Instant now = Instant.now();
+		return isPeer(request) && ProposedSlots.preferred(request.getRequesterMessage()).stream()
+				.map(MeetingSlotTimes::parseMachineSlot)
+				.filter(Objects::nonNull)
+				.anyMatch(startsAt -> startsAt.isAfter(now));
+	}
+
+	/** The request's session that is not cancelled and not over yet, if it has one. */
+	private Optional<Meeting> upcomingSession(MentorshipRequest request) {
+		return Meeting.upcomingAmong(meetingRepository.findNotCancelledByMentorshipRequestId(request.getId()),
+				Instant.now());
 	}
 
 	/** The mentor's own slot length when the time is one of their slots (a peer request's picked time). */
@@ -716,7 +734,7 @@ public class MentorshipRequestService {
 	}
 
 	private void ensureMeetingForAccepted(MentorshipRequest request, @Nullable Instant scheduledAt) {
-		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
+		Meeting meeting = upcomingSession(request).orElse(null);
 		if (meeting == null) {
 			if (scheduledAt == null) {
 				return;

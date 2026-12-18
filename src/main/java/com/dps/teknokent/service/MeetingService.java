@@ -234,8 +234,7 @@ public class MeetingService {
 		Optional<MentorshipRequest> accepted = mentorshipRequestRepository
 				.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 						mentor.getId(), organization.getId(), MentorshipRequestStatus.ACCEPTED);
-		if (accepted.isPresent()
-				&& meetingRepository.findLiveByMentorshipRequestId(accepted.get().getId()).isEmpty()) {
+		if (accepted.isPresent() && !hasSession(accepted.get())) {
 			return accepted.get();
 		}
 
@@ -246,8 +245,7 @@ public class MeetingService {
 			Optional<MentorshipRequest> openRequest = mentorshipRequestRepository
 					.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 							mentor.getId(), organization.getId(), open);
-			if (openRequest.isPresent()
-					&& meetingRepository.findLiveByMentorshipRequestId(openRequest.get().getId()).isEmpty()) {
+			if (openRequest.isPresent() && !hasSession(openRequest.get())) {
 				MentorshipRequest request = openRequest.get();
 				request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Takvimden oluşturuldu");
 				return mentorshipRequestRepository.saveAndFlush(request);
@@ -258,6 +256,10 @@ public class MeetingService {
 		MentorshipRequest created = MentorshipRequest.forCalendarMeeting(
 				requester, organization, mentor, agenda);
 		return mentorshipRequestRepository.saveAndFlush(created);
+	}
+
+	private boolean hasSession(MentorshipRequest request) {
+		return meetingRepository.existsByMentorshipRequestIdAndStatusNot(request.getId(), MeetingStatus.CANCELLED);
 	}
 
 	/**
@@ -364,8 +366,8 @@ public class MeetingService {
 		}
 		// Locked before it is read, as update() does: a bot sent or a recording deleted meanwhile must not be written
 		// over.
-		meetingRepository.findLiveByMentorshipRequestIdForUpdate(request.getId());
-		Meeting meeting = meetingRepository.findLiveByMentorshipRequestId(request.getId()).orElse(null);
+		meetingRepository.findAllByMentorshipRequestIdForUpdate(request.getId());
+		Meeting meeting = loggedSession(request);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),
 				logRequest.meetLink());
 		// As in update(): a peer session is called off only through its cancel, which keeps the reason and tells the
@@ -422,6 +424,16 @@ public class MeetingService {
 		Meeting saved = meetingRepository.saveAndFlush(meeting);
 		documentRequestService.copyFromRequestToMeeting(request, saved);
 		return MeetingResponse.fromEntity(saved);
+	}
+
+	/**
+	 * The session a logged entry is about: the request's one ahead, else its latest that is not cancelled. A request
+	 * with none gets a new one. A peer match books its later sessions through "Randevu al", not here.
+	 */
+	private @Nullable Meeting loggedSession(MentorshipRequest request) {
+		List<Meeting> sessions = meetingRepository.findNotCancelledByMentorshipRequestId(request.getId());
+		return Meeting.upcomingAmong(sessions, Instant.now())
+				.orElse(sessions.isEmpty() ? null : sessions.getLast());
 	}
 
 	/** A logged entry that gives the meeting another time, length or link. */

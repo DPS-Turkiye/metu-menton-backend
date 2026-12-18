@@ -36,12 +36,14 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 			Instant threshold);
 
 	/**
-	 * A request's meeting that is not cancelled. A cancelled session may be followed by a new one on the same
-	 * request, and the unique index {@code uq_meeting_mentorship_request} allows only one that is not cancelled.
+	 * A request's sessions that are not cancelled, oldest first. A peer match books many over time, one ahead at a
+	 * time ({@link Meeting#upcomingAmong}).
 	 */
 	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId"
-			+ " and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED")
-	Optional<Meeting> findLiveByMentorshipRequestId(@Param("requestId") UUID mentorshipRequestId);
+			+ " and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED order by m.scheduledAt, m.id")
+	List<Meeting> findNotCancelledByMentorshipRequestId(@Param("requestId") UUID mentorshipRequestId);
+
+	boolean existsByMentorshipRequestIdAndStatusNot(UUID mentorshipRequestId, MeetingStatus status);
 
 	List<Meeting> findByMentorshipRequestIdIn(Collection<UUID> mentorshipRequestIds);
 
@@ -215,12 +217,6 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.transcriptRetryAt <= :now order by m.id")
 	List<Meeting> findTranscriptRetriesDue(@Param("now") Instant now);
-
-	/** {@link #findLiveByMentorshipRequestId}, row-locked like {@link #findForUpdate}. */
-	@Lock(LockModeType.PESSIMISTIC_WRITE)
-	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId"
-			+ " and m.status <> com.dps.teknokent.domain.MeetingStatus.CANCELLED")
-	Optional<Meeting> findLiveByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
 
 	/** Who a meeting's request is between, read without a lock so a stranger's call takes none. */
 	@Query("select r.mentor.id as mentorId, r.requester.id as requesterId, r.supportArea as supportArea,"
