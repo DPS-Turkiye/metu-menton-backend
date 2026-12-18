@@ -121,21 +121,23 @@ class PeerCancellationQueriesTest {
 	}
 
 	@Test
-	void aCancelledSessionGivesWayToTheOneBookedAfterIt() {
+	void aRequestsSessionsLeaveOutTheCancelledOnesOldestFirst() {
 		Meeting cancelled = meeting("2026-12-12T11:00:00Z", MeetingStatus.CANCELLED);
 		entityManager.flush();
 		entityManager.clear();
-		assertThat(meetings.findLiveByMentorshipRequestId(request.getId())).isEmpty();
-		assertThat(meetings.findLiveByMentorshipRequestIdForUpdate(request.getId())).isEmpty();
+		assertThat(meetings.findNotCancelledByMentorshipRequestId(request.getId())).isEmpty();
+		assertThat(meetings.existsByMentorshipRequestIdAndStatusNot(request.getId(), MeetingStatus.CANCELLED))
+				.isFalse();
 
+		Meeting next = meeting("2026-12-21T11:00:00Z", MeetingStatus.SCHEDULED);
 		Meeting rebooked = meeting("2026-12-14T11:00:00Z", MeetingStatus.SCHEDULED);
 		entityManager.flush();
 		entityManager.clear();
 
-		assertThat(meetings.findLiveByMentorshipRequestId(request.getId())).map(Meeting::getId)
-				.contains(rebooked.getId());
-		assertThat(meetings.findLiveByMentorshipRequestIdForUpdate(request.getId())).map(Meeting::getId)
-				.contains(rebooked.getId());
+		assertThat(meetings.findNotCancelledByMentorshipRequestId(request.getId())).extracting(Meeting::getId)
+				.containsExactly(rebooked.getId(), next.getId());
+		assertThat(meetings.existsByMentorshipRequestIdAndStatusNot(request.getId(), MeetingStatus.CANCELLED))
+				.isTrue();
 		assertThat(meetings.findById(cancelled.getId())).isPresent();
 	}
 

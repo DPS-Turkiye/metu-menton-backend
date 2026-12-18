@@ -2,7 +2,9 @@ package com.dps.teknokent.entity;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
@@ -43,6 +45,19 @@ public class Meeting {
 
 	public static boolean isLateCancel(Instant start, Instant at) {
 		return Duration.between(at, start).compareTo(LATE_CANCEL_WINDOW) < 0;
+	}
+
+	/**
+	 * The one session among a request's that is still ahead at {@code now}: not cancelled and not over. A peer match
+	 * books many sessions over time but only one ahead at a time (migration V156's trigger holds the database to it).
+	 */
+	public static Optional<Meeting> upcomingAmong(Collection<Meeting> sessions, Instant now) {
+		return sessions.stream().filter(meeting -> meeting.isUpcomingAt(now)).findFirst();
+	}
+
+	/** Not cancelled and not over yet at {@code now}. */
+	public boolean isUpcomingAt(Instant now) {
+		return status != MeetingStatus.CANCELLED && scheduledAt.plus(Duration.ofMinutes(durationMinutes)).isAfter(now);
 	}
 
 	public static Meeting fromRequest(CreateMeetingRequest request, Organization organization, AppUser mentor) {
