@@ -365,7 +365,9 @@ public class MeetingService {
 			throw new InvalidRequestException("Only the assigned mentor can log a meeting for this request");
 		}
 		// Locked before it is read, as update() does: a bot sent or a recording deleted meanwhile must not be written
-		// over.
+		// over. The request first, as ending a mentorship takes it before its meetings, and V156's trigger takes it on
+		// a move.
+		mentorshipRequestRepository.findForUpdate(request.getId());
 		meetingRepository.findAllByMentorshipRequestIdForUpdate(request.getId());
 		Meeting meeting = loggedSession(request);
 		guardPeerSession(request, meeting != null && meeting.isTranscribeRequested(), logRequest.transcribeRequested(),

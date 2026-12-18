@@ -298,7 +298,7 @@ public class MentorshipRequestService {
 			// the student's picked time once its hold ran out; the throw rolls the acceptance back, so the request
 			// stays
 			// open for the mentor to decline or try later, rather than accepted with no session.
-			if (startsAt != null ? peerClash(savedRequest, startsAt) : peerTimeTaken(savedRequest)) {
+			if (startsAt != null ? peerClash(savedRequest, startsAt) : peerPickedTimeAhead(savedRequest)) {
 				throw new ConflictException(Texts.forRequest("error.peerAcceptClash"));
 			}
 			ensureMeetingForAccepted(savedRequest, startsAt);
@@ -578,8 +578,11 @@ public class MentorshipRequestService {
 				.anyMatch(taken -> taken.overlaps(time));
 	}
 
-	/** A peer request's picked time is still ahead but no longer free on the mentor's calendar. */
-	private boolean peerTimeTaken(MentorshipRequest request) {
+	/**
+	 * A peer request's picked time that is still ahead. Asked once none of its times was free on the mentor's calendar,
+	 * so one still ahead was taken by someone else.
+	 */
+	private boolean peerPickedTimeAhead(MentorshipRequest request) {
 		Instant now = Instant.now();
 		return isPeer(request) && ProposedSlots.preferred(request.getRequesterMessage()).stream()
 				.map(MeetingSlotTimes::parseMachineSlot)
