@@ -303,10 +303,10 @@ class IskurWeekIntegrationTest {
 		leaderWeek(zeynep, draftId).andExpect(status().isNotFound());
 		mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", zeynep.getId().toString())
 				.with(signedInAs(zeynep)))
-				.andExpect(jsonPath("$.people[1].fullName").value("Mert Demir"))
-				.andExpect(jsonPath("$.people[1].status").value("DRAFT"))
-				.andExpect(jsonPath("$.people[1].weekId").doesNotExist())
-				.andExpect(jsonPath("$.people[1].teamMinutes").value(0));
+				.andExpect(jsonPath("$.people[0].fullName").value("Mert Demir"))
+				.andExpect(jsonPath("$.people[0].status").value("DRAFT"))
+				.andExpect(jsonPath("$.people[0].weekId").doesNotExist())
+				.andExpect(jsonPath("$.people[0].teamMinutes").value(0));
 	}
 
 	@Test
@@ -338,12 +338,11 @@ class IskurWeekIntegrationTest {
 		mockMvc.perform(get("/api/iskur/leader/weeks").param("actorId", zeynep.getId().toString())
 				.with(signedInAs(zeynep)))
 				.andExpect(status().isOk())
-				// Her sub-group, and her co-leader Kaan, whose week is hers to review too.
-				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Kaan Yurt", "Mert Demir")))
-				.andExpect(jsonPath("$.people[0].weekId").doesNotExist())
-				.andExpect(jsonPath("$.people[1].status").value("SUBMITTED"))
-				.andExpect(jsonPath("$.people[1].teamMinutes").value(180))
-				.andExpect(jsonPath("$.people[1].mentoringMinutes").value(105));
+				// Her sub-group only: her co-leader Kaan's week goes to the coordinators.
+				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Mert Demir")))
+				.andExpect(jsonPath("$.people[0].status").value("SUBMITTED"))
+				.andExpect(jsonPath("$.people[0].teamMinutes").value(180))
+				.andExpect(jsonPath("$.people[0].mentoringMinutes").value(105));
 
 		String body = leaderWeek(zeynep, weekId)
 				.andExpect(status().isOk())
@@ -440,9 +439,9 @@ class IskurWeekIntegrationTest {
 		submit(zeynep).andExpect(status().isOk());
 		UUID zeynepsWeek = weekOf(zeynep).getId();
 
-		// Kaan leads the other sub-group: not Mert's week, but a fellow leader's week is his to review.
+		// Kaan leads the other sub-group: neither Mert's week nor a fellow leader's is his to review.
 		leaderWeek(kaan, mertsWeek).andExpect(status().isNotFound());
-		leaderWeek(kaan, zeynepsWeek).andExpect(status().isOk());
+		leaderWeek(kaan, zeynepsWeek).andExpect(status().isNotFound());
 		leaderWeek(zeynep, zeynepsWeek).andExpect(status().isNotFound());
 		decide(kaan, mertsWeek, "APPROVE", null).andExpect(status().isNotFound());
 		// A member reviews no one, and neither does someone in another team.
@@ -461,7 +460,7 @@ class IskurWeekIntegrationTest {
 	}
 
 	@Test
-	void threeLeadersReviewEachOthersWeeksAndMembersGoToTheirOwnLeader() throws Exception {
+	void aLeadersWeekGoesToTheCoordinatorsAndAMemberGoesToTheirOwnLeader() throws Exception {
 		IskurTeam media = teamNamed("Medya ve Kreatif Üretim");
 		AppUser thirdLeader = student("Ece Ak");
 		AppUser thirdMember = student("Selin Can");
@@ -472,24 +471,29 @@ class IskurWeekIntegrationTest {
 				.andExpect(status().isOk());
 		submit(zeynep)
 				.andExpect(status().isOk())
-				// Two co-leaders can review Zeynep's week, so no single reviewer is named.
 				.andExpect(jsonPath("$.reviewer").doesNotExist());
 		UUID zeynepsWeek = weekOf(zeynep).getId();
 
-		// Both co-leaders are notified and both can open Zeynep's week; Zeynep cannot.
-		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(kaan.getId()))
-				.anySatisfy(notification -> assertThat(notification.getHref())
-						.isEqualTo("/student/team/weeks/" + zeynepsWeek));
-		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(thirdLeader.getId()))
-				.anySatisfy(notification -> assertThat(notification.getHref())
-						.isEqualTo("/student/team/weeks/" + zeynepsWeek));
-		leaderWeek(kaan, zeynepsWeek).andExpect(status().isOk());
-		leaderWeek(thirdLeader, zeynepsWeek).andExpect(status().isOk());
-		leaderWeek(zeynep, zeynepsWeek).andExpect(status().isNotFound());
+		// The unit's coordinator is told; her co-leaders are not, and cannot open it.
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(coordinator.getId()))
+				.singleElement()
+				.satisfies(notification -> assertThat(notification.getHref())
+						.isEqualTo("/coordinator/programs/" + program.getId() + "/iskur/weeks/" + zeynepsWeek));
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(kaan.getId())).isEmpty();
+		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(thirdLeader.getId())).isEmpty();
+		leaderWeek(kaan, zeynepsWeek).andExpect(status().isNotFound());
+		leaderWeek(thirdLeader, zeynepsWeek).andExpect(status().isNotFound());
+		decide(kaan, zeynepsWeek, "APPROVE", null).andExpect(status().isNotFound());
 
-		// Once one co-leader decides, the other cannot decide the same week again.
-		decide(thirdLeader, zeynepsWeek, "APPROVE", null).andExpect(status().isOk());
-		decide(kaan, zeynepsWeek, "APPROVE", null).andExpect(status().isConflict());
+		String base = "/api/coordinator/programs/" + program.getId() + "/iskur/weeks";
+		mockMvc.perform(get(base).param("actorId", coordinator.getId().toString()).param("weekStart", "2026-11-16")
+				.with(signedInAs(coordinator)))
+				.andExpect(jsonPath("$.people[*].fullName")
+						.value(Matchers.containsInAnyOrder("Zeynep Kaya", "Kaan Yurt", "Ece Ak", "Deniz Arslan")));
+		send(coordinator, post(base + "/{weekId}/decision", zeynepsWeek),
+				decisionBody(coordinator, "REVISION", "Çıktıyı ekle"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("REVISION_REQUESTED"));
 
 		// A member in the third leader's sub-group is reviewed only by the third leader.
 		saveEntries(thirdMember, lines(teamLine("2026-11-17", null, "Sunum", 60, null, null)))
@@ -501,6 +505,21 @@ class IskurWeekIntegrationTest {
 		leaderWeek(thirdLeader, membersWeek).andExpect(status().isOk());
 		leaderWeek(zeynep, membersWeek).andExpect(status().isNotFound());
 		leaderWeek(kaan, membersWeek).andExpect(status().isNotFound());
+	}
+
+	@Test
+	void aLeadersWeekSentToAFellowLeaderBeforeTheChangeNowWaitsForTheCoordinators() throws Exception {
+		// Sent while the old rule held: a week row in SUBMITTED, nothing stored about who reviews it.
+		IskurWorkWeek old = new IskurWorkWeek(program.getId(), kaan.getId(), MONDAY, NOW);
+		old.submit(NOW);
+		old = weekRepository.saveAndFlush(old);
+
+		leaderWeek(zeynep, old.getId()).andExpect(status().isNotFound());
+		String base = "/api/coordinator/programs/" + program.getId() + "/iskur/weeks";
+		mockMvc.perform(get(base + "/{weekId}", old.getId()).param("actorId", coordinator.getId().toString())
+				.with(signedInAs(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.canDecide").value(true));
 	}
 
 	@Test
@@ -519,7 +538,8 @@ class IskurWeekIntegrationTest {
 		mockMvc.perform(get(base).param("actorId", coordinator.getId().toString()).param("weekStart", "2026-11-16")
 				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Tek Lider")));
+				.andExpect(jsonPath("$.people[*].fullName")
+						.value(Matchers.containsInAnyOrder("Zeynep Kaya", "Kaan Yurt", "Tek Lider")));
 		mockMvc.perform(get(base + "/{weekId}", weekId).param("actorId", coordinator.getId().toString())
 				.with(signedInAs(coordinator)))
 				.andExpect(status().isOk())
@@ -531,10 +551,26 @@ class IskurWeekIntegrationTest {
 				.andExpect(jsonPath("$.history[*].kind").value(Matchers.contains("SUBMITTED", "APPROVED")))
 				.andExpect(jsonPath("$.history[1].by.userId").value(coordinator.getId().toString()));
 
-		// A week a leader can review is not the coordinators' to decide, and a team leader never sees this one.
+		// A week a leader reviews is the coordinators' to see, not to decide; a team leader never sees this one.
 		saveEntries(mert, lines(teamLine("2026-11-17", null, "Afiş", 60, null, null))).andExpect(status().isOk());
 		submit(mert).andExpect(status().isOk());
-		mockMvc.perform(get(base + "/{weekId}", weekOf(mert).getId()).param("actorId", coordinator.getId().toString())
+		UUID mertsWeek = weekOf(mert).getId();
+		mockMvc.perform(get(base + "/{weekId}", mertsWeek).param("actorId", coordinator.getId().toString())
+				.with(signedInAs(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.person.fullName").value("Mert Demir"))
+				.andExpect(jsonPath("$.canDecide").value(false));
+		send(coordinator, post(base + "/{weekId}/decision", mertsWeek), decisionBody(coordinator, "APPROVE", null))
+				.andExpect(status().isNotFound());
+		decide(zeynep, mertsWeek, "APPROVE", null).andExpect(status().isOk());
+		mockMvc.perform(get(base + "/{weekId}", mertsWeek).param("actorId", coordinator.getId().toString())
+				.with(signedInAs(coordinator)))
+				.andExpect(jsonPath("$.status").value("APPROVED"))
+				.andExpect(jsonPath("$.decision.decidedBy.fullName").value("Zeynep Kaya"))
+				.andExpect(jsonPath("$.canDecide").value(false));
+		// A draft is still the intern's own.
+		saveEntries(ayse, lines(teamLine("2026-11-17", null, "Taslak", 60, null, null))).andExpect(status().isOk());
+		mockMvc.perform(get(base + "/{weekId}", weekOf(ayse).getId()).param("actorId", coordinator.getId().toString())
 				.with(signedInAs(coordinator)))
 				.andExpect(status().isNotFound());
 		leaderWeek(zeynep, weekId).andExpect(status().isNotFound());
