@@ -208,6 +208,13 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Query("select m from Meeting m where m.id = :id")
 	Optional<Meeting> findForUpdate(@Param("id") UUID id);
 
+	/**
+	 * The request a meeting belongs to, read without a lock and without loading the meeting, so a caller can lock the
+	 * request before the meeting (the order ending a mentorship and V156's trigger take them).
+	 */
+	@Query("select m.mentorshipRequest.id from Meeting m where m.id = :id and m.mentorshipRequest is not null")
+	Optional<UUID> findMentorshipRequestIdById(@Param("id") UUID id);
+
 	/** The meetings with these ids, row-locked in id order like a room's close. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.id in :ids order by m.id")

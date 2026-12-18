@@ -468,6 +468,8 @@ public class MeetingService {
 	@Transactional
 	public MeetingResponse update(UUID meetingId, UUID actorId, UpdateMeetingRequest request) {
 		// Locked before it is read, as PeerRecordingService does: a link change may clear a consent given meanwhile.
+		// Its request first, as a reopened session makes V156's trigger lock the request after this row otherwise.
+		meetingRepository.findMentorshipRequestIdById(meetingId).ifPresent(mentorshipRequestRepository::findForUpdate);
 		meetingRepository.findForUpdate(meetingId);
 		Meeting meeting = meetingRepository.findById(meetingId)
 				.orElseThrow(() -> new ResourceNotFoundException("Meeting not found: " + meetingId));

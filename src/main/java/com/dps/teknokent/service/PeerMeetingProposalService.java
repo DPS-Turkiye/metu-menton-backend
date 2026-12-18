@@ -196,8 +196,7 @@ public class PeerMeetingProposalService {
 	/**
 	 * Both students accepted: the session is booked on the match, under both students' locks, as accepting a student's
 	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session ahead, the time
-	 * has
-	 * passed, or either student was booked at that time meanwhile.
+	 * has passed, or either student was booked at that time meanwhile.
 	 */
 	UUID book(MeetingProposal proposal) {
 		MentorshipRequest request = Objects.requireNonNull(proposal.getMentorshipRequest());

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -54,6 +56,7 @@ import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.service.CoordinatorMentorshipService.Scoped;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -69,6 +72,8 @@ class MeetingProposalServiceTest {
 	private MeetingProposalRepository proposalRepository;
 	@Mock
 	private MeetingRepository meetingRepository;
+	@Mock
+	private MentorshipRequestRepository mentorshipRequestRepository;
 	@Mock
 	private MeetingService meetingService;
 	@Mock
@@ -261,6 +266,28 @@ class MeetingProposalServiceTest {
 		assertThat(existing.getScheduledAt()).isEqualTo(nextWeek);
 		assertThat(existing.getReminderSentAt()).isNull();
 		verify(meetingService, never()).createSettled(any());
+	}
+
+	@Test
+	void aConfirmedRescheduleLocksTheMeetingsRequestBeforeTheMeeting() {
+		Meeting existing = new Meeting();
+		existing.setId(UUID.randomUUID());
+		existing.setOrganization(lumen);
+		existing.setMentor(mentor);
+		existing.setStatus(MeetingStatus.SCHEDULED);
+		existing.setScheduledAt(Instant.now().plus(1, ChronoUnit.DAYS));
+		UUID requestId = UUID.randomUUID();
+		MeetingProposal proposal = pending(existing.getId());
+		proposal.setMentorAcceptedAt(Instant.now());
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+		when(meetingRepository.findMentorshipRequestIdById(existing.getId())).thenReturn(Optional.of(requestId));
+		when(meetingRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+
+		service.accept(lead.getId(), proposal.getId());
+
+		InOrder order = inOrder(mentorshipRequestRepository, meetingRepository);
+		order.verify(mentorshipRequestRepository).findForUpdate(requestId);
+		order.verify(meetingRepository).findForUpdate(existing.getId());
 	}
 
 	@Test

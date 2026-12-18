@@ -296,8 +296,7 @@ public class MentorshipRequestService {
 			Instant startsAt = chosen != null ? chosen : firstOpenPreferredSlot(savedRequest);
 			// The student may have been booked with another peer mentor at this time since sending, or the mentor at
 			// the student's picked time once its hold ran out; the throw rolls the acceptance back, so the request
-			// stays
-			// open for the mentor to decline or try later, rather than accepted with no session.
+			// stays open for the mentor to decline or try later, rather than accepted with no session.
 			if (startsAt != null ? peerClash(savedRequest, startsAt) : peerPickedTimeAhead(savedRequest)) {
 				throw new ConflictException(Texts.forRequest("error.peerAcceptClash"));
 			}

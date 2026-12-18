@@ -916,6 +916,21 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void anUpdateLocksTheSessionsRequestBeforeTheSession() {
+		Meeting session = stored(peerSessionWithItsBotInTheRoom());
+		UUID requestId = session.getMentorshipRequest().getId();
+		when(meetingRepository.findMentorshipRequestIdById(session.getId())).thenReturn(Optional.of(requestId));
+		when(meetingRepository.saveAndFlush(session)).thenReturn(session);
+
+		meetingService.update(session.getId(), admin(),
+				new UpdateMeetingRequest("notlar", null, null, null, null, null));
+
+		InOrder order = inOrder(mentorshipRequestRepository, meetingRepository);
+		order.verify(mentorshipRequestRepository).findForUpdate(requestId);
+		order.verify(meetingRepository).findForUpdate(session.getId());
+	}
+
+	@Test
 	void deletingAPeerSessionWithItsBotInTheRoomSendsTheBotOutAndKeepsNothing() {
 		Meeting meeting = stored(peerSessionWithItsBotInTheRoom());
 
