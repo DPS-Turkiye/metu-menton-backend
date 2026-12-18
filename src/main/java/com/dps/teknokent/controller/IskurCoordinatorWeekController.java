@@ -15,14 +15,19 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dps.teknokent.dto.requests.IskurWeekDecisionRequest;
 import com.dps.teknokent.dto.responses.IskurLeaderQueueResponse;
 import com.dps.teknokent.dto.responses.IskurLeaderWeekResponse;
+import com.dps.teknokent.dto.responses.IskurWeekTrackingResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.IskurLeaderReviewService;
+import com.dps.teknokent.service.IskurWeekTrackingService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
-/** The coordinators' review of the weeks no team leader can review: a one-leader team's leader and its leaderless. */
+/**
+ * The coordinators' side of the weekly logs: their review queue (the leaders' weeks and the weeks of members whose
+ * team has no leader), any other sent week read-only, and the tracking table of the İŞKUR tab.
+ */
 @RestController
 @RequestMapping("/api/coordinator/programs/{programId}/iskur/weeks")
 @RequiredArgsConstructor
@@ -30,11 +35,18 @@ import lombok.RequiredArgsConstructor;
 public class IskurCoordinatorWeekController {
 
 	private final IskurLeaderReviewService iskurLeaderReviewService;
+	private final IskurWeekTrackingService iskurWeekTrackingService;
 
 	@GetMapping
 	public IskurLeaderQueueResponse queue(@PathVariable UUID programId, @RequestParam(required = false) UUID actorId,
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart) {
 		return iskurLeaderReviewService.coordinatorQueue(CurrentActor.resolve(actorId), programId, weekStart);
+	}
+
+	@GetMapping("/tracking")
+	public IskurWeekTrackingResponse tracking(@PathVariable UUID programId,
+			@RequestParam(required = false) UUID actorId) {
+		return iskurWeekTrackingService.tracking(CurrentActor.resolve(actorId), programId);
 	}
 
 	@GetMapping("/{weekId}")
