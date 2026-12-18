@@ -78,7 +78,7 @@ public class PeerMeetingProposalService {
 		MentorshipRequest request = requests.findForUpdate(requestId)
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
-		requireNoLiveSession(request);
+		requireNoUpcomingSession(request);
 		boolean mentorSide = request.getMentor().getId().equals(student.getId());
 		AppUser other = mentorSide ? request.getRequester() : request.getMentor();
 		// An erased account keeps its requests but could never answer the new time.
@@ -107,7 +107,7 @@ public class PeerMeetingProposalService {
 								|| found.getRequester().getId().equals(student.getId())))
 				.orElseThrow(() -> new ResourceNotFoundException("Peer mentoring not found: " + requestId));
 		requireAccepted(request.getStatus());
-		requireNoLiveSession(request);
+		requireNoUpcomingSession(request);
 		List<Busy> busy = busyTimes.of(request.getMentor(), request.getRequester(), request.getId());
 		return holds.freeSlots(request.getMentor().getId()).stream()
 				.filter(slot -> busy.stream().noneMatch(taken -> taken.overlaps(slot)))
@@ -195,14 +195,14 @@ public class PeerMeetingProposalService {
 
 	/**
 	 * Both students accepted: the session is booked on the match, under both students' locks, as accepting a student's
-	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session, the time has
-	 * passed, or either student was booked at that time meanwhile.
+	 * request books it. A 409 leaves the proposal pending when the match ended, already has a session ahead, the time
+	 * has passed, or either student was booked at that time meanwhile.
 	 */
 	UUID book(MeetingProposal proposal) {
 		MentorshipRequest request = Objects.requireNonNull(proposal.getMentorshipRequest());
 		holds.lockPair(request.getMentor().getId(), request.getRequester().getId());
 		requireAccepted(requests.findStatusById(request.getId()).orElse(MentorshipRequestStatus.CANCELLED));
-		requireNoLiveSession(request);
+		requireNoUpcomingSession(request);
 		if (!proposal.getScheduledAt().isAfter(Instant.now())) {
 			throw new ConflictException(Texts.forRequest("error.meetingInPast"));
 		}
@@ -268,8 +268,10 @@ public class PeerMeetingProposalService {
 		return MeetingSlotTimes.formatForPeople(proposal.getScheduledAt(), reader.getPreferredLanguage());
 	}
 
-	private void requireNoLiveSession(MentorshipRequest request) {
-		if (meetings.findLiveByMentorshipRequestId(request.getId()).isPresent()) {
+	/** A match books its next session once the one ahead has ended or been cancelled. */
+	private void requireNoUpcomingSession(MentorshipRequest request) {
+		if (Meeting.upcomingAmong(meetings.findNotCancelledByMentorshipRequestId(request.getId()), Instant.now())
+				.isPresent()) {
 			throw new ConflictException(Texts.forRequest("error.peerSessionAlreadyBooked"));
 		}
 	}

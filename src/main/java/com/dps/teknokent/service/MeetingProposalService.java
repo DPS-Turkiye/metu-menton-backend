@@ -39,6 +39,7 @@ import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.service.CoordinatorMentorshipService.Scoped;
 import com.dps.teknokent.util.TextUtils;
@@ -64,6 +65,7 @@ public class MeetingProposalService {
 	private final CoordinatorProgramService programService;
 	private final MeetingProposalRepository proposalRepository;
 	private final MeetingRepository meetingRepository;
+	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MeetingService meetingService;
 	private final AppUserRepository appUserRepository;
 	private final ProgramRepository programRepository;
@@ -304,7 +306,11 @@ public class MeetingProposalService {
 			return;
 		}
 		if (proposal.getReplacesMeetingId() != null) {
-			// Locked before it is read: a bot sent or a recording deleted meanwhile must not be written over.
+			// Locked before it is read: a bot sent or a recording deleted meanwhile must not be written over. Its
+			// request
+			// first, as moving it later makes V156's trigger lock the request after this row otherwise.
+			meetingRepository.findMentorshipRequestIdById(proposal.getReplacesMeetingId())
+					.ifPresent(mentorshipRequestRepository::findForUpdate);
 			meetingRepository.findForUpdate(proposal.getReplacesMeetingId());
 		}
 		Meeting replaced = proposal.getReplacesMeetingId() == null
