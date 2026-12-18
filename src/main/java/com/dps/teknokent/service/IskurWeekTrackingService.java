@@ -185,7 +185,9 @@ public class IskurWeekTrackingService {
 		});
 		Map<UUID, AppUser> people = ids.isEmpty() ? Map.of()
 				: users.findAllById(ids).stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
-		return new Snapshot(thisWeek, lastWeek, placed, byTeam, teamList, recent, waiting, people);
+		Map<UUID, IskurPlacement> byUser = placed.stream()
+				.collect(Collectors.toMap(IskurPlacement::getUserId, Function.identity(), (first, second) -> first));
+		return new Snapshot(thisWeek, lastWeek, placed, byUser, byTeam, teamList, recent, waiting, people);
 	}
 
 	private IskurWeekTrackingResponse.Week week(IskurPlacement placement, @Nullable IskurWorkWeek week,
@@ -243,7 +245,8 @@ public class IskurWeekTrackingService {
 
 	/** One program's placements, teams and weeks, read once. */
 	record Snapshot(LocalDate thisWeek, LocalDate lastWeek, List<IskurPlacement> placed,
-			Map<UUID, List<IskurPlacement>> byTeam, List<IskurTeam> teamList, Map<String, IskurWorkWeek> recent,
+			Map<UUID, IskurPlacement> byUser, Map<UUID, List<IskurPlacement>> byTeam, List<IskurTeam> teamList,
+			Map<String, IskurWorkWeek> recent,
 			List<IskurWorkWeek> waiting, Map<UUID, AppUser> people) {
 
 		@Nullable
@@ -253,7 +256,7 @@ public class IskurWeekTrackingService {
 
 		@Nullable
 		IskurPlacement placementOf(UUID userId) {
-			return placed.stream().filter(placement -> placement.getUserId().equals(userId)).findFirst().orElse(null);
+			return byUser.get(userId);
 		}
 
 		Set<UUID> reviewersOf(IskurPlacement placement) {

@@ -8,9 +8,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.ProgramFeature;
@@ -33,9 +35,9 @@ import lombok.extern.slf4j.Slf4j;
  * The weekly-log reminders (18 Dec): a "send your week" note to the interns who have not sent it (on Friday about
  * this week, on Monday again about last week), and one nudge to the reviewer of a week that has waited
  * the configured number of days ({@link IskurWeekReminderSettings}). Each is a bell (and push) plus an e-mail. Nothing
- * new is stored:
- * the notifications already sent are the record, so a second run on the same day, or a second instance, tells no one
- * twice.
+ * new is stored: the notifications already sent are the record, so a second run on the same day, or a second instance,
+ * tells no one twice. Each program runs in its own short transaction, so one program's failure does not stop the
+ * others; only approved accounts are told.
  */
 @Slf4j
 @Service
@@ -54,30 +56,29 @@ public class IskurWeekReminderService {
 	private final NotificationService notifications;
 	private final MailService mailService;
 	private final PeerReportCalendar calendar;
+	private final PlatformTransactionManager transactionManager;
 
 	/** Friday: about this week. Answers how many interns were reminded. */
-	@Transactional
 	public int remindThisWeek() {
 		return remindToSend(calendar.weekStartOf(calendar.today()));
 	}
 
 	/** Monday: about the week just over, to the ones who still have not sent it. */
-	@Transactional
 	public int remindLastWeek() {
 		return remindToSend(calendar.weekStartOf(calendar.today()).minusDays(7));
 	}
 
 	/** Every day: one nudge per sent week that has waited too long, to whoever reviews it now. */
-	@Transactional
 	public int nudgeReviewers() {
 		Instant now = calendar.now();
-		int nudged = 0;
-		for (Program program : runningPrograms()) {
+		int nudged = eachRunningProgram("reviewer nudge", program -> {
 			IskurWeekTrackingService.Snapshot snapshot = tracking.snapshot(program.getId());
+			int sent = 0;
 			for (IskurWorkWeek week : tracking.waitingLong(snapshot, now)) {
-				nudged += nudge(program, snapshot, week, now);
+				sent += nudge(program, snapshot, week, now);
 			}
-		}
+			return sent;
+		});
 		if (nudged > 0) {
 			log.info("İŞKUR weekly log: {} reviewer nudges sent", nudged);
 		}
@@ -88,25 +89,29 @@ public class IskurWeekReminderService {
 		// Since the start of today in Turkey: Friday's note does not stop Monday's about the same week.
 		Instant since = calendar.today().atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
 		String href = "/student/work-log?view=weekly&week=" + monday;
-		int reminded = 0;
-		for (Program program : runningPrograms()) {
+		String week = monday.format(DAY);
+		int reminded = eachRunningProgram("send reminder", program -> {
+			if (program.getEndDate() != null && program.getEndDate().isBefore(monday)) {
+				return 0;
+			}
 			IskurWeekTrackingService.Snapshot snapshot = tracking.snapshot(program.getId());
 			Map<UUID, AppUser> people = snapshot.people();
+			int sent = 0;
 			for (IskurPlacement placement : tracking.notSent(snapshot, monday)) {
 				AppUser intern = people.get(placement.getUserId());
-				if (intern == null
+				if (intern == null || intern.getStatus() != UserAccountStatus.APPROVED
 						|| notificationRepository.existsByRecipientIdAndHrefAndCreatedAtAfter(intern.getId(), href,
 								since)) {
 					continue;
 				}
-				String week = monday.format(DAY);
 				notifications.create(intern, NotificationCategory.GENERAL,
 						Texts.get(intern, "notification.iskurWeekReminder.title"),
 						Texts.get(intern, "notification.iskurWeekReminder.body", week), href);
 				mail(intern, "mail.iskurWeekReminder", href, week);
-				reminded++;
+				sent++;
 			}
-		}
+			return sent;
+		});
 		if (reminded > 0) {
 			log.info("İŞKUR weekly log: {} interns reminded to send the week of {}", reminded, monday);
 		}
@@ -131,8 +136,9 @@ public class IskurWeekReminderService {
 		int sent = 0;
 		for (AppUser reviewer : users.findAllById(reviewers)) {
 			// Once per sending: a resend moves submittedAt, so the next wait gets its own nudge.
-			if (notificationRepository.existsByRecipientIdAndHrefAndCreatedAtAfter(reviewer.getId(), link,
-					submittedAt)) {
+			if (reviewer.getStatus() != UserAccountStatus.APPROVED
+					|| notificationRepository.existsByRecipientIdAndHrefAndCreatedAtAfter(reviewer.getId(), link,
+							submittedAt)) {
 				continue;
 			}
 			notifications.create(reviewer, NotificationCategory.GENERAL,
@@ -146,7 +152,7 @@ public class IskurWeekReminderService {
 	}
 
 	private void mail(AppUser recipient, String key, String href, String detail) {
-		if (recipient.getStatus() != UserAccountStatus.APPROVED || !mailService.reaches(recipient.getEmail())) {
+		if (!mailService.reaches(recipient.getEmail())) {
 			return;
 		}
 		try {
@@ -158,14 +164,29 @@ public class IskurWeekReminderService {
 	}
 
 	/**
-	 * Running İŞKUR programs, each locked for the rest of the transaction: a second instance running the same job
-	 * waits here, then finds the notifications this one wrote.
+	 * Runs the work for each running İŞKUR program, in id order, each in its own transaction with the program locked:
+	 * a second instance running the same job waits on the lock, then finds the notifications this one wrote. A failure
+	 * is logged and skips only that program. Answers the total the work counted.
 	 */
-	private List<Program> runningPrograms() {
-		List<Program> running = programs.findWithFeature(ProgramFeature.ISKUR).stream()
+	private int eachRunningProgram(String job, ToIntFunction<Program> work) {
+		List<UUID> ids = programs.findWithFeature(ProgramFeature.ISKUR).stream()
 				.filter(program -> program.getStatus() == ProgramStatus.ACTIVE)
+				.map(Program::getId)
+				.sorted()
 				.toList();
-		running.forEach(program -> programs.findByIdForUpdate(program.getId()));
-		return running;
+		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+		int total = 0;
+		for (UUID id : ids) {
+			try {
+				Integer done = transaction.execute(status -> programs.findByIdForUpdate(id)
+						.filter(program -> program.getStatus() == ProgramStatus.ACTIVE)
+						.map(work::applyAsInt)
+						.orElse(0));
+				total += done == null ? 0 : done;
+			} catch (RuntimeException failure) {
+				log.warn("İŞKUR weekly log: {} failed for program {}", job, id, failure);
+			}
+		}
+		return total;
 	}
 }

@@ -33,6 +33,7 @@ import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWeekDecision;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurPlacement;
@@ -254,6 +255,20 @@ class IskurWeekTrackingIntegrationTest {
 		// This week: everyone but Mert, whose week was sent (and sent back to him).
 		assertThat(reminders.remindThisWeek()).isEqualTo(5);
 		assertThat(notificationsOf(mert)).isEmpty();
+	}
+
+	@Test
+	void remindsOnlyApprovedAccountsAndNothingOnceTheProgramHasEnded() {
+		deniz.setStatus(UserAccountStatus.PENDING);
+		userRepository.saveAndFlush(deniz);
+		assertThat(reminders.remindLastWeek()).isEqualTo(1);
+		assertThat(notificationsOf(deniz)).isEmpty();
+		assertThat(notificationsOf(kaan)).hasSize(1);
+
+		// The program ended last Friday: no one is asked about this week.
+		program.setEndDate(LocalDate.parse("2026-11-20"));
+		programRepository.saveAndFlush(program);
+		assertThat(reminders.remindThisWeek()).isZero();
 	}
 
 	@Test
