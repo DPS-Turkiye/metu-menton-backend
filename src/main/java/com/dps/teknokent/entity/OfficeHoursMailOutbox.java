@@ -3,8 +3,12 @@ package com.dps.teknokent.entity;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.dps.teknokent.domain.NotificationCategory;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import lombok.Getter;
@@ -30,6 +34,14 @@ public class OfficeHoursMailOutbox {
 
 	@Column(nullable = false, columnDefinition = "TEXT")
 	private String body;
+
+	/** For a mail that can be turned off: whose preferences decide it, and which kind it is. Null otherwise. */
+	@Column(name = "recipient_id")
+	private UUID recipientId;
+
+	@Enumerated(EnumType.STRING)
+	@Column(length = 32)
+	private NotificationCategory category;
 
 	@Column(nullable = false)
 	private int attempts;

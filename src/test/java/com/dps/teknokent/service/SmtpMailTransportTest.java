@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.util.Map;
@@ -21,11 +22,13 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 
 import com.dps.teknokent.config.SmtpProperties;
+import com.dps.teknokent.domain.OutgoingMail;
 import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetupTest;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
+import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 
 /** Against GreenMail, an in-memory SMTP server. It speaks plain SMTP only: it has no STARTTLS to offer. */
@@ -51,8 +54,8 @@ class SmtpMailTransportTest {
 
 	@Test
 	void sendsAPlainTextMailWithTurkishLetters() throws MessagingException, IOException {
-		boolean sent = transport("off", "", "").send(FROM, " " + STUDENT + " ", "Görüşme onaylandı",
-				"Merhaba Çağrı, görüşmeniz onaylandı.");
+		boolean sent = transport("off", "", "").send(OutgoingMail.plain(FROM, " " + STUDENT + " ", "Görüşme onaylandı",
+				"Merhaba Çağrı, görüşmeniz onaylandı."));
 
 		assertThat(sent).isTrue();
 		assertThat(server.getReceivedMessages()).hasSize(1);
@@ -65,13 +68,13 @@ class SmtpMailTransportTest {
 
 	@Test
 	void optionalStartTlsStillSendsToAServerThatCannotEncrypt() {
-		assertThat(transport("optional", "", "").send(FROM, STUDENT, "Konu", "Metin")).isTrue();
+		assertThat(transport("optional", "", "").send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isTrue();
 		assertThat(server.getReceivedMessages()).hasSize(1);
 	}
 
 	@Test
 	void requiredStartTlsSendsNothingToAServerThatCannotEncrypt(CapturedOutput output) {
-		assertThat(transport("required", "", "").send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(transport("required", "", "").send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 
 		assertThat(server.getReceivedMessages()).isEmpty();
 		assertThat(output).contains("could not be sent over SMTP").doesNotContain(STUDENT);
@@ -79,7 +82,7 @@ class SmtpMailTransportTest {
 
 	@Test
 	void requiredStartTlsIsWhatAnEmptySettingMeans() {
-		assertThat(transport("", "", "").send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(transport("", "", "").send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 		assertThat(server.getReceivedMessages()).isEmpty();
 	}
 
@@ -88,8 +91,10 @@ class SmtpMailTransportTest {
 	void logsInWithTheConfiguredAccount(CapturedOutput output) {
 		server.setUser("relay@example.test", "menton-relay", "relay-secret-1");
 
-		assertThat(transport("off", "menton-relay", "relay-secret-1").send(FROM, STUDENT, "Konu", "Metin")).isTrue();
-		assertThat(transport("off", "menton-relay", "wrong-secret-2").send(FROM, STUDENT, "Konu", "Metin"))
+		assertThat(transport("off", "menton-relay", "relay-secret-1")
+				.send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isTrue();
+		assertThat(transport("off", "menton-relay", "wrong-secret-2")
+				.send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin")))
 				.isFalse();
 
 		assertThat(server.getReceivedMessages()).hasSize(1);
@@ -101,7 +106,7 @@ class SmtpMailTransportTest {
 		SmtpMailTransport transport = transport("off", "", "");
 		server.stop();
 
-		assertThat(transport.send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(transport.send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 
 		assertThat(output).contains("E-mail to an address at example.test could not be sent over SMTP")
 				.doesNotContain(STUDENT);
@@ -110,10 +115,11 @@ class SmtpMailTransportTest {
 	@Test
 	void takesTheAddressOutOfTheServersRefusal(CapturedOutput output) {
 		JavaMailSender sender = mock(JavaMailSender.class);
+		when(sender.createMimeMessage()).thenReturn(new MimeMessage((Session) null));
 		doThrow(new MailSendException("550 5.1.1 <" + STUDENT + ">:\r\nRecipient address rejected"))
-				.when(sender).send(any(SimpleMailMessage.class));
+				.when(sender).send(any(MimeMessage.class));
 
-		assertThat(new SmtpMailTransport(sender).send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(new SmtpMailTransport(sender).send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 
 		assertThat(output).contains("550 5.1.1 <<address>>: Recipient address rejected").doesNotContain(STUDENT);
 	}
@@ -121,9 +127,10 @@ class SmtpMailTransportTest {
 	@Test
 	void anUnexpectedFailureIsReportedAsNotSentToo() {
 		JavaMailSender sender = mock(JavaMailSender.class);
-		doThrow(new IllegalStateException()).when(sender).send(any(SimpleMailMessage.class));
+		when(sender.createMimeMessage()).thenReturn(new MimeMessage((Session) null));
+		doThrow(new IllegalStateException()).when(sender).send(any(MimeMessage.class));
 
-		assertThat(new SmtpMailTransport(sender).send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(new SmtpMailTransport(sender).send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 	}
 
 	@Test
@@ -145,8 +152,24 @@ class SmtpMailTransportTest {
 	}
 
 	@Test
+	void carriesTheSendersNameTheReplyToAndTheUnsubscribeHeaders() throws MessagingException {
+		OutgoingMail mail = new OutgoingMail(FROM, "hocam", "help@example.test", STUDENT, "Konu", "Metin",
+				Map.of("List-Unsubscribe", "<https://site.example.test/api/email-center/unsubscribe?token=t>",
+						"List-Unsubscribe-Post", "List-Unsubscribe=One-Click"));
+
+		assertThat(transport("off", "", "").send(mail)).isTrue();
+
+		MimeMessage received = server.getReceivedMessages()[0];
+		assertThat(received.getFrom()[0]).hasToString("hocam <" + FROM + ">");
+		assertThat(received.getReplyTo()[0]).hasToString("help@example.test");
+		assertThat(received.getHeader("List-Unsubscribe", null))
+				.isEqualTo("<https://site.example.test/api/email-center/unsubscribe?token=t>");
+		assertThat(received.getHeader("List-Unsubscribe-Post", null)).isEqualTo("List-Unsubscribe=One-Click");
+	}
+
+	@Test
 	void aLineBreakInTheSubjectCannotStartAHeaderOfItsOwn() throws MessagingException {
-		transport("off", "", "").send(FROM, STUDENT, "Görüşme\r\nBcc: other@example.test", "Metin");
+		transport("off", "", "").send(OutgoingMail.plain(FROM, STUDENT, "Görüşme\r\nBcc: other@example.test", "Metin"));
 
 		MimeMessage received = server.getReceivedMessages()[0];
 		assertThat(received.getSubject()).isEqualTo("Görüşme Bcc: other@example.test");
@@ -212,7 +235,7 @@ class SmtpMailTransportTest {
 			SmtpMailTransport transport = new SmtpMailTransport(new SmtpProperties("127.0.0.1",
 					String.valueOf(tlsServer.getSmtps().getPort()), "", "", "implicit", ""));
 
-			assertThat(transport.send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+			assertThat(transport.send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 
 			assertThat(tlsServer.getReceivedMessages()).isEmpty();
 			assertThat(output).contains("could not be sent over SMTP").doesNotContain(STUDENT);
@@ -226,7 +249,7 @@ class SmtpMailTransportTest {
 		SmtpMailTransport transport = new SmtpMailTransport(new SmtpProperties("127.0.0.1",
 				String.valueOf(server.getSmtp().getPort()), "", "", "implicit", ""));
 
-		assertThat(transport.send(FROM, STUDENT, "Konu", "Metin")).isFalse();
+		assertThat(transport.send(OutgoingMail.plain(FROM, STUDENT, "Konu", "Metin"))).isFalse();
 		assertThat(server.getReceivedMessages()).isEmpty();
 	}
 

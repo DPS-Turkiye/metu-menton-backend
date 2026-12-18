@@ -1,5 +1,6 @@
 package com.dps.teknokent.service;
 
+import com.dps.teknokent.domain.OutgoingMail;
 import com.dps.teknokent.util.EmailDomains;
 
 import lombok.extern.slf4j.Slf4j;
@@ -9,9 +10,9 @@ import lombok.extern.slf4j.Slf4j;
 public class LogMailTransport implements MailTransport {
 
 	@Override
-	public boolean send(String from, String to, String subject, String body) {
-		log.info("E-mail not sent (APP_MAIL_TRANSPORT=log): \"{}\" to an address at {}", subject,
-				EmailDomains.domainOf(to));
+	public boolean send(OutgoingMail mail) {
+		log.info("E-mail not sent (APP_MAIL_TRANSPORT=log): \"{}\" to an address at {}", mail.subject(),
+				EmailDomains.domainOf(mail.to()));
 		return true;
 	}
 

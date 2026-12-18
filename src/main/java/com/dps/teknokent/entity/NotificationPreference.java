@@ -44,6 +44,10 @@ public class NotificationPreference {
 	@Column(name = "startup_activity", nullable = false)
 	private boolean startupActivity = true;
 
+	/** Every e-mail that can be turned off; the unsubscribe link in such a mail turns this off. */
+	@Column(nullable = false)
+	private boolean emails = true;
+
 	@UpdateTimestamp
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
@@ -54,7 +58,8 @@ public class NotificationPreference {
 		return preference;
 	}
 
-	// GENERAL covers account and request decisions, and BADGE badge decisions; neither is ever muted.
+	// GENERAL covers account and request decisions, and BADGE badge decisions; neither is ever muted in the app. An
+	// optional e-mail of either kind still follows the e-mail switch (allowsEmail).
 	public boolean allows(NotificationCategory category) {
 		return switch (category) {
 		case GENERAL -> true;
@@ -66,5 +71,10 @@ public class NotificationPreference {
 		case STARTUP_ACTIVITY -> startupActivity;
 		case BADGE -> true;
 		};
+	}
+
+	/** An e-mail that can be turned off needs both the e-mail switch and its own kind's switch. */
+	public boolean allowsEmail(NotificationCategory category) {
+		return emails && allows(category);
 	}
 }

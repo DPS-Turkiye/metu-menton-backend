@@ -283,8 +283,9 @@ public class CoordinatorPeerHandMatchService {
 		String withNote = note == null ? body : body + " " + Texts.get(reader, "notification.peerHandMatch.note", note);
 		notifications.create(reader, NotificationCategory.MEETING_CHANGE, title,
 				TextUtils.clip(withNote, NOTIFICATION_BODY_MAX), PeerMeetingProposalService.APPOINTMENTS);
-		mail.sendAfterCommit(reader.getEmail(), title, Texts.get(reader, "mail.peerHandMatch.body",
-				reader.getFullName(), withNote, mail.link(PeerMeetingProposalService.APPOINTMENTS)));
+		mail.sendOptionalAfterCommit(reader, NotificationCategory.MEETING_CHANGE, title,
+				Texts.get(reader, "mail.peerHandMatch.body",
+						reader.getFullName(), withNote, mail.link(PeerMeetingProposalService.APPOINTMENTS)));
 	}
 
 	/**

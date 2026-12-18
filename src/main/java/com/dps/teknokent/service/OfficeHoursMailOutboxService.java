@@ -11,7 +11,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.UserAccountStatus;
+import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.OfficeHoursMailOutbox;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.OfficeHoursMailOutboxRepository;
 
 import lombok.extern.slf4j.Slf4j;
@@ -36,19 +40,21 @@ public class OfficeHoursMailOutboxService {
 
 	private final OfficeHoursMailOutboxRepository outboxRepository;
 	private final MailService mailService;
+	private final AppUserRepository appUserRepository;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
 
 	@Autowired
 	public OfficeHoursMailOutboxService(OfficeHoursMailOutboxRepository outboxRepository, MailService mailService,
-			ApplicationEventPublisher events) {
-		this(outboxRepository, mailService, events, Clock.systemUTC());
+			AppUserRepository appUserRepository, ApplicationEventPublisher events) {
+		this(outboxRepository, mailService, appUserRepository, events, Clock.systemUTC());
 	}
 
 	OfficeHoursMailOutboxService(OfficeHoursMailOutboxRepository outboxRepository, MailService mailService,
-			ApplicationEventPublisher events, Clock clock) {
+			AppUserRepository appUserRepository, ApplicationEventPublisher events, Clock clock) {
 		this.outboxRepository = outboxRepository;
 		this.mailService = mailService;
+		this.appUserRepository = appUserRepository;
 		this.events = events;
 		this.clock = clock;
 	}
@@ -61,12 +67,31 @@ public class OfficeHoursMailOutboxService {
 		if (!mailService.reaches(to)) {
 			return null;
 		}
+		return save(to, subject, body, null, null);
+	}
+
+	/**
+	 * Queues a mail that can be turned off, for an account; null and nothing queued when the person does not want it.
+	 * Their preferences are asked again when it is sent, and it then carries their unsubscribe link.
+	 */
+	public @Nullable UUID enqueueOptional(AppUser recipient, NotificationCategory category, String subject,
+			String body) {
+		if (!mailService.reaches(recipient.getEmail()) || !mailService.wanted(recipient, category)) {
+			return null;
+		}
+		return save(recipient.getEmail(), subject, body, recipient.getId(), category);
+	}
+
+	private UUID save(String to, String subject, String body, @Nullable UUID recipientId,
+			@Nullable NotificationCategory category) {
 		Instant now = clock.instant();
 		OfficeHoursMailOutbox mail = new OfficeHoursMailOutbox();
 		mail.setId(UUID.randomUUID());
 		mail.setToAddress(to);
 		mail.setSubject(subject);
 		mail.setBody(body);
+		mail.setRecipientId(recipientId);
+		mail.setCategory(category);
 		mail.setNextAttemptAt(now);
 		mail.setCreatedAt(now);
 		outboxRepository.save(mail);
@@ -90,7 +115,7 @@ public class OfficeHoursMailOutboxService {
 				continue;
 			}
 			int attempt = mail.getAttempts() + 1;
-			if (mailService.sendNow(mail.getToAddress(), mail.getSubject(), mail.getBody())) {
+			if (deliver(mail)) {
 				outboxRepository.remove(mail.getId());
 				sent++;
 				continue;
@@ -105,5 +130,19 @@ public class OfficeHoursMailOutboxService {
 			outboxRepository.retryAt(mail.getId(), now.plus(BACKOFF.get(attempt - 1)));
 		}
 		return sent;
+	}
+
+	/**
+	 * Sends one queued mail; true when it went or no longer should. A mail that can be turned off goes to the account's
+	 * current address and only if the person still wants it; an account gone since it was queued gets nothing.
+	 */
+	private boolean deliver(OfficeHoursMailOutbox mail) {
+		if (mail.getRecipientId() == null || mail.getCategory() == null) {
+			return mailService.sendNow(mail.getToAddress(), mail.getSubject(), mail.getBody());
+		}
+		AppUser recipient = appUserRepository.findById(mail.getRecipientId())
+				.filter(account -> account.getStatus() != UserAccountStatus.DELETED).orElse(null);
+		return recipient == null
+				|| mailService.sendOptionalNow(recipient, mail.getCategory(), mail.getSubject(), mail.getBody());
 	}
 }

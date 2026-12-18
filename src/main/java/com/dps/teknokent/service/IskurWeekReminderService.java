@@ -156,7 +156,9 @@ public class IskurWeekReminderService {
 			return;
 		}
 		try {
-			mailService.sendAfterCommit(recipient.getEmail(), Texts.get(recipient, key + ".subject"),
+			// A reminder, not an account mail: it follows the e-mail switch and carries the unsubscribe link.
+			mailService.sendOptionalAfterCommit(recipient, NotificationCategory.GENERAL,
+					Texts.get(recipient, key + ".subject"),
 					Texts.get(recipient, key + ".body", detail, mailService.link(href)));
 		} catch (RuntimeException failure) {
 			log.warn("İŞKUR weekly-log mail for user {} could not be prepared", recipient.getId(), failure);

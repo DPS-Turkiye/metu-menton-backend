@@ -243,8 +243,9 @@ public class MentorshipRequestService {
 		String body = Texts.get(mentor, "notification.newRequest.body", requester.getFullName(),
 				savedRequest.getSupportArea());
 		notificationService.create(mentor, title, body, "/mentor-dashboard");
-		mailService.sendAfterCommit(
-				mentor.getEmail(),
+		mailService.sendOptionalAfterCommit(
+				mentor,
+				NotificationCategory.GENERAL,
 				title,
 				Texts.get(mentor, "mail.newRequest.body", mentor.getFullName(), body,
 						mailService.link("/mentor-dashboard")));

@@ -179,6 +179,11 @@ app:
     access-key-id: ${AWS_ACCESS_KEY_ID:}
     secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
     from: ${MAIL_FROM:}
+    # The display name in front of MAIL_FROM, and where replies go (empty: back to MAIL_FROM).
+    from-name: ${MAIL_FROM_NAME:hocam}
+    reply-to: ${MAIL_REPLY_TO:}
+    # Signs the unsubscribe link in mail; the realtime secret when unset. Changing it breaks the links in old mail.
+    unsubscribe-secret: ${MAIL_UNSUBSCRIBE_SECRET:${app.realtime.token-secret:}}
     # Test accounts' domains: their addresses do not exist, so a mail to them would only bounce.
     skip-domains: ${MAIL_SKIP_DOMAINS:hocam-test.metu.edu.tr}
     public-url: ${APP_PUBLIC_URL:https://menton.com.tr}

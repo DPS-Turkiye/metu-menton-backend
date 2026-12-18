@@ -24,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.dps.teknokent.domain.AppLanguage;
+import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.OfficeHoursCourse;
@@ -284,11 +285,17 @@ class OfficeHoursMailServiceTest {
 
 	@Test
 	void aMentonRequestReachesTheAccountsAddressInItsLanguageNamingNoCourseAndLinkingToMenton() {
-		mentonRequest();
+		AppUser account = mentonRequest();
 
 		service.requestChanged(request, Event.NEW_REQUEST, null);
 
-		String[] mail = sentTo("ali.kaya@metu.edu.tr");
+		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+		// A Menton account's mail follows its preferences; a new request is no meeting change yet.
+		verify(outbox).enqueueOptional(eq(account), eq(NotificationCategory.GENERAL), subject.capture(),
+				body.capture());
+		verify(outbox, never()).enqueue(any(), any(), any());
+		String[] mail = { subject.getValue(), body.getValue() };
 		assertThat(mail[0]).isEqualTo("Yeni ofis saati talebi · Ayşe Yılmaz");
 		assertThat(mail[1]).startsWith("Merhaba Ali Kaya,\n\nAyşe Yılmaz sizden ofis saati istedi.")
 				.contains("https://menton.com.tr/academician/appointments")
@@ -306,13 +313,34 @@ class OfficeHoursMailServiceTest {
 	}
 
 	@Test
+	void aMentonStepAfterTheRequestFollowsTheMeetingChangesSwitch() {
+		AppUser account = mentonRequest();
+
+		service.requestChanged(request, Event.WITHDRAWN, null);
+
+		verify(outbox).enqueueOptional(eq(account), eq(NotificationCategory.MEETING_CHANGE), any(), any());
+	}
+
+	@Test
 	void aMentonMeetingIsRemindedWithoutACourseRatherThanFailingTheRun() {
-		mentonRequest();
+		AppUser account = mentonRequest();
 		OfficeHoursMeeting meeting = meeting();
-		when(mailService.sendNow(eq("ali.kaya@metu.edu.tr"), any(), any())).thenReturn(true);
+		when(mailService.wanted(account, NotificationCategory.MEETING_REMINDER)).thenReturn(true);
+		when(mailService.sendOptionalNow(eq(account), eq(NotificationCategory.MEETING_REMINDER), any(), any()))
+				.thenReturn(true);
 
 		assertThat(service.meetingSoon(meeting, Side.INSTRUCTOR)).isEqualTo(Delivery.SENT);
 		// The student's account has no Menton link in this test and Moodle shared no address: nothing to send.
 		assertThat(service.meetingSoon(meeting, Side.STUDENT)).isEqualTo(Delivery.NOTHING_TO_SEND);
+	}
+
+	@Test
+	void aMentonAccountThatTurnedRemindersOffHasNothingToSend() {
+		AppUser account = mentonRequest();
+		when(mailService.wanted(account, NotificationCategory.MEETING_REMINDER)).thenReturn(false);
+
+		assertThat(service.meetingSoon(meeting(), Side.INSTRUCTOR)).isEqualTo(Delivery.NOTHING_TO_SEND);
+		verify(mailService, never()).sendOptionalNow(any(), any(), any(), any());
+		verify(mailService, never()).sendNow(any(), any(), any());
 	}
 }

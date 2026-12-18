@@ -29,8 +29,7 @@ import com.dps.teknokent.entity.AppUser;
 class MessageMailServiceTest {
 
 	private final MailService mailService = mock(MailService.class);
-	private final NotificationPreferenceService preferenceService = mock(NotificationPreferenceService.class);
-	private final MessageMailService service = new MessageMailService(mailService, preferenceService);
+	private final MessageMailService service = new MessageMailService(mailService);
 
 	private AppUser recipient;
 
@@ -44,7 +43,6 @@ class MessageMailServiceTest {
 		recipient.setPreferredLanguage(AppLanguage.TR);
 		when(mailService.isConfigured()).thenReturn(true);
 		when(mailService.link(anyString())).thenAnswer(call -> "https://hocam.example.invalid" + call.getArgument(0));
-		when(preferenceService.allows(recipient.getId(), NotificationCategory.MESSAGE)).thenReturn(true);
 	}
 
 	@Test
@@ -53,7 +51,8 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				body.capture());
 		assertThat(subject.getValue()).contains("Elif Şahin");
 		assertThat(body.getValue())
 				.contains("Merhaba Deniz Kaya")
@@ -69,8 +68,9 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
-		assertThat(subject.getValue()).isEqualTo("Hocam: Mert Aydın sent you a new message");
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				body.capture());
+		assertThat(subject.getValue()).isEqualTo("hocam: Mert Aydın sent you a new message");
 		assertThat(body.getValue())
 				.contains("Hello Deniz Kaya")
 				.contains("Mert Aydın sent you a new message")
@@ -82,7 +82,8 @@ class MessageMailServiceTest {
 		service.sendNewMessage(recipient, "\r\n\t\u0000", "/student/messages");
 
 		ArgumentCaptor<String> trSubject = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), trSubject.capture(), anyString());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE),
+				trSubject.capture(), anyString());
 		assertThat(trSubject.getValue()).contains("Bir kullanıcı");
 
 		recipient.setPreferredLanguage(AppLanguage.EN);
@@ -90,7 +91,8 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> enSubject = ArgumentCaptor.forClass(String.class);
 		verify(mailService, times(2))
-				.sendAfterCommit(eq("deniz@example.invalid"), enSubject.capture(), anyString());
+				.sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), enSubject.capture(),
+						anyString());
 		assertThat(enSubject.getValue()).contains("Someone");
 	}
 
@@ -102,7 +104,8 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				body.capture());
 		assertThat(subject.getValue()).doesNotContain("\r", "\n", "\u0007");
 		assertThat(subject.getValue()).contains("Elif Bcc: gizli alıcı");
 		assertThat(body.getValue())
@@ -122,7 +125,8 @@ class MessageMailServiceTest {
 				+ popIsolate + rightToLeftMark, "/student/messages");
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				anyString());
 		assertThat(subject.getValue())
 				.contains("Elif Şahin")
 				.doesNotContain(rightToLeftOverride, zeroWidthSpace, isolate, popIsolate, rightToLeftMark);
@@ -136,7 +140,8 @@ class MessageMailServiceTest {
 		service.sendNewMessage(recipient, name, "/student/messages");
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				anyString());
 		assertThat(subject.getValue()).contains("Elif Şahin Öz Kaya Tan");
 	}
 
@@ -148,7 +153,8 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+				body.capture());
 		String clippedSender = "E".repeat(MessageMailService.MAX_NAME_LENGTH - 1) + "…";
 		assertThat(subject.getValue()).contains(clippedSender).doesNotContain(clippedSender + "E");
 		assertThat(body.getValue())
@@ -184,7 +190,8 @@ class MessageMailServiceTest {
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
 		verify(mailService, times(phishing.length))
-				.sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), body.capture());
+				.sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+						body.capture());
 		assertThat(subject.getAllValues()).allSatisfy(value -> assertThat(value)
 				.contains("Bir kullanıcı")
 				.doesNotContainIgnoringCase("evil"));
@@ -201,7 +208,8 @@ class MessageMailServiceTest {
 
 		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
 		verify(mailService, times(names.length))
-				.sendAfterCommit(eq("deniz@example.invalid"), subject.capture(), anyString());
+				.sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), subject.capture(),
+						anyString());
 		assertThat(subject.getAllValues()).zipSatisfy(List.of(names),
 				(value, name) -> assertThat(value).contains(name));
 	}
@@ -211,20 +219,20 @@ class MessageMailServiceTest {
 		service.sendNewMessage(recipient, "Elif Şahin", "//evil.example/phish");
 
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailService).sendAfterCommit(eq("deniz@example.invalid"), anyString(), body.capture());
+		verify(mailService).sendOptionalAfterCommit(eq(recipient), eq(NotificationCategory.MESSAGE), anyString(),
+				body.capture());
 		assertThat(body.getValue())
 				.contains("https://hocam.example.invalid/")
 				.doesNotContain("evil.example");
 	}
 
 	@Test
-	void skipsWhenMailIsNotConfiguredWithoutReadingPreferences() {
+	void skipsWhenMailIsNotConfigured() {
 		when(mailService.isConfigured()).thenReturn(false);
 
 		service.sendNewMessage(recipient, "Elif Şahin", "/student/messages");
 
-		verify(preferenceService, never()).allows(any(), any());
-		verify(mailService, never()).sendAfterCommit(anyString(), anyString(), anyString());
+		verify(mailService, never()).sendOptionalAfterCommit(any(), any(), anyString(), anyString());
 	}
 
 	@Test
@@ -235,31 +243,13 @@ class MessageMailServiceTest {
 			service.sendNewMessage(recipient, "Elif Şahin", "/student/messages");
 		}
 
-		verify(mailService, never()).sendAfterCommit(anyString(), anyString(), anyString());
-	}
-
-	@Test
-	void skipsWhenUserMutedMessageNotifications() {
-		when(preferenceService.allows(recipient.getId(), NotificationCategory.MESSAGE)).thenReturn(false);
-
-		service.sendNewMessage(recipient, "Elif Şahin", "/student/messages");
-
-		verify(mailService, never()).sendAfterCommit(anyString(), anyString(), anyString());
-	}
-
-	@Test
-	void swallowsPreferenceErrorsSoMessageSaveNeverRollsBack() {
-		when(preferenceService.allows(recipient.getId(), NotificationCategory.MESSAGE))
-				.thenThrow(new IllegalStateException("prefs unavailable"));
-
-		assertThatCode(() -> service.sendNewMessage(recipient, "Elif Şahin", "/student/messages"))
-				.doesNotThrowAnyException();
+		verify(mailService, never()).sendOptionalAfterCommit(any(), any(), anyString(), anyString());
 	}
 
 	@Test
 	void swallowsMailErrorsSoMessageSaveNeverRollsBack() {
 		doThrow(new IllegalStateException("mail down"))
-				.when(mailService).sendAfterCommit(anyString(), anyString(), anyString());
+				.when(mailService).sendOptionalAfterCommit(any(), any(), anyString(), anyString());
 
 		assertThatCode(() -> service.sendNewMessage(recipient, "Elif Şahin", "/student/messages"))
 				.doesNotThrowAnyException();

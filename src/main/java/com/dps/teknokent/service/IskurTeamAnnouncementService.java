@@ -138,7 +138,8 @@ public class IskurTeamAnnouncementService {
 				: Texts.get(intern, "notification." + key + ".bodyWithLeader", teamName, leaderName);
 		notifications.create(intern, NotificationCategory.GENERAL,
 				Texts.get(intern, "notification." + key + ".title"), text, TEAM_PAGE);
-		return outbox.enqueue(intern.getEmail(), Texts.get(intern, "mail." + key + ".subject", teamName),
+		return outbox.enqueueOptional(intern, NotificationCategory.GENERAL,
+				Texts.get(intern, "mail." + key + ".subject", teamName),
 				Texts.get(intern, "mail.iskurTeam.body", intern.getFullName(), text, mailService.link(TEAM_PAGE)));
 	}
 

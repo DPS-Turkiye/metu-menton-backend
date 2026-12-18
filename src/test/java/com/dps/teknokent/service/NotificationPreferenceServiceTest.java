@@ -53,7 +53,7 @@ class NotificationPreferenceServiceTest {
 		ArgumentCaptor<NotificationPreference> saved = ArgumentCaptor.forClass(NotificationPreference.class);
 
 		var preferences = notificationPreferenceService.update(USER_ID,
-				new UpdateNotificationPreferencesRequest(false, true, false, true, true, false));
+				new UpdateNotificationPreferencesRequest(false, true, false, true, true, false, null));
 
 		verify(notificationPreferenceRepository).save(saved.capture());
 		assertThat(saved.getValue().getUserId()).isEqualTo(USER_ID);
@@ -73,5 +73,48 @@ class NotificationPreferenceServiceTest {
 		assertThat(notificationPreferenceService.allows(USER_ID, NotificationCategory.TASK_DEADLINE)).isFalse();
 		assertThat(notificationPreferenceService.allows(USER_ID, NotificationCategory.MEETING_REMINDER)).isTrue();
 		assertThat(notificationPreferenceService.allows(USER_ID, NotificationCategory.GENERAL)).isTrue();
+	}
+
+	@Test
+	void theUnsubscribeLinkTurnsOffEveryOptionalMailButNothingElse() {
+		when(notificationPreferenceRepository.findById(USER_ID)).thenReturn(Optional.empty());
+		ArgumentCaptor<NotificationPreference> saved = ArgumentCaptor.forClass(NotificationPreference.class);
+
+		notificationPreferenceService.turnOffEmails(USER_ID);
+
+		verify(notificationPreferenceRepository).save(saved.capture());
+		NotificationPreference preference = saved.getValue();
+		assertThat(preference.isEmails()).isFalse();
+		assertThat(preference.isMessages()).isTrue();
+		assertThat(preference.allows(NotificationCategory.MESSAGE)).isTrue();
+		assertThat(preference.allowsEmail(NotificationCategory.MESSAGE)).isFalse();
+		assertThat(preference.allowsEmail(NotificationCategory.GENERAL)).isFalse();
+	}
+
+	@Test
+	void anEmailNeedsBothTheEmailSwitchAndItsKindsSwitch() {
+		NotificationPreference preference = NotificationPreference.defaultsFor(USER_ID);
+		preference.setMeetingChanges(false);
+		when(notificationPreferenceRepository.findById(USER_ID)).thenReturn(Optional.of(preference));
+
+		assertThat(notificationPreferenceService.allowsEmail(USER_ID, NotificationCategory.MESSAGE)).isTrue();
+		assertThat(notificationPreferenceService.allowsEmail(USER_ID, NotificationCategory.MEETING_CHANGE)).isFalse();
+		assertThat(notificationPreferenceService.allowsEmail(USER_ID, NotificationCategory.GENERAL)).isTrue();
+	}
+
+	@Test
+	void aSaveWithoutTheEmailSwitchKeepsTheStoredOneAndASaveWithItChangesIt() {
+		NotificationPreference preference = NotificationPreference.defaultsFor(USER_ID);
+		preference.setEmails(false);
+		when(notificationPreferenceRepository.findById(USER_ID)).thenReturn(Optional.of(preference));
+		when(notificationPreferenceRepository.save(any(NotificationPreference.class)))
+				.thenAnswer(call -> call.getArgument(0));
+
+		assertThat(notificationPreferenceService.update(USER_ID,
+				new UpdateNotificationPreferencesRequest(true, true, true, true, false, true, null)).emails())
+				.isFalse();
+		assertThat(notificationPreferenceService.update(USER_ID,
+				new UpdateNotificationPreferencesRequest(true, true, true, true, false, true, true)).emails())
+				.isTrue();
 	}
 }

@@ -1,8 +1,9 @@
 package com.dps.teknokent.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.timeout;
@@ -24,6 +25,7 @@ import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.OutgoingMail;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -44,12 +46,14 @@ import com.dps.teknokent.repository.OrganizationRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.service.CoordinatorConversationService;
 import com.dps.teknokent.service.MailTransport;
+import com.dps.teknokent.service.MailUnsubscribeService;
 import com.dps.teknokent.service.MentorshipRequestService;
 import com.dps.teknokent.service.NotificationPreferenceService;
 
 @SpringBootTest(properties = {
 		"app.edition=ODTU",
 		"app.mail.from=hocam@example.invalid",
+		"app.mail.from-name=hocam",
 		"app.mail.public-url=https://hocam.example.invalid"
 })
 class MessageMailIntegrationTest {
@@ -62,6 +66,8 @@ class MessageMailIntegrationTest {
 	private CoordinatorConversationService coordinatorConversationService;
 	@Autowired
 	private NotificationPreferenceService preferenceService;
+	@Autowired
+	private MailUnsubscribeService unsubscribeService;
 	@Autowired
 	private AppUserRepository userRepository;
 	@Autowired
@@ -86,7 +92,7 @@ class MessageMailIntegrationTest {
 	void setUp() {
 		reset(mailTransport);
 		when(mailTransport.readyWith(FROM)).thenReturn(true);
-		when(mailTransport.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+		when(mailTransport.send(any(OutgoingMail.class))).thenReturn(true);
 
 		coordinator = saveUser("Sena Koray", UserRole.COORDINATOR, null);
 		mentor = saveUser("Leyla Aksoy", UserRole.MENTOR, null);
@@ -114,12 +120,9 @@ class MessageMailIntegrationTest {
 		mentorshipRequestService.reply(request.getId(),
 				new ReplyToMentorshipRequest(student.getId(), "İkinci okunmamış mesaj"));
 
-		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
-		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(mentor.getEmail()), subject.capture(),
-				body.capture());
-		assertThat(subject.getValue()).contains("Deniz Ak");
-		assertThat(body.getValue())
+		OutgoingMail subjectMail = lastMailTo(mentor.getEmail(), 1);
+		assertThat(subjectMail.subject()).contains("Deniz Ak");
+		assertThat(subjectMail.body())
 				.contains("Deniz Ak")
 				.contains("https://hocam.example.invalid/student/peer-mentoring?as=MENTOR")
 				.doesNotContain(secretBody);
@@ -128,18 +131,15 @@ class MessageMailIntegrationTest {
 		mentorshipRequestService.markRead(request.getId(), mentor.getId());
 		mentorshipRequestService.reply(request.getId(), new ReplyToMentorshipRequest(student.getId(), "Üçüncü mesaj"));
 
-		verify(mailTransport, timeout(2000).times(2)).send(eq(FROM), eq(mentor.getEmail()), anyString(), anyString());
+		verify(mailTransport, timeout(2000).times(2)).send(mailTo(mentor.getEmail()));
 
 		// Mentor replying mails the student with the mentor's name and peer tab link.
 		mentorshipRequestService.postMentorMessage(request.getId(),
 				new PostMentorMessageRequest(mentor.getId(), "Özel mentor notu"));
 
-		ArgumentCaptor<String> menteeSubject = ArgumentCaptor.forClass(String.class);
-		ArgumentCaptor<String> menteeBody = ArgumentCaptor.forClass(String.class);
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(student.getEmail()), menteeSubject.capture(),
-				menteeBody.capture());
-		assertThat(menteeSubject.getValue()).contains("Leyla Aksoy");
-		assertThat(menteeBody.getValue())
+		OutgoingMail menteeSubjectMail = lastMailTo(student.getEmail(), 1);
+		assertThat(menteeSubjectMail.subject()).contains("Leyla Aksoy");
+		assertThat(menteeSubjectMail.body())
 				.contains("Leyla Aksoy")
 				.contains("https://hocam.example.invalid/student/peer-mentoring?tab=mine")
 				.doesNotContain("Özel mentor notu");
@@ -149,18 +149,18 @@ class MessageMailIntegrationTest {
 	void respectsMessageNotificationPreferenceAndDisabledTransport() {
 		MentorshipRequest request = savePeerRequest();
 		preferenceService.update(mentor.getId(),
-				new UpdateNotificationPreferencesRequest(false, true, true, true, false, true));
+				new UpdateNotificationPreferencesRequest(false, true, true, true, false, true, null));
 
 		mentorshipRequestService.reply(request.getId(), new ReplyToMentorshipRequest(student.getId(), "Merhaba"));
 
-		verify(mailTransport, never()).send(eq(FROM), eq(mentor.getEmail()), anyString(), anyString());
+		verify(mailTransport, never()).send(mailTo(mentor.getEmail()));
 
 		// Turning transport off prevents sending even when preferences allow messages.
 		when(mailTransport.readyWith(FROM)).thenReturn(false);
 		mentorshipRequestService.postMentorMessage(request.getId(),
 				new PostMentorMessageRequest(mentor.getId(), "Merhaba"));
 
-		verify(mailTransport, never()).send(eq(FROM), eq(student.getEmail()), anyString(), anyString());
+		verify(mailTransport, never()).send(mailTo(student.getEmail()));
 	}
 
 	@Test
@@ -177,12 +177,9 @@ class MessageMailIntegrationTest {
 		coordinatorConversationService.send(coordinator.getId(), conversation.getId(),
 				new SendCoordinatorMessageRequest(null, "Aynı grupta ikinci mesaj"));
 
-		ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
-		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(mentor.getEmail()), subject.capture(),
-				body.capture());
-		assertThat(subject.getValue()).contains("Sena Koray");
-		assertThat(body.getValue())
+		OutgoingMail subjectMail = lastMailTo(mentor.getEmail(), 1);
+		assertThat(subjectMail.subject()).contains("Sena Koray");
+		assertThat(subjectMail.body())
 				.contains("Sena Koray")
 				.contains("https://hocam.example.invalid/mentor-dashboard/messages?conversation="
 						+ conversation.getId())
@@ -206,24 +203,59 @@ class MessageMailIntegrationTest {
 		coordinatorConversationService.send(coordinator.getId(), conversation.getId(),
 				new SendCoordinatorMessageRequest(null, "Takıma gizli not"));
 
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(student.getEmail()), anyString(), anyString());
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(approvedTeammate.getEmail()), anyString(),
-				anyString());
-		verify(mailTransport, never()).send(eq(FROM), eq(pendingTeammate.getEmail()), anyString(), anyString());
-		verify(mailTransport, never()).send(eq(FROM), eq(coordinator.getEmail()), anyString(), anyString());
+		verify(mailTransport, timeout(2000).times(1)).send(mailTo(student.getEmail()));
+		verify(mailTransport, timeout(2000).times(1)).send(mailTo(approvedTeammate.getEmail()));
+		verify(mailTransport, never()).send(mailTo(pendingTeammate.getEmail()));
+		verify(mailTransport, never()).send(mailTo(coordinator.getEmail()));
 	}
 
 	@Test
 	void mailTransportFailureNeverRollsBackSavedMessage() {
 		MentorshipRequest request = savePeerRequest();
-		when(mailTransport.send(anyString(), anyString(), anyString(), anyString()))
+		when(mailTransport.send(any(OutgoingMail.class)))
 				.thenThrow(new IllegalStateException("SES outage"));
 
 		var response = mentorshipRequestService.reply(request.getId(),
 				new ReplyToMentorshipRequest(student.getId(), "Mesaj kaydedilmeli"));
 
 		assertThat(response.messages()).hasSize(1);
-		verify(mailTransport, timeout(2000).times(1)).send(eq(FROM), eq(mentor.getEmail()), anyString(), anyString());
+		verify(mailTransport, timeout(2000).times(1)).send(mailTo(mentor.getEmail()));
+	}
+
+	@Test
+	void everyMessageMailCarriesAOneClickUnsubscribeThatStopsTheNextOne() {
+		MentorshipRequest request = savePeerRequest();
+
+		mentorshipRequestService.reply(request.getId(), new ReplyToMentorshipRequest(student.getId(), "Merhaba"));
+
+		OutgoingMail first = lastMailTo(mentor.getEmail(), 1);
+		assertThat(first.fromName()).isEqualTo("hocam");
+		assertThat(first.headers()).containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+		String header = first.headers().get("List-Unsubscribe");
+		assertThat(header).startsWith("<https://hocam.example.invalid/api/email-center/unsubscribe?token=");
+		String token = header.substring(header.indexOf("token=") + "token=".length(), header.length() - 1);
+		assertThat(first.body()).contains("https://hocam.example.invalid/unsubscribe?token=" + token);
+
+		unsubscribeService.unsubscribe(token);
+		mentorshipRequestService.markRead(request.getId(), mentor.getId());
+		mentorshipRequestService.reply(request.getId(), new ReplyToMentorshipRequest(student.getId(), "Tekrar"));
+
+		verify(mailTransport, timeout(500).times(1)).send(mailTo(mentor.getEmail()));
+		assertThat(preferenceService.get(mentor.getId()).emails()).isFalse();
+		assertThat(preferenceService.get(mentor.getId()).messages()).isTrue();
+	}
+
+	/** Waits for this many mails to the address, then answers the last of them. */
+	private OutgoingMail lastMailTo(String address, int count) {
+		verify(mailTransport, timeout(2000).times(count)).send(mailTo(address));
+		ArgumentCaptor<OutgoingMail> sent = ArgumentCaptor.forClass(OutgoingMail.class);
+		verify(mailTransport, atLeastOnce()).send(sent.capture());
+		return sent.getAllValues().stream().filter(mail -> address.equals(mail.to())).reduce((first, last) -> last)
+				.orElseThrow();
+	}
+
+	private static OutgoingMail mailTo(String address) {
+		return argThat(mail -> mail != null && FROM.equals(mail.fromAddress()) && address.equals(mail.to()));
 	}
 
 	private MentorshipRequest savePeerRequest() {

@@ -2,6 +2,7 @@ package com.dps.teknokent.integration;
 
 import static com.dps.teknokent.security.TestSessions.signedInAs;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWeekDecision;
+import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -113,7 +115,8 @@ class IskurWeekTrackingIntegrationTest {
 	void setUp() {
 		doReturn(NOW).when(calendar).now();
 		doReturn(true).when(mailService).reaches(anyString());
-		doNothing().when(mailService).sendAfterCommit(anyString(), anyString(), anyString());
+		doNothing().when(mailService).sendOptionalAfterCommit(any(AppUser.class), any(NotificationCategory.class),
+				anyString(), anyString());
 		coordinator = user("Selin Er", UserRole.COORDINATOR);
 		program = program();
 		coordinatorOf(program, coordinator);
@@ -317,7 +320,8 @@ class IskurWeekTrackingIntegrationTest {
 		assertThat(notificationsOf(deniz)).hasSize(1);
 		assertThat(notificationsOf(can)).isEmpty();
 		assertThat(notificationsOf(ayse)).isEmpty();
-		verify(mailService).sendAfterCommit(eq(kaan.getEmail()), eq("Hocam: haftalık kaydını göndermeyi unutma"),
+		verify(mailService).sendOptionalAfterCommit(to(kaan), eq(NotificationCategory.GENERAL),
+				eq("Hocam: haftalık kaydını göndermeyi unutma"),
 				argThat(body -> body.contains("16.11.2026")
 						&& body.contains("/student/work-log?view=weekly&week=2026-11-16")));
 		// A second run the same day tells no one again.
@@ -352,7 +356,7 @@ class IskurWeekTrackingIntegrationTest {
 		assertThat(notificationsOf(kaan))
 				.allSatisfy(notification -> assertThat(notification.getBody()).contains("Ayşe Yıldız"));
 		// The mail leaves the intern's name out.
-		verify(mailService, times(2)).sendAfterCommit(eq(kaan.getEmail()),
+		verify(mailService, times(2)).sendOptionalAfterCommit(to(kaan), eq(NotificationCategory.GENERAL),
 				eq("Hocam: değerlendirme bekleyen haftalık kayıt"), argThat(body -> !body.contains("Ayşe")));
 		// Zeynep's week has waited a day: no one is nudged about it yet, and nothing twice.
 		assertThat(notificationsOf(coordinator)).isEmpty();
@@ -364,8 +368,12 @@ class IskurWeekTrackingIntegrationTest {
 		assertThat(notificationsOf(coordinator)).singleElement()
 				.satisfies(notification -> assertThat(notification.getHref()).isEqualTo("/coordinator/programs/"
 						+ program.getId() + "/iskur/weeks/" + zeynepsLastWeek.getId() + "?from=reminder"));
-		verify(mailService).sendAfterCommit(eq(coordinator.getEmail()),
+		verify(mailService).sendOptionalAfterCommit(to(coordinator), eq(NotificationCategory.GENERAL),
 				eq("Hocam: değerlendirme bekleyen haftalık kayıt"), anyString());
+	}
+
+	private static AppUser to(AppUser user) {
+		return argThat(recipient -> recipient != null && user.getId().equals(recipient.getId()));
 	}
 
 	private List<Notification> notificationsOf(AppUser user) {

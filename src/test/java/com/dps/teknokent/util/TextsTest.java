@@ -68,7 +68,7 @@ class TextsTest {
 	@Test
 	void inBothPutsTurkishFirst() {
 		assertThat(Texts.inBoth(" / ", "mail.teamCode.subject", "Growth Circuit"))
-				.isEqualTo("menton: Growth Circuit takım kodunuz / menton: your Growth Circuit team code");
+				.isEqualTo("hocam: Growth Circuit takım kodunuz / hocam: your Growth Circuit team code");
 	}
 
 	private static Properties load(AppLanguage language) throws IOException {
