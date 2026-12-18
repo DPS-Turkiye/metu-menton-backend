@@ -459,7 +459,7 @@ class MeetingServiceTest {
 	void logMeetingRefusesARecordedMeetingWhenEveryBotIsBusy() {
 		Instant at = Instant.parse("2026-09-10T10:00:00Z");
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(acceptedRequest()));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of());
 		recordingBotsBusyAt(at);
 
 		assertThatThrownBy(() -> meetingService.logMeeting(requestId, recordedLogRequest(at, null)))
@@ -476,7 +476,7 @@ class MeetingServiceTest {
 				true);
 		existing.setId(UUID.randomUUID());
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(existing));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(existing));
 		when(meetingRepository.saveAndFlush(existing)).thenReturn(existing);
 
 		MeetingResponse response = meetingService.logMeeting(requestId, recordedLogRequest(at, "Yeni not"));
@@ -496,8 +496,8 @@ class MeetingServiceTest {
 		LogMeetingRequest cancel = new LogMeetingRequest(mentorId, at, 45, null, null, null, MeetingStatus.CANCELLED,
 				null, null);
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(booked))
-				.thenReturn(Optional.empty());
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(booked))
+				.thenReturn(List.of());
 
 		assertThatThrownBy(() -> meetingService.logMeeting(requestId, cancel))
 				.isInstanceOf(InvalidRequestException.class);
@@ -542,7 +542,7 @@ class MeetingServiceTest {
 	@Test
 	void logMeetingSavesEntryLinkedToTheRequest() {
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(acceptedRequest()));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of());
 		when(meetingRepository.saveAndFlush(any())).thenAnswer(invocation -> {
 			Meeting meeting = invocation.getArgument(0);
 			meeting.setId(UUID.randomUUID());
@@ -561,7 +561,7 @@ class MeetingServiceTest {
 	@Test
 	void logMeetingPersistsTranscriptRequestAndMeetLink() {
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(acceptedRequest()));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of());
 		when(meetingRepository.saveAndFlush(any())).thenAnswer(invocation -> {
 			Meeting meeting = invocation.getArgument(0);
 			meeting.setId(UUID.randomUUID());
@@ -601,7 +601,7 @@ class MeetingServiceTest {
 				false);
 		existing.setId(UUID.fromString("00000000-0000-0000-0000-000000000501"));
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(existing));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(existing));
 		when(meetingRepository.saveAndFlush(existing)).thenReturn(existing);
 
 		MeetingResponse response = meetingService.logMeeting(
@@ -751,7 +751,7 @@ class MeetingServiceTest {
 		MentorshipRequest peer = acceptedRequest();
 		peer.setSupportArea("CAREER_INTERNSHIP");
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.empty());
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of());
 
 		assertThatThrownBy(() -> meetingService.logMeeting(requestId, new LogMeetingRequest(
 				mentorId, Instant.now().plus(1, ChronoUnit.DAYS), 45, null, null, null, MeetingStatus.SCHEDULED,
@@ -800,7 +800,7 @@ class MeetingServiceTest {
 		meeting.setRecordConsentMentorAt(Instant.now());
 		meeting.setRecordConsentMenteeAt(Instant.now());
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(meeting));
 		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
 
 		// The same time keeps both consents.
@@ -830,7 +830,7 @@ class MeetingServiceTest {
 		meeting.setId(meetingId);
 		when(meetingRepository.findById(meetingId)).thenReturn(Optional.of(meeting));
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(peer));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(meeting));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(meeting));
 		when(meetingRepository.saveAndFlush(meeting)).thenReturn(meeting);
 		UUID admin = admin();
 
@@ -842,7 +842,7 @@ class MeetingServiceTest {
 				.isInstanceOf(ConflictException.class);
 		assertThat(meeting.getMeetLink()).isEqualTo("https://meet.google.com/abc-defg-hij");
 		assertThat(meeting.getScheduledAt()).isEqualTo(at);
-		verify(meetingRepository).findLiveByMentorshipRequestIdForUpdate(requestId);
+		verify(meetingRepository).findAllByMentorshipRequestIdForUpdate(requestId);
 
 		// The same room and notes are not a move.
 		meetingService.update(meetingId, admin,
@@ -889,7 +889,7 @@ class MeetingServiceTest {
 		// Cancelling goes only through PeerCancellationService, which recalls the bot too.
 		Meeting logged = peerSessionWithItsBotInTheRoom();
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(logged.getMentorshipRequest()));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(logged));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(logged));
 		when(meetingRepository.saveAndFlush(logged)).thenReturn(logged);
 
 		meetingService.logMeeting(requestId, new LogMeetingRequest(mentorId, null, null, null, null, null,
@@ -913,6 +913,21 @@ class MeetingServiceTest {
 
 		assertThat(stopped.getRecordingStoppedAt()).isEqualTo(stoppedAt);
 		verify(eventPublisher, never()).publishEvent(any(PeerBotRecall.Recalled.class));
+	}
+
+	@Test
+	void anUpdateLocksTheSessionsRequestBeforeTheSession() {
+		Meeting session = stored(peerSessionWithItsBotInTheRoom());
+		UUID requestId = session.getMentorshipRequest().getId();
+		when(meetingRepository.findMentorshipRequestIdById(session.getId())).thenReturn(Optional.of(requestId));
+		when(meetingRepository.saveAndFlush(session)).thenReturn(session);
+
+		meetingService.update(session.getId(), admin(),
+				new UpdateMeetingRequest("notlar", null, null, null, null, null));
+
+		InOrder order = inOrder(mentorshipRequestRepository, meetingRepository);
+		order.verify(mentorshipRequestRepository).findForUpdate(requestId);
+		order.verify(meetingRepository).findForUpdate(session.getId());
 	}
 
 	@Test
@@ -1127,7 +1142,8 @@ class MeetingServiceTest {
 		when(mentorshipRequestRepository.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 				demoMentorId, demoOrganizationId, MentorshipRequestStatus.ACCEPTED))
 				.thenReturn(Optional.of(accepted));
-		when(meetingRepository.findLiveByMentorshipRequestId(accepted.getId())).thenReturn(Optional.empty());
+		when(meetingRepository.existsByMentorshipRequestIdAndStatusNot(accepted.getId(), MeetingStatus.CANCELLED))
+				.thenReturn(false);
 		when(meetingRepository.save(any(Meeting.class))).thenAnswer(invocation -> {
 			Meeting saved = invocation.getArgument(0);
 			saved.setId(meetingId);
@@ -1635,11 +1651,12 @@ class MeetingServiceTest {
 				.thenReturn(namedOrganization(organizationId, "Teknokent"));
 		when(mentorshipRequestRepository.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 				mentorId, organizationId, MentorshipRequestStatus.ACCEPTED)).thenReturn(Optional.of(alreadyMet));
-		when(meetingRepository.findLiveByMentorshipRequestId(alreadyMet.getId()))
-				.thenReturn(Optional.of(new Meeting()));
+		when(meetingRepository.existsByMentorshipRequestIdAndStatusNot(alreadyMet.getId(), MeetingStatus.CANCELLED))
+				.thenReturn(true);
 		when(mentorshipRequestRepository.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 				mentorId, organizationId, MentorshipRequestStatus.PENDING)).thenReturn(Optional.of(waiting));
-		when(meetingRepository.findLiveByMentorshipRequestId(waiting.getId())).thenReturn(Optional.empty());
+		when(meetingRepository.existsByMentorshipRequestIdAndStatusNot(waiting.getId(), MeetingStatus.CANCELLED))
+				.thenReturn(false);
 		when(mentorshipRequestRepository.saveAndFlush(waiting)).thenReturn(waiting);
 		savingMeetingsAsTheyAre();
 
@@ -1666,7 +1683,8 @@ class MeetingServiceTest {
 				eq(mentorId), eq(organizationId), any())).thenReturn(Optional.empty());
 		when(mentorshipRequestRepository.findFirstByMentorIdAndOrganizationIdAndStatusOrderByCreatedAtDesc(
 				mentorId, organizationId, MentorshipRequestStatus.PENDING)).thenReturn(Optional.of(waiting));
-		when(meetingRepository.findLiveByMentorshipRequestId(waiting.getId())).thenReturn(Optional.of(new Meeting()));
+		when(meetingRepository.existsByMentorshipRequestIdAndStatusNot(waiting.getId(), MeetingStatus.CANCELLED))
+				.thenReturn(true);
 		when(domainLookupService.requireOrganizationMentee(organizationId)).thenReturn(mentee);
 		when(mentorshipRequestRepository.saveAndFlush(any(MentorshipRequest.class)))
 				.thenAnswer(invocation -> invocation.getArgument(0));
@@ -1835,7 +1853,7 @@ class MeetingServiceTest {
 				request, at, 45, "Eski gündem", "Eski not", null, MeetingStatus.SCHEDULED, link, true);
 		existing.setId(UUID.randomUUID());
 		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
-		when(meetingRepository.findLiveByMentorshipRequestId(requestId)).thenReturn(Optional.of(existing));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(existing));
 		when(meetingRepository.saveAndFlush(existing)).thenReturn(existing);
 
 		MeetingResponse response = meetingService.logMeeting(requestId,
@@ -1850,6 +1868,43 @@ class MeetingServiceTest {
 		assertThat(response.meetLink()).isEqualTo(link);
 		assertThat(response.transcribeRequested()).isTrue();
 		verify(documentRequestService).copyFromRequestToMeeting(request, existing);
+	}
+
+	@Test
+	void logMeetingWritesOnTheSessionAheadWhenTheRequestAlsoHasPastOnes() {
+		MentorshipRequest request = acceptedRequest();
+		Meeting past = Meeting.forLoggedEntry(request, Instant.now().minus(7, ChronoUnit.DAYS), 45, null, "Geçen hafta",
+				null, MeetingStatus.SCHEDULED, null, false);
+		Meeting ahead = Meeting.forLoggedEntry(request, Instant.now().plus(2, ChronoUnit.DAYS), 45, null, null, null,
+				MeetingStatus.SCHEDULED, null, false);
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(past, ahead));
+		when(meetingRepository.saveAndFlush(ahead)).thenReturn(ahead);
+
+		meetingService.logMeeting(requestId,
+				new LogMeetingRequest(mentorId, null, null, null, "Bu hafta", null, null, null, null));
+
+		assertThat(ahead.getNotes()).isEqualTo("Bu hafta");
+		assertThat(past.getNotes()).isEqualTo("Geçen hafta");
+	}
+
+	@Test
+	void logMeetingWritesOnTheLatestPastSessionWhenNoneIsAhead() {
+		MentorshipRequest request = acceptedRequest();
+		Meeting first = Meeting.forLoggedEntry(request, Instant.now().minus(14, ChronoUnit.DAYS), 45, null, null, null,
+				MeetingStatus.SCHEDULED, null, false);
+		Meeting latest = Meeting.forLoggedEntry(request, Instant.now().minus(7, ChronoUnit.DAYS), 45, null, null, null,
+				MeetingStatus.SCHEDULED, null, false);
+		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		when(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).thenReturn(List.of(first, latest));
+		when(meetingRepository.saveAndFlush(latest)).thenReturn(latest);
+
+		meetingService.logMeeting(requestId,
+				new LogMeetingRequest(mentorId, null, null, null, "Son görüşme", null, null, null, null));
+
+		assertThat(latest.getNotes()).isEqualTo("Son görüşme");
+		assertThat(first.getNotes()).isNull();
+		verify(meetingRepository, never()).saveAndFlush(first);
 	}
 
 	@Test

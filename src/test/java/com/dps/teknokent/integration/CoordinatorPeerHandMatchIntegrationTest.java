@@ -189,12 +189,12 @@ class CoordinatorPeerHandMatchIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("PENDING"))
 				.andExpect(jsonPath("$.mentorshipRequestId").value(requestId.toString()));
-		assertThat(meetingRepository.findLiveByMentorshipRequestId(requestId)).isEmpty();
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).isEmpty();
 		mockMvc.perform(post("/api/meeting-proposals/" + proposalId + "/accept").with(as(mentor)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("CONFIRMED"));
 
-		Meeting session = meetingRepository.findLiveByMentorshipRequestId(requestId).orElseThrow();
+		Meeting session = meetingRepository.findNotCancelledByMentorshipRequestId(requestId).getFirst();
 		assertThat(session.getScheduledAt()).isEqualTo(first.getStartsAt());
 		assertThat(session.getDurationMinutes()).isEqualTo(45);
 		assertThat(session.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
@@ -202,6 +202,42 @@ class CoordinatorPeerHandMatchIntegrationTest {
 		mockMvc.perform(get(MATCHES).param("programId", program.getId().toString()).with(as(coordinator)))
 				.andExpect(jsonPath("$[0].proposedAt").doesNotExist())
 				.andExpect(jsonPath("$[0].sessions[0].state").value("PLANNED"));
+	}
+
+	/** Many sessions per match, one ahead at a time: "Randevu al" books the next once the current one is over. */
+	@Test
+	void theStudentBooksTheNextSessionOnceTheCurrentOneIsOver() throws Exception {
+		JsonNode made = match(coordinator, program, student, mentor, first, false, 201);
+		UUID requestId = UUID.fromString(made.get("requestId").asString());
+		UUID proposalId = UUID.fromString(made.get("proposalId").asString());
+		mockMvc.perform(post("/api/meeting-proposals/" + proposalId + "/accept").with(as(student)));
+		mockMvc.perform(post("/api/meeting-proposals/" + proposalId + "/accept").with(as(mentor)))
+				.andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+		book(requestId, second)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value(
+						"Bu eşleşmenin yaklaşan bir görüşmesi zaten var. Sonraki görüşmeyi, o görüşme geçtikten ya da"
+								+ " iptal edildikten sonra alabilirsin."));
+
+		Meeting held = meetingRepository.findNotCancelledByMentorshipRequestId(requestId).getFirst();
+		held.moveTo(Instant.now().minus(Duration.ofHours(2)), 45);
+		meetingRepository.saveAndFlush(held);
+
+		book(requestId, second).andExpect(status().isCreated());
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(requestId))
+				.extracting(Meeting::getScheduledAt)
+				.containsExactly(held.getScheduledAt(), second.getStartsAt());
+		mockMvc.perform(get(MATCHES).param("programId", program.getId().toString()).with(as(coordinator)))
+				.andExpect(jsonPath("$[0].sessions.length()").value(2));
+	}
+
+	private org.springframework.test.web.servlet.ResultActions book(UUID requestId, MentorAvailabilitySlot slot)
+			throws Exception {
+		return mockMvc.perform(post("/api/mentorship-requests/" + requestId + "/meeting").with(as(student))
+				.header("Accept-Language", "tr")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"slotId\":\"" + slot.getId() + "\"}"));
 	}
 
 	@Test
@@ -296,7 +332,7 @@ class CoordinatorPeerHandMatchIntegrationTest {
 				.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":null}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("DECLINED"));
-		assertThat(meetingRepository.findLiveByMentorshipRequestId(requestId)).isEmpty();
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).isEmpty();
 		assertThat(titles(student)).contains("Görüşme önerisi reddedildi");
 		assertThat(titles(coordinator)).contains("Görüşme önerisi reddedildi");
 
@@ -320,8 +356,8 @@ class CoordinatorPeerHandMatchIntegrationTest {
 
 		mockMvc.perform(post("/api/meeting-proposals/" + suggested.getId() + "/accept").with(as(mentor)))
 				.andExpect(jsonPath("$.status").value("CONFIRMED"));
-		assertThat(meetingRepository.findLiveByMentorshipRequestId(requestId).orElseThrow().getScheduledAt())
-				.isEqualTo(second.getStartsAt());
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(requestId)).singleElement()
+				.extracting(Meeting::getScheduledAt).isEqualTo(second.getStartsAt());
 	}
 
 	@Test

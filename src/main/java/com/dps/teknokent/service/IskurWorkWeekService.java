@@ -170,7 +170,7 @@ public class IskurWorkWeekService {
 		Set<UUID> reviewers = IskurLeaderReviewService.reviewersOf(me, placements.findByTeamId(me.getTeamId()));
 		String href = "/student/team/weeks/" + saved.getId();
 		if (reviewers.isEmpty()) {
-			// No leader can review it: the unit's coordinator, or every coordinator of the program.
+			// A leader's own week, or a member's in a team without a leader: the coordinators review it.
 			reviewers = fallbackReviewers(me);
 			href = "/coordinator/programs/" + me.getProgramId() + "/iskur/weeks/" + saved.getId();
 		}
@@ -202,7 +202,7 @@ public class IskurWorkWeekService {
 		IskurWorkWeek saved = savedOrConflict(() -> weeks.saveAndFlush(week));
 		history.objected(saved, request.objection().strip(), now);
 		AppUser intern = requireUser(actorId);
-		programs.findById(me.getProgramId()).ifPresent(program -> notifyCoordinators(program, intern, monday));
+		notifyCoordinators(me, intern, monday);
 		return response(me, monday, saved);
 	}
 
@@ -398,32 +398,39 @@ public class IskurWorkWeekService {
 		}
 	}
 
-	private Set<UUID> fallbackReviewers(IskurPlacement me) {
+	/**
+	 * Who reviews a week no leader can: the unit's coordinator while they still run the program, or else the program's
+	 * İŞKUR coordinators.
+	 */
+	Set<UUID> fallbackReviewers(IskurPlacement me) {
+		Program program = programs.findById(me.getProgramId()).orElse(null);
+		if (program == null) {
+			return Set.of();
+		}
+		List<CoordinatorProgramResponse.CoordinatorRef> coordinators = coordinatorProgramService
+				.coordinatorsOf(program);
 		UUID unitCoordinator = teams.findById(me.getTeamId())
 				.flatMap(team -> units.findById(team.getUnitId()))
 				.map(IskurUnit::getCoordinatorId)
 				.orElse(null);
-		if (unitCoordinator != null) {
+		if (unitCoordinator != null
+				&& coordinators.stream().anyMatch(coordinator -> coordinator.id().equals(unitCoordinator))) {
 			return Set.of(unitCoordinator);
 		}
-		return programs.findById(me.getProgramId())
-				.map(program -> coordinatorProgramService.coordinatorsOf(program).stream()
-						.filter(coordinator -> coordinator.features().contains(ProgramFeature.ISKUR))
-						.map(CoordinatorProgramResponse.CoordinatorRef::id)
-						.collect(Collectors.toSet()))
-				.orElse(Set.of());
-	}
-
-	private void notifyCoordinators(Program program, AppUser intern, LocalDate monday) {
-		Set<UUID> ids = coordinatorProgramService.coordinatorsOf(program).stream()
+		return coordinators.stream()
 				.filter(coordinator -> coordinator.features().contains(ProgramFeature.ISKUR))
 				.map(CoordinatorProgramResponse.CoordinatorRef::id)
 				.collect(Collectors.toSet());
-		users.findAllById(ids).forEach(coordinator -> notifications.create(coordinator, NotificationCategory.GENERAL,
-				Texts.get(coordinator, "notification.iskurWeekObjection.title"),
-				Texts.get(coordinator, "notification.iskurWeekObjection.body", intern.getFullName(),
-						monday.toString()),
-				"/coordinator/programs/" + program.getId() + "/iskur"));
+	}
+
+	/** The objection goes to the coordinators of the intern's unit (18 Dec: a coordinator sees only their units). */
+	private void notifyCoordinators(IskurPlacement me, AppUser intern, LocalDate monday) {
+		users.findAllById(fallbackReviewers(me))
+				.forEach(coordinator -> notifications.create(coordinator, NotificationCategory.GENERAL,
+						Texts.get(coordinator, "notification.iskurWeekObjection.title"),
+						Texts.get(coordinator, "notification.iskurWeekObjection.body", intern.getFullName(),
+								monday.toString()),
+						"/coordinator/programs/" + me.getProgramId() + "/iskur"));
 	}
 
 	private IskurPlacement placementOf(UUID actorId) {

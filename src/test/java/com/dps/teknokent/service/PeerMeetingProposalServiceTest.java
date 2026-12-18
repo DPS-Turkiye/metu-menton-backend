@@ -80,7 +80,7 @@ class PeerMeetingProposalServiceTest {
 		request.setStatus(MentorshipRequestStatus.ACCEPTED);
 		when(users.findById(coordinator.getId())).thenReturn(Optional.of(coordinator));
 		when(requests.findStatusById(request.getId())).thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
-		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.empty());
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId())).thenReturn(List.of());
 		when(meetings.saveAndFlush(any(Meeting.class))).thenAnswer(call -> {
 			Meeting meeting = call.getArgument(0);
 			meeting.setId(UUID.randomUUID());
@@ -190,10 +190,11 @@ class PeerMeetingProposalServiceTest {
 		assertThatThrownBy(() -> service.book(proposal)).isInstanceOf(ConflictException.class);
 
 		when(requests.findStatusById(request.getId())).thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
-		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.of(new Meeting()));
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId()))
+				.thenReturn(List.of(sessionIn(Duration.ofDays(1))));
 		assertThatThrownBy(() -> service.book(proposal)).isInstanceOf(ConflictException.class);
 
-		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.empty());
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId())).thenReturn(List.of());
 		MeetingProposal past = proposal(Instant.now().minus(Duration.ofMinutes(1)), coordinator.getId());
 		assertThatThrownBy(() -> service.book(past)).isInstanceOf(ConflictException.class);
 
@@ -248,9 +249,14 @@ class PeerMeetingProposalServiceTest {
 		assertThat(service.slotsFor(mentor.getId(), request.getId())).containsExactly(offered);
 		assertThatThrownBy(() -> service.slotsFor(outsider.getId(), request.getId()))
 				.isInstanceOf(ResourceNotFoundException.class);
-		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.of(new Meeting()));
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId()))
+				.thenReturn(List.of(sessionIn(Duration.ofDays(1))));
 		assertThatThrownBy(() -> service.slotsFor(mentee.getId(), request.getId()))
 				.isInstanceOf(ConflictException.class);
+		// Once that session is over the two may look for the next one.
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId()))
+				.thenReturn(List.of(sessionIn(Duration.ofDays(-7))));
+		assertThat(service.slotsFor(mentee.getId(), request.getId())).containsExactly(offered);
 		request.setStatus(MentorshipRequestStatus.CANCELLED);
 		assertThatThrownBy(() -> service.slotsFor(mentee.getId(), request.getId()))
 				.isInstanceOf(ConflictException.class);
@@ -343,7 +349,7 @@ class PeerMeetingProposalServiceTest {
 		assertThat(saved.getValue().getTeamAcceptedAt()).isNull();
 		assertThat(saved.getValue().getProposedBy()).isEqualTo(mentor.getId());
 		verify(notifications).create(eq(mentee), eq(NotificationCategory.MEETING_CHANGE),
-				eq("Yeni görüşme saati önerisi"), argThat(body -> body.startsWith("Mert Mentor ilk görüşmeniz")),
+				eq("Yeni görüşme saati önerisi"), argThat(body -> body.startsWith("Mert Mentor görüşmeniz için")),
 				eq("/student/appointments"));
 	}
 
@@ -353,7 +359,8 @@ class PeerMeetingProposalServiceTest {
 		when(requests.findPartiesById(request.getId())).thenAnswer(call -> Optional.of(partiesOf(request)));
 		when(requests.findForUpdate(request.getId())).thenReturn(Optional.of(request));
 
-		when(meetings.findLiveByMentorshipRequestId(request.getId())).thenReturn(Optional.of(new Meeting()));
+		when(meetings.findNotCancelledByMentorshipRequestId(request.getId()))
+				.thenReturn(List.of(sessionIn(Duration.ofDays(1))));
 		assertThatThrownBy(() -> service.suggest(mentee.getId(), request.getId(), UUID.randomUUID()))
 				.isInstanceOf(ConflictException.class);
 
@@ -420,5 +427,10 @@ class PeerMeetingProposalServiceTest {
 		user.setFullName(name);
 		user.setEmail(name.replace(' ', '.').toLowerCase(Locale.ROOT) + "@example.test");
 		return user;
+	}
+
+	/** A session of the match starting this far from now (negative: in the past). */
+	private Meeting sessionIn(Duration fromNow) {
+		return Meeting.forMentorshipRequest(request, Instant.now().plus(fromNow), 45);
 	}
 }
