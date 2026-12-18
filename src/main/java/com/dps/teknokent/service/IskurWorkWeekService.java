@@ -202,7 +202,7 @@ public class IskurWorkWeekService {
 		IskurWorkWeek saved = savedOrConflict(() -> weeks.saveAndFlush(week));
 		history.objected(saved, request.objection().strip(), now);
 		AppUser intern = requireUser(actorId);
-		programs.findById(me.getProgramId()).ifPresent(program -> notifyCoordinators(program, intern, monday));
+		notifyCoordinators(me, intern, monday);
 		return response(me, monday, saved);
 	}
 
@@ -415,16 +415,14 @@ public class IskurWorkWeekService {
 				.orElse(Set.of());
 	}
 
-	private void notifyCoordinators(Program program, AppUser intern, LocalDate monday) {
-		Set<UUID> ids = coordinatorProgramService.coordinatorsOf(program).stream()
-				.filter(coordinator -> coordinator.features().contains(ProgramFeature.ISKUR))
-				.map(CoordinatorProgramResponse.CoordinatorRef::id)
-				.collect(Collectors.toSet());
-		users.findAllById(ids).forEach(coordinator -> notifications.create(coordinator, NotificationCategory.GENERAL,
-				Texts.get(coordinator, "notification.iskurWeekObjection.title"),
-				Texts.get(coordinator, "notification.iskurWeekObjection.body", intern.getFullName(),
-						monday.toString()),
-				"/coordinator/programs/" + program.getId() + "/iskur"));
+	/** The objection goes to the coordinators of the intern's unit (18 Dec: a coordinator sees only their units). */
+	private void notifyCoordinators(IskurPlacement me, AppUser intern, LocalDate monday) {
+		users.findAllById(fallbackReviewers(me))
+				.forEach(coordinator -> notifications.create(coordinator, NotificationCategory.GENERAL,
+						Texts.get(coordinator, "notification.iskurWeekObjection.title"),
+						Texts.get(coordinator, "notification.iskurWeekObjection.body", intern.getFullName(),
+								monday.toString()),
+						"/coordinator/programs/" + me.getProgramId() + "/iskur"));
 	}
 
 	private IskurPlacement placementOf(UUID actorId) {

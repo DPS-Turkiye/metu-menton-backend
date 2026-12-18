@@ -185,9 +185,13 @@ public class IskurWeekTrackingService {
 		Map<UUID, List<IskurPlacement>> byTeam = placed.stream()
 				.collect(Collectors.groupingBy(IskurPlacement::getTeamId));
 		Map<String, IskurWorkWeek> recent = new HashMap<>();
-		weeks.findByProgramIdAndWeekStartIn(programId, List.of(thisWeek, lastWeek))
+		Set<UUID> placedIds = placed.stream().map(IskurPlacement::getUserId).collect(Collectors.toSet());
+		weeks.findByProgramIdAndWeekStartIn(programId, List.of(thisWeek, lastWeek)).stream()
+				.filter(week -> placedIds.contains(week.getUserId()))
 				.forEach(week -> recent.put(key(week.getUserId(), week.getWeekStart()), week));
-		List<IskurWorkWeek> waiting = weeks.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED);
+		List<IskurWorkWeek> waiting = weeks.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED).stream()
+				.filter(week -> placedIds.contains(week.getUserId()))
+				.toList();
 		Set<UUID> ids = new HashSet<>();
 		placed.forEach(placement -> ids.add(placement.getUserId()));
 		recent.values().forEach(week -> {
