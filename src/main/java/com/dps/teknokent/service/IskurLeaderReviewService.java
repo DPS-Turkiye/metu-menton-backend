@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -79,6 +80,7 @@ public class IskurLeaderReviewService {
 	private final PeerReportCalendar calendar;
 	private final CoordinatorProgramService coordinatorProgramService;
 	private final IskurWeekHistoryService history;
+	private final IskurUnitScope unitScope;
 
 	/**
 	 * Who decides on this person's week: their sub-group's leader, or else the team's leaders. Empty for a leader
@@ -126,24 +128,29 @@ public class IskurLeaderReviewService {
 		return response(decided, rows(me.getProgramId(), revieweesOf(me), decided.week().getWeekStart()), true);
 	}
 
-	/** The coordinators' queue: the leaders' weeks, and the weeks of members whose team has no leader. */
+	/**
+	 * The coordinators' queue: the leaders' weeks, and the weeks of members whose team has no leader, in the units the
+	 * caller oversees ({@link IskurUnitScope}).
+	 */
 	@Transactional(readOnly = true)
 	public IskurLeaderQueueResponse coordinatorQueue(UUID actorId, UUID programId, @Nullable LocalDate weekStart) {
 		Program program = requireCoordinated(actorId, programId);
 		LocalDate monday = weekStart == null ? calendar.weekStartOf(calendar.today())
 				: IskurTaskService.requireMonday(PeerReportCalendar.requirePlausible(weekStart));
-		return new IskurLeaderQueueResponse(monday, rows(program.getId(), fallbackPeople(program.getId()), monday));
+		return new IskurLeaderQueueResponse(monday,
+				rows(program.getId(), fallbackPeople(program.getId(), unitScope.teamsOf(actorId, programId)), monday));
 	}
 
 	/**
-	 * Any sent week of the program. The coordinators decide only the ones in their queue; a member's week stays with
-	 * their leader and is shown here read-only, the leader's decision included.
+	 * Any sent week in the units the caller oversees. The coordinators decide only the ones in their queue; a member's
+	 * week stays with their leader and is shown here read-only, the leader's decision included.
 	 */
 	@Transactional(readOnly = true)
 	public IskurLeaderWeekResponse coordinatorWeek(UUID actorId, UUID programId, UUID weekId) {
 		Program program = requireCoordinated(actorId, programId);
-		List<IskurPlacement> fallback = fallbackPeople(program.getId());
-		Reviewed reviewed = requireSent(program, weekId);
+		Predicate<UUID> overseen = unitScope.teamsOf(actorId, programId);
+		List<IskurPlacement> fallback = fallbackPeople(program.getId(), overseen);
+		Reviewed reviewed = requireOverseen(requireSent(program, weekId), overseen);
 		boolean theirs = fallback.stream()
 				.anyMatch(placement -> placement.getUserId().equals(reviewed.person().getId()));
 		return response(reviewed, rows(program.getId(), fallback, reviewed.week().getWeekStart()), theirs);
@@ -153,8 +160,9 @@ public class IskurLeaderReviewService {
 	public IskurLeaderWeekResponse coordinatorDecide(UUID actorId, UUID programId, UUID weekId,
 			IskurWeekDecisionRequest request) {
 		Program program = requireCoordinated(actorId, programId);
-		Reviewed decided = decideWeek(actorId, requireFallback(program, weekId), request);
-		return response(decided, rows(program.getId(), fallbackPeople(program.getId()),
+		Predicate<UUID> overseen = unitScope.teamsOf(actorId, programId);
+		Reviewed decided = decideWeek(actorId, requireOverseen(requireFallback(program, weekId), overseen), request);
+		return response(decided, rows(program.getId(), fallbackPeople(program.getId(), overseen),
 				decided.week().getWeekStart()), true);
 	}
 
@@ -244,7 +252,11 @@ public class IskurLeaderReviewService {
 				.toList();
 	}
 
-	/** The program's people whose team has no leader to review their week. */
+	private List<IskurPlacement> fallbackPeople(UUID programId, Predicate<UUID> overseen) {
+		return fallbackPeople(programId).stream().filter(placement -> overseen.test(placement.getTeamId())).toList();
+	}
+
+	/** The program's people whose week the coordinators review: the leaders, and members of a team without one. */
 	List<IskurPlacement> fallbackPeople(UUID programId) {
 		Map<UUID, List<IskurPlacement>> byTeam = placements.findByProgramId(programId).stream()
 				.collect(Collectors.groupingBy(IskurPlacement::getTeamId));
@@ -323,6 +335,14 @@ public class IskurLeaderReviewService {
 		AppUser user = users.findById(person.getUserId())
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurWeekNotFound")));
 		return new Reviewed(week, person, user);
+	}
+
+	/** A week in a unit the caller does not oversee is not found, as if it were in another program. */
+	private static Reviewed requireOverseen(Reviewed reviewed, Predicate<UUID> overseen) {
+		if (!overseen.test(reviewed.placement().getTeamId())) {
+			throw new ResourceNotFoundException(Texts.forRequest("error.iskurWeekNotFound"));
+		}
+		return reviewed;
 	}
 
 	/** A sent (not draft) week of someone placed in the program; anything else is not found. */

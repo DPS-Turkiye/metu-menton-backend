@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -115,8 +117,9 @@ class IskurWeekTrackingIntegrationTest {
 		coordinator = user("Selin Er", UserRole.COORDINATOR);
 		program = program();
 		coordinatorOf(program, coordinator);
-		IskurUnit unit = unitRepository.saveAndFlush(new IskurUnit(program.getId(), "Kreatif ve Dijital Üretim", 0,
-				coordinator.getId(), NOW));
+		IskurUnit unit = new IskurUnit(program.getId(), "Kreatif ve Dijital Üretim", 0, coordinator.getId(), NOW);
+		unit.setCoordinatorId(coordinator.getId());
+		unitRepository.saveAndFlush(unit);
 		IskurTeam media = teamRepository.saveAndFlush(new IskurTeam(unit, "Medya ve Kreatif Üretim", 0, NOW));
 		IskurTeam digital = teamRepository.saveAndFlush(new IskurTeam(unit, "Dijital Dönüşüm", 1, NOW));
 
@@ -237,6 +240,61 @@ class IskurWeekTrackingIntegrationTest {
 	}
 
 	@Test
+	void aCoordinatorSeesOnlyTheUnitsTheyRunAndAnAdminSeesThemAll() throws Exception {
+		AppUser ece = user("Ece Koç", UserRole.COORDINATOR);
+		coordinatorOf(program, ece);
+		IskurUnit field = new IskurUnit(program.getId(), "Saha Çalışmaları", 1, ece.getId(), NOW);
+		field.setCoordinatorId(ece.getId());
+		unitRepository.saveAndFlush(field);
+		IskurTeam fieldTeam = teamRepository.saveAndFlush(new IskurTeam(field, "Saha Ekibi", 0, NOW));
+		AppUser elif = user("Elif Su", UserRole.MENTEE);
+		place(elif, fieldTeam, IskurTeamRole.MEMBER, null, Instant.parse("2026-11-03T09:00:00Z"));
+		IskurWorkWeek elifsWeek = sent(elif, LAST_WEEK, Instant.parse("2026-11-20T10:00:00Z"));
+
+		// Selin runs the first unit: Elif is not hers to see.
+		tracking(coordinator)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.rows[*].fullName").value(Matchers.not(Matchers.hasItem("Elif Su"))))
+				.andExpect(jsonPath("$.teams[*].name")
+						.value(Matchers.contains("Medya ve Kreatif Üretim", "Dijital Dönüşüm")));
+		coordinatorWeek(coordinator, elifsWeek).andExpect(status().isNotFound());
+		mockMvc.perform(post("/api/coordinator/programs/{id}/iskur/weeks/{weekId}/decision", program.getId(),
+				elifsWeek.getId())
+				.with(signedInAs(coordinator))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"decision\":\"APPROVE\",\"timeMatchesWork\":true,\"effortDocumented\":true,"
+						+ "\"outputsSufficient\":true,\"reason\":null}"))
+				.andExpect(status().isNotFound());
+		coordinatorQueue(coordinator)
+				.andExpect(jsonPath("$.people[*].fullName").value(Matchers.not(Matchers.hasItem("Elif Su"))));
+
+		// Ece runs the second unit only: she sees and decides Elif's week, and not Zeynep's.
+		tracking(ece)
+				.andExpect(jsonPath("$.rows[*].fullName").value(Matchers.contains("Elif Su")))
+				.andExpect(jsonPath("$.teams[*].name").value(Matchers.contains("Saha Ekibi")))
+				.andExpect(jsonPath("$.leaders").isEmpty());
+		coordinatorWeek(ece, elifsWeek)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.canDecide").value(true));
+		coordinatorWeek(ece, zeynepsLastWeek).andExpect(status().isNotFound());
+		coordinatorQueue(ece).andExpect(jsonPath("$.people[*].fullName").value(Matchers.contains("Elif Su")));
+		mockMvc.perform(get(SUMMARY).param("actorId", ece.getId().toString()).with(signedInAs(ece)))
+				.andExpect(jsonPath("$[0].notSentLastWeek").value(0))
+				.andExpect(jsonPath("$[0].waitingLong").value(1));
+
+		// An admin oversees every unit.
+		AppUser admin = user("Yönetici Hesap", UserRole.ADMIN);
+		tracking(admin)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.rows.length()").value(7));
+
+		// A unit without a coordinator is every coordinator's to see.
+		field.setCoordinatorId(null);
+		unitRepository.saveAndFlush(field);
+		coordinatorWeek(coordinator, elifsWeek).andExpect(status().isOk());
+	}
+
+	@Test
 	void remindsTheInternsWhoHaveNotSentOncePerRun() {
 		assertThat(reminders.remindLastWeek()).isEqualTo(2);
 		assertThat(notificationsOf(kaan)).singleElement()
@@ -304,6 +362,17 @@ class IskurWeekTrackingIntegrationTest {
 	private ResultActions tracking(AppUser actor) throws Exception {
 		return mockMvc.perform(get("/api/coordinator/programs/{id}/iskur/weeks/tracking", program.getId())
 				.param("actorId", actor.getId().toString())
+				.with(signedInAs(actor)));
+	}
+
+	private ResultActions coordinatorWeek(AppUser actor, IskurWorkWeek week) throws Exception {
+		return mockMvc.perform(get("/api/coordinator/programs/{id}/iskur/weeks/{weekId}", program.getId(),
+				week.getId()).with(signedInAs(actor)));
+	}
+
+	private ResultActions coordinatorQueue(AppUser actor) throws Exception {
+		return mockMvc.perform(get("/api/coordinator/programs/{id}/iskur/weeks", program.getId())
+				.param("weekStart", LAST_WEEK.toString())
 				.with(signedInAs(actor)));
 	}
 

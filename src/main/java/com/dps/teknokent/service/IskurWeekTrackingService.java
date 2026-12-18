@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -61,12 +62,13 @@ public class IskurWeekTrackingService {
 	private final ProgramFeatureAccess featureAccess;
 	private final PeerReportCalendar calendar;
 	private final IskurWeekReminderSettings settings;
+	private final IskurUnitScope unitScope;
 
-	/** The İŞKUR tab's table for one program the caller coordinates with İŞKUR. */
+	/** The İŞKUR tab's table for one program the caller coordinates with İŞKUR: the units they oversee. */
 	@Transactional(readOnly = true)
 	public IskurWeekTrackingResponse tracking(UUID actorId, UUID programId) {
 		Program program = reviews.requireCoordinated(actorId, programId);
-		Snapshot snapshot = snapshot(program.getId());
+		Snapshot snapshot = snapshot(program.getId(), unitScope.teamsOf(actorId, program.getId()));
 		Instant now = calendar.now();
 		Map<UUID, AppUser> people = snapshot.people();
 		Collator collator = Collator.getInstance(TR);
@@ -120,7 +122,8 @@ public class IskurWeekTrackingService {
 
 	/**
 	 * The home box: one line per running İŞKUR program the caller runs (an admin: every one), or only
-	 * {@code programId} when given. Programs nobody is placed in yet are left out.
+	 * {@code programId} when given, counting the units the caller oversees. Programs where nobody is placed in those
+	 * units yet are left out.
 	 */
 	@Transactional(readOnly = true)
 	public List<IskurWeekSummaryResponse> summary(UUID actorId, @Nullable UUID programId) {
@@ -134,7 +137,7 @@ public class IskurWeekTrackingService {
 					|| !featureAccess.of(actor, program).contains(ProgramFeature.ISKUR)) {
 				continue;
 			}
-			Snapshot snapshot = snapshot(program.getId());
+			Snapshot snapshot = snapshot(program.getId(), unitScope.teamsOf(actorId, program.getId()));
 			if (snapshot.placed().isEmpty()) {
 				continue;
 			}
@@ -166,10 +169,19 @@ public class IskurWeekTrackingService {
 	}
 
 	Snapshot snapshot(UUID programId) {
+		return snapshot(programId, teamId -> true);
+	}
+
+	/** The program as it is now, cut to the teams {@code overseen} keeps. */
+	private Snapshot snapshot(UUID programId, Predicate<UUID> overseen) {
 		LocalDate thisWeek = calendar.weekStartOf(calendar.today());
 		LocalDate lastWeek = thisWeek.minusDays(7);
-		List<IskurPlacement> placed = placements.findByProgramId(programId);
-		List<IskurTeam> teamList = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId);
+		List<IskurPlacement> placed = placements.findByProgramId(programId).stream()
+				.filter(placement -> overseen.test(placement.getTeamId()))
+				.toList();
+		List<IskurTeam> teamList = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).stream()
+				.filter(team -> overseen.test(team.getId()))
+				.toList();
 		Map<UUID, List<IskurPlacement>> byTeam = placed.stream()
 				.collect(Collectors.groupingBy(IskurPlacement::getTeamId));
 		Map<String, IskurWorkWeek> recent = new HashMap<>();
