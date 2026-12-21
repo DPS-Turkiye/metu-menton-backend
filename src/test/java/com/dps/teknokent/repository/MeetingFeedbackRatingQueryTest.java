@@ -93,6 +93,26 @@ class MeetingFeedbackRatingQueryTest {
 				.containsExactly(request.getId());
 	}
 
+	// A peer mentor is a student with the MENTOR role; on a session they asked for, they are its mentee.
+	@Test
+	void theStudentWhoAskedForASessionIsItsMenteeWhateverTheirRole() {
+		AppUser peerMentorStudent = user("peer-mentor-student@tekno.com", UserRole.MENTOR, null);
+		MentorshipRequest request = request();
+		request.setRequester(peerMentorStudent);
+		Meeting meeting = meeting(request);
+		feedback(meeting, peerMentorStudent, List.of(5, 5, 5, 5));
+		feedback(meeting, mentor, List.of(1, 1, 1, 1));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(mentor.getId()))
+				.extracting(item -> item.getAuthor().getId()).containsExactly(peerMentorStudent.getId());
+		assertThat(feedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId())))
+				.extracting(item -> item.getAuthor().getId()).containsExactly(peerMentorStudent.getId());
+		assertThat(feedbackRepository.ratingsByMentorship(mentor.getId()))
+				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(5.0);
+	}
+
 	private AppUser user(String email, UserRole role, Organization organization) {
 		AppUser user = new AppUser();
 		user.setEmail(email);

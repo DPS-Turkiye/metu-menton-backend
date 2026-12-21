@@ -13,7 +13,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.MeetingFeedback;
 
 public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback, UUID> {
@@ -37,7 +36,8 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 			select req.id as requestId, req.supportArea as supportArea, avg(r) as average,
 			       count(distinct f.id) as feedbackCount
 			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
-			where m.mentor.id = :mentorId and f.author.role = com.dps.teknokent.domain.UserRole.MENTEE
+			where m.mentor.id = :mentorId
+			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			group by req.id, req.supportArea
 			""")
 	List<MentorshipRating> ratingsByMentorship(@Param("mentorId") UUID mentorId);
@@ -46,7 +46,16 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 
 	List<MeetingFeedback> findByMeetingIdInAndAuthorId(Collection<UUID> meetingIds, UUID authorId);
 
-	List<MeetingFeedback> findByMeetingIdInAndAuthorRole(Collection<UUID> meetingIds, UserRole role);
+	/**
+	 * The mentees' feedback on these meetings. A peer mentor is a student with the MENTOR role, and on their own
+	 * request they are the mentee, so who asked for the session counts as its mentee too, whatever their role.
+	 */
+	@Query("""
+			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
+			where m.id in :meetingIds
+			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
+			""")
+	List<MeetingFeedback> findMenteeFeedbackByMeetingIdIn(@Param("meetingIds") Collection<UUID> meetingIds);
 
 	/** One page of every side's feedback on these meetings, with the people and team a report row shows. */
 	@EntityGraph(attributePaths = { "author", "meeting", "meeting.mentor", "meeting.organization" })
@@ -55,8 +64,16 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	@EntityGraph(attributePaths = { "meeting", "author" })
 	List<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds);
 
-	/** Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"). */
-	List<MeetingFeedback> findByMeetingMentorIdAndAuthorRole(UUID mentorId, UserRole role);
+	/**
+	 * Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"). Who
+	 * asked for a peer session is its mentee even when they hold the MENTOR role.
+	 */
+	@Query("""
+			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
+			where m.mentor.id = :mentorId
+			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
+			""")
+	List<MeetingFeedback> findMenteeFeedbackByMentorId(@Param("mentorId") UUID mentorId);
 
 	List<MeetingFeedback> findByAuthorId(UUID authorId);
 

@@ -677,8 +677,8 @@ public class MeetingService {
 		if (held) {
 			// The mentees who already left feedback can reach "Aktif Mentee" once the session counts as held.
 			Set<UUID> affected = new HashSet<>(Set.of(mentorId));
-			meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(room.stream().map(Meeting::getId).toList(),
-					UserRole.MENTEE).forEach(item -> affected.add(item.getAuthor().getId()));
+			meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(room.stream().map(Meeting::getId).toList())
+					.forEach(item -> affected.add(item.getAuthor().getId()));
 			eventPublisher.publishEvent(new AchievementsMayChangeEvent(affected));
 		}
 		return MeetingResponse.fromEntity(meeting);
@@ -713,7 +713,7 @@ public class MeetingService {
 		if (meeting.getHeldConfirmedAt() != null) {
 			throw new ConflictException(Texts.forRequest("error.meetingConfirmedHeld"));
 		}
-		if (!meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(meeting.getId()), UserRole.MENTEE)
+		if (!meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId()))
 				.isEmpty()) {
 			throw new ConflictException(Texts.forRequest("error.meetingNoShowRated"));
 		}
