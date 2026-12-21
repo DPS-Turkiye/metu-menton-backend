@@ -1843,6 +1843,23 @@ class MentorshipRequestServiceTest {
 		verify(recommendationRunRepository, never()).saveAndFlush(any());
 	}
 
+	// A peer request stores its category's code; the mentor's notification names the category instead.
+	@Test
+	void create_namesAPeerRequestsCategoryInTheNotificationNotItsCode() {
+		AppUser mentor = stubCreationUpToTheSave();
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(NEW_REQUEST_ID))
+				.thenReturn(List.of());
+
+		mentorshipRequestService.create(new CreateMentorshipRequestSubmission(REQUESTER_ID, ORGANIZATION_ID,
+				MENTOR_ID, "Arda Demir", "CAREER_INTERNSHIP", "Staj başvurusu", MentorshipRequestUrgency.THIS_WEEK,
+				MentorshipRequestFormat.SINGLE_MEETING, MeetingMode.ONLINE, null, null, null));
+
+		verify(notificationService).create(eq(mentor), eq(Texts.get(mentor, "notification.newRequest.title")),
+				argThat((String body) -> body.contains(Texts.get(mentor, "peerTopic.CAREER_INTERNSHIP"))
+						&& !body.contains("CAREER_INTERNSHIP")),
+				eq("/mentor-dashboard"));
+	}
+
 	// The names and evidence kept with a request are the mentor's own, whatever the client put in the snapshot.
 	@Test
 	void create_keepsTheRecommendationSnapshotWithTheMentorsOwnProfileDetails() {
