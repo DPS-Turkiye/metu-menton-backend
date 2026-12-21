@@ -15,6 +15,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +34,7 @@ import com.dps.teknokent.entity.PeerMeetingReportAction;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
+import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.util.Texts;
 
@@ -54,6 +56,8 @@ public class PeerMeetingReportService {
 	private final PeerMeetingReportRepository reportRepository;
 	private final PeerMentoringService peerMentoringService;
 	private final PeerReportStatuses statuses;
+	private final MeetingRepository meetingRepository;
+	private final ApplicationEventPublisher eventPublisher;
 
 	/** The mentor's held peer meetings from {@code from} to {@code to} (both days included), oldest first. */
 	@Transactional(readOnly = true)
@@ -110,8 +114,24 @@ public class PeerMeetingReportService {
 					"PEER_REPORT_INCOMPLETE");
 		}
 		report.submit(calendar.now());
-		return response(mentor, meeting,
-				PeerReportAccess.savedOrConflict(() -> reportRepository.saveAndFlush(report)));
+		PeerMeetingReport saved = PeerReportAccess.savedOrConflict(() -> reportRepository.saveAndFlush(report));
+		markHeld(meeting, mentor);
+		return response(mentor, meeting, saved);
+	}
+
+	/**
+	 * A report can only be written for a session that took place, so sending it is the mentor's "Görüşme yapıldı"
+	 * too: without this a session with a sent report and a rating never reached the achievement badges.
+	 */
+	private void markHeld(Meeting meeting, AppUser mentor) {
+		if (meeting.getHeldConfirmedAt() != null) {
+			return;
+		}
+		meeting.setHeldConfirmedAt(calendar.now());
+		meetingRepository.save(meeting);
+		// The mentee is checked too: one who already rated the session can now reach "Aktif Mentee".
+		eventPublisher.publishEvent(new AchievementsMayChangeEvent(
+				Set.of(mentor.getId(), meeting.getMentorshipRequest().getRequester().getId())));
 	}
 
 	/** A no-show needs no report, so it takes no draft either; the page still opens to undo the mark. */

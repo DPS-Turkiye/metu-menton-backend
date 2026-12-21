@@ -274,6 +274,27 @@ class PeerReportIntegrationTest {
 				.andExpect(jsonPath("$.status").value("IN_REVIEW"));
 	}
 
+	// A report is only written for a session that took place, so sending it counts the session as held: for the
+	// badges too, without a separate "Görüşme yapıldı".
+	@Test
+	void sendingTheReportMarksTheSessionHeldAndTheMarkStaysWhileTheReportIsSent() throws Exception {
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
+		assertThat(meetingRepository.findById(held.getId())).get()
+				.extracting(Meeting::getHeldConfirmedAt).isNull();
+
+		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).with(as(mentor))).andExpect(status().isOk());
+
+		assertThat(meetingRepository.findById(held.getId())).get()
+				.extracting(Meeting::getHeldConfirmedAt).isEqualTo(NOW);
+		mockMvc.perform(get("/api/badges/mine/achievements").with(as(mentor)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.code == 'FIRST_SESSION')].current").value(1));
+		mockMvc.perform(delete("/api/meetings/{id}/held", held.getId()).with(as(mentor)))
+				.andExpect(status().isConflict());
+		assertThat(meetingRepository.findById(held.getId())).get()
+				.extracting(Meeting::getHeldConfirmedAt).isEqualTo(NOW);
+	}
+
 	@Test
 	void aFollowUpWithTheSameMenteeIsNumberedAndTyped() throws Exception {
 		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());

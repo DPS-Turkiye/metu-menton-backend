@@ -653,6 +653,10 @@ public class MeetingService {
 		if (held && meeting.getNoShowAt() != null) {
 			throw new ConflictException(Texts.forRequest("error.meetingMarkedNoShow"));
 		}
+		// Sending the report marked the session as held, so the mark stays as long as the report does.
+		if (!held && hasSentPeerReport(meeting)) {
+			throw new ConflictException(Texts.forRequest("error.meetingHeldReportSent"));
+		}
 		// A guest mentor's copy of the session is in the room too, and it is that mentor's to confirm.
 		List<Meeting> room = roommates(meeting).stream()
 				.filter(mate -> mate.getMentor() != null && mate.getMentor().getId().equals(mentorId))
@@ -713,15 +717,20 @@ public class MeetingService {
 			throw new ConflictException(Texts.forRequest("error.meetingNoShowRated"));
 		}
 		// A sent report already counted the session in the mentor's hours; it stays counted unless sent back.
-		if (peerMeetingReportRepository
-				.findByMeetingIdAndMenteeId(meeting.getId(), meeting.getMentorshipRequest().getRequester().getId())
-				.filter(report -> !report.getStatus().editable()).isPresent()) {
+		if (hasSentPeerReport(meeting)) {
 			throw new ConflictException(Texts.forRequest("error.meetingNoShowReportSent"));
 		}
 		if (meeting.getNoShowAt() == null) {
 			meeting.setNoShowAt(now);
 		}
 		return MeetingResponse.fromEntity(meetingRepository.save(meeting));
+	}
+
+	/** A peer session whose report was sent and not sent back: in review or approved. */
+	private boolean hasSentPeerReport(Meeting meeting) {
+		return isPeerSession(meeting.getMentorshipRequest()) && peerMeetingReportRepository
+				.findByMeetingIdAndMenteeId(meeting.getId(), meeting.getMentorshipRequest().getRequester().getId())
+				.filter(report -> !report.getStatus().editable()).isPresent();
 	}
 
 	@Transactional(readOnly = true)
