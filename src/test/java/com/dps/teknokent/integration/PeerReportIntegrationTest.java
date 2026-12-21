@@ -27,6 +27,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +66,7 @@ import com.dps.teknokent.repository.PeerWeeklyReportRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
+import com.dps.teknokent.service.AchievementsMayChangeEvent;
 import com.dps.teknokent.service.PeerReportCalendar;
 import com.dps.teknokent.service.ProgramWorkBlockers;
 import com.jayway.jsonpath.JsonPath;
@@ -77,6 +80,7 @@ import com.jayway.jsonpath.JsonPath;
 @AutoConfigureMockMvc
 @Transactional
 @TestPropertySource(properties = "app.edition=ODTU")
+@RecordApplicationEvents
 class PeerReportIntegrationTest {
 
 	private static final Instant NOW = Instant.parse("2026-11-12T12:00:00Z");
@@ -131,6 +135,8 @@ class PeerReportIntegrationTest {
 	private PeerWeeklyReportRepository weeklyRepository;
 	@MockitoSpyBean
 	private PeerReportCalendar calendar;
+	@Autowired
+	private ApplicationEvents events;
 
 	private AppUser admin;
 	private AppUser coordinator;
@@ -286,6 +292,10 @@ class PeerReportIntegrationTest {
 
 		assertThat(meetingRepository.findById(held.getId())).get()
 				.extracting(Meeting::getHeldConfirmedAt).isEqualTo(NOW);
+		// The awarding listener runs after commit, which this rolled-back test never reaches; the event is its trigger.
+		assertThat(events.stream(AchievementsMayChangeEvent.class))
+				.extracting(AchievementsMayChangeEvent::userIds)
+				.containsExactly(Set.of(mentor.getId(), mentee.getId()));
 		mockMvc.perform(get("/api/badges/mine/achievements").with(as(mentor)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[?(@.code == 'FIRST_SESSION')].current").value(1));

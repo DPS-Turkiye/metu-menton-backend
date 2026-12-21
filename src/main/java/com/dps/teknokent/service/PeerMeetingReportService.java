@@ -34,7 +34,6 @@ import com.dps.teknokent.entity.PeerMeetingReportAction;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
-import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.util.Texts;
 
@@ -56,7 +55,6 @@ public class PeerMeetingReportService {
 	private final PeerMeetingReportRepository reportRepository;
 	private final PeerMentoringService peerMentoringService;
 	private final PeerReportStatuses statuses;
-	private final MeetingRepository meetingRepository;
 	private final ApplicationEventPublisher eventPublisher;
 
 	/** The mentor's held peer meetings from {@code from} to {@code to} (both days included), oldest first. */
@@ -128,7 +126,6 @@ public class PeerMeetingReportService {
 			return;
 		}
 		meeting.setHeldConfirmedAt(calendar.now());
-		meetingRepository.save(meeting);
 		// The mentee is checked too: one who already rated the session can now reach "Aktif Mentee".
 		eventPublisher.publishEvent(new AchievementsMayChangeEvent(
 				Set.of(mentor.getId(), meeting.getMentorshipRequest().getRequester().getId())));

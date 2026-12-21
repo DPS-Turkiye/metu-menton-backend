@@ -339,6 +339,28 @@ class MeetingServiceTest {
 	}
 
 	@Test
+	void undoingHeldIsRefusedWhenAnyRoommatesReportIsSentAndClearsNothing() {
+		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
+		Meeting reported = peerSession(at, MeetingStatus.SCHEDULED);
+		Meeting other = peerSession(at, MeetingStatus.SCHEDULED);
+		reported.setHeldConfirmedAt(at);
+		other.setHeldConfirmedAt(at);
+		PeerMeetingReport sent = new PeerMeetingReport();
+		sent.setStatus(PeerReportStatus.IN_REVIEW);
+		when(meetingRepository.findById(other.getId())).thenReturn(Optional.of(other));
+		when(meetingRepository.findByMentorIdAndScheduledAt(mentorId, at)).thenReturn(List.of(reported, other));
+		when(peerMeetingReportRepository.findByMeetingIdAndMenteeId(reported.getId(),
+				reported.getMentorshipRequest().getRequester().getId())).thenReturn(Optional.of(sent));
+		when(peerMeetingReportRepository.findByMeetingIdAndMenteeId(other.getId(),
+				other.getMentorshipRequest().getRequester().getId())).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> meetingService.confirmHeld(other.getId(), mentorId, false))
+				.isInstanceOf(ConflictException.class);
+		assertThat(reported.getHeldConfirmedAt()).isEqualTo(at);
+		assertThat(other.getHeldConfirmedAt()).isEqualTo(at);
+	}
+
+	@Test
 	void confirmingOneTeamInASharedRoomLeavesATeamMarkedAsANoShowAlone() {
 		Instant at = Instant.now().minus(2, ChronoUnit.HOURS);
 		Meeting teamA = heldCandidate(mentorId, at, null, MeetingStatus.SCHEDULED);

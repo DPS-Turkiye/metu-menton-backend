@@ -653,15 +653,16 @@ public class MeetingService {
 		if (held && meeting.getNoShowAt() != null) {
 			throw new ConflictException(Texts.forRequest("error.meetingMarkedNoShow"));
 		}
-		// Sending the report marked the session as held, so the mark stays as long as the report does.
-		if (!held && hasSentPeerReport(meeting)) {
-			throw new ConflictException(Texts.forRequest("error.meetingHeldReportSent"));
-		}
 		// A guest mentor's copy of the session is in the room too, and it is that mentor's to confirm.
 		List<Meeting> room = roommates(meeting).stream()
 				.filter(mate -> mate.getMentor() != null && mate.getMentor().getId().equals(mentorId))
 				.filter(mate -> meeting.getScheduledAt().equals(mate.getScheduledAt()))
 				.toList();
+		// Sending a report marked its session as held, and the mark stays as long as the report does. The undo covers
+		// the whole room, so a roommate's sent report refuses it too.
+		if (!held && (hasSentPeerReport(meeting) || room.stream().anyMatch(this::hasSentPeerReport))) {
+			throw new ConflictException(Texts.forRequest("error.meetingHeldReportSent"));
+		}
 		for (Meeting mate : room) {
 			if (!held) {
 				mate.setHeldConfirmedAt(null);
