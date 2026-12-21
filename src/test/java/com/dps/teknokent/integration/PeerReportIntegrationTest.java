@@ -94,6 +94,7 @@ class PeerReportIntegrationTest {
 	private static final String ACTION = "/api/peer-mentoring/reports/meetings/{meetingId}/actions/{actionId}";
 	private static final String DAYS = "/api/peer-mentoring/reports/days";
 	private static final String DAY = "/api/peer-mentoring/reports/days/{date}";
+	private static final String DAYS_SENT = "/api/peer-mentoring/reports/days/sent";
 	private static final String DAY_SUBMIT = "/api/peer-mentoring/reports/days/{date}/submit";
 	private static final String ACTIVITIES = "/api/peer-mentoring/reports/activities";
 	private static final String ACTIVITY = "/api/peer-mentoring/reports/activities/{id}";
@@ -468,6 +469,9 @@ class PeerReportIntegrationTest {
 
 		saveDay(mentor, TODAY).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DRAFT"));
 		mockMvc.perform(post(DAY_SUBMIT, TODAY).with(as(mentor))).andExpect(status().isConflict());
+		// A draft is not a sent report, so "Geçmiş raporlar" stays empty until the day is sent.
+		mockMvc.perform(get(DAYS_SENT).with(as(mentor))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
 
 		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
 		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).with(as(mentor))).andExpect(status().isOk());
@@ -483,6 +487,15 @@ class PeerReportIntegrationTest {
 
 		saveDay(mentor, TODAY).andExpect(status().isConflict());
 		addActivity(mentor, TODAY, null).andExpect(status().isConflict());
+		mockMvc.perform(get(DAYS_SENT).with(as(mentor)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].date").value(TODAY))
+				.andExpect(jsonPath("$[0].status").value("IN_REVIEW"))
+				.andExpect(jsonPath("$[0].submittedAt").exists())
+				.andExpect(jsonPath("$[0].late").value(false));
+		mockMvc.perform(get(DAYS_SENT).with(as(otherMentor))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
 	}
 
 	@Test

@@ -29,6 +29,7 @@ import com.dps.teknokent.dto.responses.PeerDailyReportResponse;
 import com.dps.teknokent.dto.responses.PeerMeetingReportResponse;
 import com.dps.teknokent.dto.responses.PeerReportMeetingResponse;
 import com.dps.teknokent.dto.responses.PeerReportWeekResponse;
+import com.dps.teknokent.dto.responses.PeerSentDailyReportResponse;
 import com.dps.teknokent.dto.responses.PeerWeeklyReportResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.PeerDailyReportService;
@@ -93,6 +94,12 @@ public class PeerReportController {
 	public PeerReportWeekResponse days(@RequestParam(required = false) UUID actorId,
 			@RequestParam @DateTimeFormat(iso = ISO.DATE) LocalDate week) {
 		return dailyReportService.week(CurrentActor.resolve(actorId), week);
+	}
+
+	/** "Geçmiş raporlar": the caller's sent daily reports, newest day first. */
+	@GetMapping("/days/sent")
+	public List<PeerSentDailyReportResponse> sentDays(@RequestParam(required = false) UUID actorId) {
+		return dailyReportService.sent(CurrentActor.resolve(actorId));
 	}
 
 	@GetMapping("/days/{date}")
