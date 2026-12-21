@@ -289,6 +289,9 @@ class PeerReportIntegrationTest {
 		mockMvc.perform(get("/api/badges/mine/achievements").with(as(mentor)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[?(@.code == 'FIRST_SESSION')].current").value(1));
+		mockMvc.perform(get("/api/peer-mentoring/appointments").with(as(mentor)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.id == '%s')].outcome.reportSent".formatted(held.getId())).value(true));
 		mockMvc.perform(delete("/api/meetings/{id}/held", held.getId()).with(as(mentor)))
 				.andExpect(status().isConflict());
 		assertThat(meetingRepository.findById(held.getId())).get()
