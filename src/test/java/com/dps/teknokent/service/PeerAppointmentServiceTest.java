@@ -26,6 +26,7 @@ import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerMeetingFormat;
+import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AppointmentResponse;
@@ -34,10 +35,12 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingAssistantShare;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.repository.MeetingAssistantShareRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProposedSlots;
 
@@ -50,6 +53,7 @@ class PeerAppointmentServiceTest {
 	private final MeetingAssistantShareRepository shares = mock(MeetingAssistantShareRepository.class);
 	private final PeerRecordingService recordings = mock(PeerRecordingService.class);
 	private final MeetingFeedbackRepository feedback = mock(MeetingFeedbackRepository.class);
+	private final PeerMeetingReportRepository reports = mock(PeerMeetingReportRepository.class);
 	private PeerAppointmentService service;
 
 	private AppUser ayse;
@@ -59,7 +63,7 @@ class PeerAppointmentServiceTest {
 	@BeforeEach
 	void setUp() {
 		service = new PeerAppointmentService(peerMentoring, requests, meetings, holds, shares, recordings,
-				feedback);
+				feedback, reports);
 		ayse = user("Ayşe Yılmaz");
 		zeynep = user("Zeynep Demir");
 		mehmet = user("Mehmet Kaya");
@@ -141,8 +145,32 @@ class PeerAppointmentServiceTest {
 				.thenReturn(List.of(rating));
 
 		assertThat(service.appointments(zeynep.getId())).extracting(AppointmentResponse::outcome).containsExactly(
-				new AppointmentResponse.Outcome(heldAt, null, true),
-				new AppointmentResponse.Outcome(null, noShowAt, false));
+				new AppointmentResponse.Outcome(heldAt, null, true, false),
+				new AppointmentResponse.Outcome(null, noShowAt, false, false));
+	}
+
+	// A sent report fixes the session as held, so the mentor's card shows the mark without its undo.
+	@Test
+	void aSessionCarriesWhetherItsReportIsSentAndADraftOrOneSentBackIsNot() {
+		MentorshipRequest asMentor = request(ayse, zeynep, "CAREER_INTERNSHIP", "Staj başvurusu");
+		when(requests.findByRequesterIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of());
+		when(requests.findByMentorIdOrderByCreatedAtDesc(zeynep.getId())).thenReturn(List.of(asMentor));
+		Meeting sent = meeting(asMentor, Instant.parse("2026-11-12T11:00:00Z"), 45, MeetingStatus.SCHEDULED);
+		Meeting draft = meeting(asMentor, Instant.parse("2026-11-13T11:00:00Z"), 45, MeetingStatus.SCHEDULED);
+		Meeting sentBack = meeting(asMentor, Instant.parse("2026-11-14T11:00:00Z"), 45, MeetingStatus.SCHEDULED);
+		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(List.of(sent, draft, sentBack));
+		when(reports.findByMeetingIdIn(any())).thenReturn(List.of(report(sent, PeerReportStatus.IN_REVIEW),
+				report(draft, PeerReportStatus.DRAFT), report(sentBack, PeerReportStatus.REVISION_REQUESTED)));
+
+		assertThat(service.appointments(zeynep.getId())).extracting(item -> item.outcome().reportSent())
+				.containsExactly(true, false, false);
+	}
+
+	private static PeerMeetingReport report(Meeting meeting, PeerReportStatus status) {
+		PeerMeetingReport report = new PeerMeetingReport();
+		report.setMeetingId(meeting.getId());
+		report.setStatus(status);
+		return report;
 	}
 
 	@Test
