@@ -129,7 +129,7 @@ public class IskurTaskService {
 		return build(me, weekStart == null ? mondayOf(today()) : requireMonday(weekStart));
 	}
 
-	/** "Görevi ata": only a leader, only to themselves or their own sub-group; the assignee is notified. */
+	/** "Görevi ata": only a leader, only to themselves or a member of their team; the assignee is notified. */
 	@Transactional
 	public IskurTeamTasksResponse create(UUID actorId, IskurTaskRequest request) {
 		IskurPlacement me = placementOf(actorId);
@@ -217,14 +217,17 @@ public class IskurTaskService {
 		task.setDescription(TextUtils.normalizeOptional(request.description()));
 	}
 
-	/** The leader themselves, or someone of their sub-group. */
+	/** The leader themselves, or any member of their team (21 Dec: both leaders assign), never a fellow leader. */
 	private IskurPlacement requireAssignable(IskurPlacement leader, UUID assigneeId) {
 		return placements.findByProgramIdAndUserId(leader.getProgramId(), assigneeId)
 				.filter(placement -> placement.getTeamId().equals(leader.getTeamId()))
-				.filter(placement -> placement.getUserId().equals(leader.getUserId())
-						|| leader.getUserId().equals(placement.getLeaderId()))
+				.filter(placement -> assignableBy(leader, placement))
 				.orElseThrow(() -> new InvalidRequestException(
 						Texts.forRequest("error.iskurTaskAssigneeNotInSubgroup")));
+	}
+
+	private static boolean assignableBy(IskurPlacement leader, IskurPlacement placement) {
+		return placement.getUserId().equals(leader.getUserId()) || placement.getTeamRole() == IskurTeamRole.MEMBER;
 	}
 
 	private static void requireEstimateStep(IskurTaskRequest request) {
@@ -475,8 +478,7 @@ public class IskurTaskService {
 				.filter(task -> task.getStatus() != IskurTaskStatus.HANDED_OVER)
 				.mapToInt(IskurTask::getEstimatedMinutes)
 				.sum();
-		boolean assignable = leader && (placement.getUserId().equals(me.getUserId())
-				|| me.getUserId().equals(placement.getLeaderId()));
+		boolean assignable = leader && assignableBy(me, placement);
 		List<IskurTaskResponse> rows = own.stream()
 				.map(task -> response(task, new Access(me, task.getAssigneeId().equals(me.getUserId()), leader),
 						teamName, people, files.getOrDefault(task.getId(), List.of()), filesEnabled))

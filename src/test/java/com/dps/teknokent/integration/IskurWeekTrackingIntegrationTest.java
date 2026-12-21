@@ -167,9 +167,10 @@ class IskurWeekTrackingIntegrationTest {
 				// Team order, then names in Turkish order.
 				.andExpect(jsonPath("$.rows[*].fullName").value(Matchers.contains("Ayşe Yıldız", "Kaan Yurt",
 						"Mert Demir", "Zeynep Kaya", "Can Yeni", "Deniz Arslan")))
-				// Ayşe: waiting six days on her leader Kaan.
+				// Ayşe: waiting six days on her team's leaders, Kaan and Zeynep alike.
 				.andExpect(jsonPath("$.rows[0].reviewerKind").value("LEADER"))
-				.andExpect(jsonPath("$.rows[0].reviewers[*].fullName").value(Matchers.contains("Kaan Yurt")))
+				.andExpect(jsonPath("$.rows[0].reviewers[*].fullName")
+						.value(Matchers.contains("Kaan Yurt", "Zeynep Kaya")))
 				.andExpect(jsonPath("$.rows[0].lastWeek.state").value("WAITING"))
 				.andExpect(jsonPath("$.rows[0].lastWeek.waitingDays").value(6))
 				.andExpect(jsonPath("$.rows[0].lastWeek.weekId").value(aysesLastWeek.getId().toString()))
@@ -200,7 +201,8 @@ class IskurWeekTrackingIntegrationTest {
 						.value(Matchers.contains(aysesOlderWeek.getId().toString())))
 				.andExpect(jsonPath("$.olderWaiting[0].weekStart").value("2026-11-09"))
 				.andExpect(jsonPath("$.olderWaiting[0].waitingDays").value(13))
-				.andExpect(jsonPath("$.olderWaiting[0].reviewers[*].fullName").value(Matchers.contains("Kaan Yurt")));
+				.andExpect(jsonPath("$.olderWaiting[0].reviewers[*].fullName")
+						.value(Matchers.contains("Kaan Yurt", "Zeynep Kaya")));
 	}
 
 	@Test
@@ -347,12 +349,15 @@ class IskurWeekTrackingIntegrationTest {
 	}
 
 	@Test
-	void nudgesTheReviewerOnceWhenASentWeekHasWaitedTooLong() {
-		assertThat(reminders.nudgeReviewers()).isEqualTo(2);
-		assertThat(notificationsOf(kaan))
-				.extracting(Notification::getHref)
-				.containsExactlyInAnyOrder("/student/team/weeks/" + aysesLastWeek.getId() + "?from=reminder",
-						"/student/team/weeks/" + aysesOlderWeek.getId() + "?from=reminder");
+	void nudgesEveryReviewerOnceWhenASentWeekHasWaitedTooLong() {
+		// Both of the team's leaders review Ayşe's weeks, so both are nudged, each once per week.
+		assertThat(reminders.nudgeReviewers()).isEqualTo(4);
+		for (AppUser leader : List.of(kaan, zeynep)) {
+			assertThat(notificationsOf(leader))
+					.extracting(Notification::getHref)
+					.containsExactlyInAnyOrder("/student/team/weeks/" + aysesLastWeek.getId() + "?from=reminder",
+							"/student/team/weeks/" + aysesOlderWeek.getId() + "?from=reminder");
+		}
 		assertThat(notificationsOf(kaan))
 				.allSatisfy(notification -> assertThat(notification.getBody()).contains("Ayşe Yıldız"));
 		// The mail leaves the intern's name out.
