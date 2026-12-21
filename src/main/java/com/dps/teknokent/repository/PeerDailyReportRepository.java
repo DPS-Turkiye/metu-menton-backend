@@ -17,6 +17,9 @@ public interface PeerDailyReportRepository extends JpaRepository<PeerDailyReport
 
 	List<PeerDailyReport> findByMentorIdAndReportDateBetween(UUID mentorId, LocalDate from, LocalDate to);
 
+	List<PeerDailyReport> findByMentorIdAndStatusInOrderByReportDateDesc(UUID mentorId,
+			Collection<PeerReportStatus> statuses);
+
 	List<PeerDailyReport> findByProgramIdInAndStatusInOrderBySubmittedAtAsc(Collection<UUID> programIds,
 			Collection<PeerReportStatus> statuses);
 
