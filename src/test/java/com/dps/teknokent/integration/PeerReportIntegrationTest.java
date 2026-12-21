@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -40,6 +41,7 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.ProgramBlocker;
 import com.dps.teknokent.domain.ProgramBlockerKind;
@@ -54,6 +56,7 @@ import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.entity.PeerDailyReport;
 import com.dps.teknokent.entity.PeerWeeklyReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramMentor;
@@ -62,6 +65,7 @@ import com.dps.teknokent.repository.InstitutionPersonRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.OrganizationRepository;
+import com.dps.teknokent.repository.PeerDailyReportRepository;
 import com.dps.teknokent.repository.PeerWeeklyReportRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
@@ -69,6 +73,7 @@ import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.AchievementsMayChangeEvent;
 import com.dps.teknokent.service.PeerReportCalendar;
 import com.dps.teknokent.service.ProgramWorkBlockers;
+import com.dps.teknokent.util.MeetingSlotTimes;
 import com.jayway.jsonpath.JsonPath;
 
 /**
@@ -134,6 +139,8 @@ class PeerReportIntegrationTest {
 	private MeetingRepository meetingRepository;
 	@Autowired
 	private PeerWeeklyReportRepository weeklyRepository;
+	@Autowired
+	private PeerDailyReportRepository dailyRepository;
 	@MockitoSpyBean
 	private PeerReportCalendar calendar;
 	@Autowired
@@ -496,6 +503,43 @@ class PeerReportIntegrationTest {
 				.andExpect(jsonPath("$[0].late").value(false));
 		mockMvc.perform(get(DAYS_SENT).with(as(otherMentor))).andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(0));
+	}
+
+	@Test
+	void pastReportsListOnlyTheCallersSentDaysInReviewOrApprovedNewestFirst() throws Exception {
+		dailyReport(mentor, "2026-11-09", PeerReportStatus.APPROVED);
+		dailyReport(mentor, "2026-11-10", PeerReportStatus.REVISION_REQUESTED);
+		dailyReport(mentor, "2026-11-11", PeerReportStatus.IN_REVIEW);
+		dailyReport(mentor, "2026-11-12", PeerReportStatus.DRAFT);
+		dailyReport(otherMentor, "2026-11-06", PeerReportStatus.IN_REVIEW);
+
+		mockMvc.perform(get(DAYS_SENT).with(as(mentor)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2))
+				.andExpect(jsonPath("$[0].date").value("2026-11-11"))
+				.andExpect(jsonPath("$[0].status").value("IN_REVIEW"))
+				.andExpect(jsonPath("$[1].date").value("2026-11-09"))
+				.andExpect(jsonPath("$[1].status").value("APPROVED"));
+		mockMvc.perform(get(DAYS_SENT).with(as(otherMentor)))
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].date").value("2026-11-06"));
+	}
+
+	private void dailyReport(AppUser owner, String day, PeerReportStatus status) {
+		LocalDate date = LocalDate.parse(day);
+		Instant at = date.atTime(17, 0).atZone(MeetingSlotTimes.APP_ZONE).toInstant();
+		PeerDailyReport report = new PeerDailyReport();
+		report.setId(UUID.randomUUID());
+		report.setMentorId(owner.getId());
+		report.setProgramId(held.getMentorshipRequest().getProgram().getId());
+		report.setReportDate(date);
+		report.setCreatedAt(at);
+		report.setUpdatedAt(at);
+		if (status != PeerReportStatus.DRAFT) {
+			report.submit(at);
+		}
+		report.setStatus(status);
+		dailyRepository.save(report);
 	}
 
 	@Test

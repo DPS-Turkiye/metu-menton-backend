@@ -82,7 +82,6 @@ public class PeerDailyReportService {
 		PeerReportStatuses.Lookup shown = statuses.lookup();
 		return dailyRepository.findByMentorIdAndStatusInOrderByReportDateDesc(mentor.getId(),
 				EnumSet.of(PeerReportStatus.IN_REVIEW, PeerReportStatus.APPROVED)).stream()
-				.filter(report -> report.getSubmittedAt() != null)
 				.map(report -> new PeerSentDailyReportResponse(report.getReportDate(),
 						shown.of(report.getStatus(), mentor.getId(), report.getReportDate(), report.getProgramId()),
 						report.getSubmittedAt(),
