@@ -29,7 +29,6 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
-import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
@@ -89,7 +88,7 @@ public class ProgramReportService {
 		List<UUID> held = heldMeetingIds(program, from);
 		List<MeetingFeedback> feedback = held.isEmpty()
 				? List.of()
-				: meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(held, UserRole.MENTEE);
+				: meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(held);
 		return summarize(program.getId(), held.size(), feedback);
 	}
 
