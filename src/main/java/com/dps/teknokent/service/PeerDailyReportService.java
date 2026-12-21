@@ -25,6 +25,7 @@ import com.dps.teknokent.dto.responses.PeerActivityResponse;
 import com.dps.teknokent.dto.responses.PeerDailyReportResponse;
 import com.dps.teknokent.dto.responses.PeerReportMeetingResponse;
 import com.dps.teknokent.dto.responses.PeerReportWeekResponse;
+import com.dps.teknokent.dto.responses.PeerSentDailyReportResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.PeerActivity;
@@ -72,6 +73,21 @@ public class PeerDailyReportService {
 		List<PeerReportWeekResponse.Day> days = days(mentor, weekStart);
 		int sent = (int) days.stream().filter(day -> day.status() != null && day.status().sent()).count();
 		return new PeerReportWeekResponse(weekStart, days, sent);
+	}
+
+	/** "Geçmiş raporlar": the mentor's sent daily reports, newest day first. A report sent back is not listed. */
+	@Transactional(readOnly = true)
+	public List<PeerSentDailyReportResponse> sent(UUID actorId) {
+		AppUser mentor = access.requireMentor(actorId);
+		PeerReportStatuses.Lookup shown = statuses.lookup();
+		return dailyRepository.findByMentorIdAndStatusInOrderByReportDateDesc(mentor.getId(),
+				EnumSet.of(PeerReportStatus.IN_REVIEW, PeerReportStatus.APPROVED)).stream()
+				.filter(report -> report.getSubmittedAt() != null)
+				.map(report -> new PeerSentDailyReportResponse(report.getReportDate(),
+						shown.of(report.getStatus(), mentor.getId(), report.getReportDate(), report.getProgramId()),
+						report.getSubmittedAt(),
+						report.getSubmittedAt().isAfter(calendar.dailyDeadline(report.getReportDate()))))
+				.toList();
 	}
 
 	@Transactional(readOnly = true)

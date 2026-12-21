@@ -124,7 +124,7 @@ class AchievementServiceTest {
 		for (int i = 0; i < 4; i++) {
 			four.add(rating(mentee, held(MONDAY, 60), 5, 5, 5, 5));
 		}
-		when(feedback.findByMeetingMentorIdAndAuthorRole(mentor.getId(), UserRole.MENTEE)).thenReturn(four);
+		when(feedback.findMenteeFeedbackByMentorId(mentor.getId())).thenReturn(four);
 		assertThat(service.evaluate(mentor.getId(), true)).doesNotContain(BadgeCode.WELL_RATED);
 
 		four.add(rating(mentee, held(MONDAY, 60), 4, 4, 4, 3));
@@ -141,7 +141,7 @@ class AchievementServiceTest {
 		Meeting cancelled = held(MONDAY, 60);
 		cancelled.setStatus(MeetingStatus.CANCELLED);
 		items.add(rating(mentee, cancelled, 5, 5, 5, 5));
-		when(feedback.findByMeetingMentorIdAndAuthorRole(mentor.getId(), UserRole.MENTEE)).thenReturn(items);
+		when(feedback.findMenteeFeedbackByMentorId(mentor.getId())).thenReturn(items);
 
 		assertThat(service.progressOf(mentor.getId()).ratedFeedback()).isEqualTo(5);
 		assertThat(service.evaluate(mentor.getId(), true)).doesNotContain(BadgeCode.WELL_RATED);

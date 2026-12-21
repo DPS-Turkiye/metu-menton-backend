@@ -185,7 +185,7 @@ class MeetingServiceTest {
 		earlier.setAuthor(namedUser(menteeId, "Ece Öğrenci", UserRole.MENTEE));
 		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
 		when(meetingRepository.findByMentorIdAndScheduledAt(mentorId, at)).thenReturn(List.of(meeting));
-		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(meeting.getId()), UserRole.MENTEE))
+		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId())))
 				.thenReturn(List.of(earlier));
 
 		meetingService.confirmHeld(meeting.getId(), mentorId, true);
@@ -315,7 +315,7 @@ class MeetingServiceTest {
 	void aSessionTheMenteeRatedCannotBeMarkedAsANoShow() {
 		Meeting rated = peerSession(Instant.now().minus(1, ChronoUnit.HOURS), MeetingStatus.SCHEDULED);
 		when(meetingRepository.findById(rated.getId())).thenReturn(Optional.of(rated));
-		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(rated.getId()), UserRole.MENTEE))
+		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(rated.getId())))
 				.thenReturn(List.of(new MeetingFeedback()));
 
 		assertThatThrownBy(() -> meetingService.markNoShow(rated.getId(), mentorId, true))

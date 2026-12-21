@@ -241,7 +241,7 @@ public class MentorshipRequestService {
 		}
 		String title = Texts.get(mentor, "notification.newRequest.title");
 		String body = Texts.get(mentor, "notification.newRequest.body", requester.getFullName(),
-				savedRequest.getSupportArea());
+				topicLabel(mentor, savedRequest.getSupportArea()));
 		notificationService.create(mentor, title, body, "/mentor-dashboard");
 		mailService.sendOptionalAfterCommit(
 				mentor,
@@ -808,5 +808,17 @@ public class MentorshipRequestService {
 						messages.getOrDefault(request.getId(), List.of()),
 						snapshots.get(request.getId())))
 				.toList();
+	}
+
+	/**
+	 * A peer request stores its category's code; the mentor reads the category's name in their language instead. A
+	 * startup's support area is free text and stays as written.
+	 */
+	private static String topicLabel(AppUser reader, String supportArea) {
+		PeerTopicCategory category = PeerTopicCategory.fromCode(supportArea);
+		if (category == null) {
+			return supportArea;
+		}
+		return Texts.get(reader, "peerTopic." + category.name());
 	}
 }

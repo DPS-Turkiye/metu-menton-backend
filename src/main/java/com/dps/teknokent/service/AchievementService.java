@@ -25,7 +25,6 @@ import com.dps.teknokent.domain.BadgeKind;
 import com.dps.teknokent.domain.BadgeSource;
 import com.dps.teknokent.domain.BadgeStatus;
 import com.dps.teknokent.domain.MeetingStatus;
-import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.AchievementProgressResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
@@ -147,7 +146,7 @@ public class AchievementService {
 		int ratedFeedback = 0;
 		int total = 0;
 		int answers = 0;
-		for (MeetingFeedback item : feedback.findByMeetingMentorIdAndAuthorRole(userId, UserRole.MENTEE)) {
+		for (MeetingFeedback item : feedback.findMenteeFeedbackByMentorId(userId)) {
 			if (item.getAuthor().getId().equals(userId) || item.getMeeting().getStatus() == MeetingStatus.CANCELLED) {
 				continue;
 			}

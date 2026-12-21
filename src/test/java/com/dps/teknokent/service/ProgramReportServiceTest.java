@@ -30,7 +30,6 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
-import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.entity.AppUser;
@@ -116,7 +115,7 @@ class ProgramReportServiceTest {
 		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of(startup));
 		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(team.getId())))
 				.thenReturn(List.of(notYet, cancelled, held, noShow, beforeTheWindow));
-		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(held.getId()), UserRole.MENTEE))
+		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(held.getId())))
 				.thenReturn(List.of(feedback(held, 4, 4, 4, 4)));
 
 		var ratings = service.meetingRatings(actorId, program.getId(), from);
@@ -161,7 +160,7 @@ class ProgramReportServiceTest {
 		when(mentorshipRepository.findByOrganizationIdIn(Set.of(moved.getId()))).thenReturn(List.of(here, there));
 		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(moved.getId())))
 				.thenReturn(List.of(withNewMentor, withOldMentor));
-		when(meetingFeedbackRepository.findByMeetingIdInAndAuthorRole(List.of(withOldMentor.getId()), UserRole.MENTEE))
+		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(withOldMentor.getId())))
 				.thenReturn(List.of());
 
 		var ratings = service.meetingRatings(actorId, program.getId(), null);
