@@ -37,6 +37,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -1858,6 +1859,22 @@ class MentorshipRequestServiceTest {
 				argThat((String body) -> body.contains(Texts.get(mentor, "peerTopic.CAREER_INTERNSHIP"))
 						&& !body.contains("CAREER_INTERNSHIP")),
 				eq("/mentor-dashboard"));
+	}
+
+	// The label follows the mentor's language, not the student's who sent the request.
+	@Test
+	void create_namesAPeerRequestsCategoryInTheMentorsLanguage() {
+		AppUser mentor = stubCreationUpToTheSave();
+		mentor.setPreferredLanguage(AppLanguage.EN);
+		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(NEW_REQUEST_ID))
+				.thenReturn(List.of());
+
+		mentorshipRequestService.create(new CreateMentorshipRequestSubmission(REQUESTER_ID, ORGANIZATION_ID,
+				MENTOR_ID, "Arda Demir", "CAREER_INTERNSHIP", "Staj başvurusu", MentorshipRequestUrgency.THIS_WEEK,
+				MentorshipRequestFormat.SINGLE_MEETING, MeetingMode.ONLINE, null, null, null));
+
+		verify(notificationService).create(eq(mentor), eq(Texts.get(AppLanguage.EN, "notification.newRequest.title")),
+				argThat((String body) -> body.contains("Careers and internships")), eq("/mentor-dashboard"));
 	}
 
 	// The names and evidence kept with a request are the mentor's own, whatever the client put in the snapshot.
