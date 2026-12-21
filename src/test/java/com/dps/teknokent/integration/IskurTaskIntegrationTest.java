@@ -137,7 +137,7 @@ class IskurTaskIntegrationTest {
 				// The leader, their sub-group, then the other leader and theirs.
 				.andExpect(jsonPath("$.members[*].fullName").value(Matchers.contains(
 						"Zeynep Kaya", "Ayşe Yıldız", "Mert Demir", "Kaan Yurt", "Burak Tan")))
-				.andExpect(jsonPath("$.members[*].assignable").value(Matchers.contains(true, true, true, false, false)))
+				.andExpect(jsonPath("$.members[*].assignable").value(Matchers.contains(true, true, true, false, true)))
 				.andExpect(jsonPath("$.members[2].weeklyDays").value(3))
 				.andExpect(jsonPath("$.members[2].teamMinutes").value(990))
 				.andExpect(jsonPath("$.members[2].plannedMinutes").value(120))
@@ -177,8 +177,21 @@ class IskurTaskIntegrationTest {
 	}
 
 	@Test
-	void refusesAnotherLeadersSubgroupAnotherTeamAndAMemberAssigning() throws Exception {
-		assign(zeynep, burak, "Başka alt grup", 60, today, false).andExpect(status().isBadRequest());
+	void everyLeaderOfTheTeamAssignsToEveryMemberWhoeverTheyArePlacedUnder() throws Exception {
+		assign(zeynep, burak, "Kaan'ın alt grubuna", 60, today, false).andExpect(status().isOk());
+		assign(kaan, mert, "Zeynep'in alt grubuna", 60, today, false)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.members[*].fullName").value(Matchers.contains(
+						"Kaan Yurt", "Burak Tan", "Zeynep Kaya", "Ayşe Yıldız", "Mert Demir")))
+				.andExpect(jsonPath("$.members[*].assignable").value(Matchers.contains(true, true, false, true, true)));
+		assertThat(titles(burak)).contains("Yeni ekip görevi");
+		assertThat(titles(mert)).contains("Yeni ekip görevi");
+		assertThat(taskRepository.findAll()).hasSize(2);
+	}
+
+	@Test
+	void refusesAFellowLeaderAnotherTeamAndAMemberAssigning() throws Exception {
+		assign(zeynep, kaan, "Diğer lider", 60, today, false).andExpect(status().isBadRequest());
 		assign(zeynep, outsider, "Başka ekip", 60, today, false).andExpect(status().isBadRequest());
 		assign(mert, ayse, "Üye atayamaz", 60, today, false).andExpect(status().isForbidden());
 		assertThat(taskRepository.findAll()).isEmpty();
@@ -382,7 +395,8 @@ class IskurTaskIntegrationTest {
 		task(mert, id).andExpect(status().isNotFound());
 		task(ayse, id).andExpect(status().isOk());
 
-		edit(zeynep, id, burak, "Başka alt grup", 60, today, false).andExpect(status().isBadRequest());
+		edit(zeynep, id, kaan, "Diğer lider", 60, today, false).andExpect(status().isBadRequest());
+		edit(zeynep, id, burak, "Kaan'ın alt grubuna", 60, today, false).andExpect(status().isOk());
 	}
 
 	@Test

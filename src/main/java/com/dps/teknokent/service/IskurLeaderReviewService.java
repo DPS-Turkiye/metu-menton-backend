@@ -55,8 +55,8 @@ import com.dps.teknokent.util.Texts;
 import lombok.RequiredArgsConstructor;
 
 /**
- * The leader's weekly review (Figma 4.1). A member's week goes to the leader of their sub-group, or to the team's
- * leaders when they have none; a leader's own week goes to the program's coordinators (product decision, 18 Dec). The
+ * The leader's weekly review (Figma 4.1). A member's week goes to every leader of their team; a leader's own week goes
+ * to the program's coordinators (product decision, 18 Dec). The
  * reviewer sees team work in full and peer mentoring as numbers only (rules frame 322:3413): the week is built from
  * {@link IskurMentoringTally}, never from a meeting report. The coordinators also see every other sent week, read-only:
  * a leader's approval of a member's week is final.
@@ -83,22 +83,20 @@ public class IskurLeaderReviewService {
 	private final IskurUnitScope unitScope;
 
 	/**
-	 * Who decides on this person's week: their sub-group's leader, or else the team's leaders. Empty for a leader
-	 * (18 Dec: a leader's week goes straight to the coordinators, never to a fellow leader) and for a member of a team
-	 * without a leader: those weeks fall to the program's coordinators. Worked out on every read, so a week sent to a
-	 * fellow leader before the change now waits for the coordinators.
+	 * Who decides on this person's week: every leader of their team, whoever they are placed under (21 Dec: both
+	 * leaders approve); the first decision wins. Empty for a leader (18 Dec: a leader's week goes straight to the
+	 * coordinators, never to a fellow leader) and for a member of a team without a leader: those weeks fall to the
+	 * program's coordinators. Worked out on every read, so weeks already waiting follow the rule without a migration.
 	 */
 	static Set<UUID> reviewersOf(IskurPlacement person, List<IskurPlacement> teammates) {
 		if (person.getTeamRole() == IskurTeamRole.LEADER) {
 			return Set.of();
 		}
-		Set<UUID> leaders = teammates.stream()
+		return teammates.stream()
 				.filter(placement -> placement.getTeamRole() == IskurTeamRole.LEADER)
 				.map(IskurPlacement::getUserId)
 				.filter(id -> !id.equals(person.getUserId()))
 				.collect(Collectors.toCollection(LinkedHashSet::new));
-		UUID own = person.getLeaderId();
-		return own != null && leaders.contains(own) ? Set.of(own) : leaders;
 	}
 
 	/** "Haftalık kayıtlar": the people whose week the caller reviews, for one week. */
