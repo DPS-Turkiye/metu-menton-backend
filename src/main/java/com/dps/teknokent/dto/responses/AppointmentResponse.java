@@ -46,8 +46,9 @@ public record AppointmentResponse(
 	/**
 	 * How a session went, as far as anyone said. {@code heldAt}: the mentor's "Görüşme yapıldı". {@code noShowAt}: the
 	 * mentor's "Gelmedi". The two are never both set. {@code rated}: the viewer has rated the session (once only).
+	 * {@code reportSent}: the mentor's report on it is sent (in review or approved), so neither mark can be undone.
 	 */
-	public record Outcome(@Nullable Instant heldAt, @Nullable Instant noShowAt, boolean rated) {
+	public record Outcome(@Nullable Instant heldAt, @Nullable Instant noShowAt, boolean rated, boolean reportSent) {
 	}
 
 	/**

@@ -658,6 +658,11 @@ public class MeetingService {
 				.filter(mate -> mate.getMentor() != null && mate.getMentor().getId().equals(mentorId))
 				.filter(mate -> meeting.getScheduledAt().equals(mate.getScheduledAt()))
 				.toList();
+		// Sending a report marked its session as held, and the mark stays as long as the report does. The undo covers
+		// the whole room, so a roommate's sent report refuses it too.
+		if (!held && (hasSentPeerReport(meeting) || room.stream().anyMatch(this::hasSentPeerReport))) {
+			throw new ConflictException(Texts.forRequest("error.meetingHeldReportSent"));
+		}
 		for (Meeting mate : room) {
 			if (!held) {
 				mate.setHeldConfirmedAt(null);
@@ -713,15 +718,20 @@ public class MeetingService {
 			throw new ConflictException(Texts.forRequest("error.meetingNoShowRated"));
 		}
 		// A sent report already counted the session in the mentor's hours; it stays counted unless sent back.
-		if (peerMeetingReportRepository
-				.findByMeetingIdAndMenteeId(meeting.getId(), meeting.getMentorshipRequest().getRequester().getId())
-				.filter(report -> !report.getStatus().editable()).isPresent()) {
+		if (hasSentPeerReport(meeting)) {
 			throw new ConflictException(Texts.forRequest("error.meetingNoShowReportSent"));
 		}
 		if (meeting.getNoShowAt() == null) {
 			meeting.setNoShowAt(now);
 		}
 		return MeetingResponse.fromEntity(meetingRepository.save(meeting));
+	}
+
+	/** A peer session whose report was sent and not sent back: in review or approved. */
+	private boolean hasSentPeerReport(Meeting meeting) {
+		return isPeerSession(meeting.getMentorshipRequest()) && peerMeetingReportRepository
+				.findByMeetingIdAndMenteeId(meeting.getId(), meeting.getMentorshipRequest().getRequester().getId())
+				.filter(report -> !report.getStatus().editable()).isPresent();
 	}
 
 	@Transactional(readOnly = true)

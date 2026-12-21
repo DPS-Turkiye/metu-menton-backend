@@ -28,10 +28,12 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingAssistantShare;
 import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.repository.MeetingAssistantShareRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -53,6 +55,7 @@ public class PeerAppointmentService {
 	private final MeetingAssistantShareRepository shareRepository;
 	private final PeerRecordingService peerRecordingService;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
+	private final PeerMeetingReportRepository peerMeetingReportRepository;
 
 	@Transactional(readOnly = true)
 	public List<AppointmentResponse> appointments(UUID actorId) {
@@ -76,6 +79,10 @@ public class PeerAppointmentService {
 		Set<UUID> rated = meetingIds.isEmpty() ? Set.of()
 				: meetingFeedbackRepository.findByMeetingIdInAndAuthorId(meetingIds, student.getId()).stream()
 						.map(feedback -> feedback.getMeeting().getId()).collect(Collectors.toSet());
+		Set<UUID> reportSent = meetingIds.isEmpty() ? Set.of()
+				: peerMeetingReportRepository.findByMeetingIdIn(meetingIds).stream()
+						.filter(report -> !report.getStatus().editable())
+						.map(PeerMeetingReport::getMeetingId).collect(Collectors.toSet());
 		Instant now = Instant.now();
 		Stream<AppointmentResponse> held = requests.values().stream()
 				.filter(request -> request.getRequester().getId().equals(student.getId()))
@@ -90,7 +97,7 @@ public class PeerAppointmentService {
 		Stream<AppointmentResponse> sessions = meetings.stream()
 				.flatMap(meeting -> Optional.ofNullable(requests.get(meeting.getMentorshipRequest().getId()))
 						.map(request -> toResponse(meeting, request, student, shares.get(meeting.getId()),
-								rated.contains(meeting.getId())))
+								rated.contains(meeting.getId()), reportSent.contains(meeting.getId())))
 						.stream());
 		return Stream.concat(sessions, held)
 				.sorted(Comparator.comparing(AppointmentResponse::startsAt))
@@ -122,7 +129,7 @@ public class PeerAppointmentService {
 	}
 
 	private AppointmentResponse toResponse(Meeting meeting, MentorshipRequest request, AppUser viewer,
-			@Nullable MeetingAssistantShare share, boolean rated) {
+			@Nullable MeetingAssistantShare share, boolean rated, boolean reportSent) {
 		boolean asMentor = request.getMentor().getId().equals(viewer.getId());
 		AppUser other = asMentor ? request.getRequester() : request.getMentor();
 		return new AppointmentResponse(
@@ -143,7 +150,8 @@ public class PeerAppointmentService {
 				null,
 				null,
 				peerRecordingService.state(meeting, request, asMentor, share),
-				new AppointmentResponse.Outcome(meeting.getHeldConfirmedAt(), meeting.getNoShowAt(), rated));
+				new AppointmentResponse.Outcome(meeting.getHeldConfirmedAt(), meeting.getNoShowAt(), rated,
+						reportSent));
 	}
 
 	/** A booked slot is confirmed at once (the mentor published it); a held one stays confirmed in the history. */
