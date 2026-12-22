@@ -97,6 +97,11 @@ public interface AppUserRepository extends JpaRepository<AppUser, UUID> {
 	@Query("update AppUser u set u.signInsRevokedAt = :at where u.id = :id")
 	int recordSignInsRevokedAt(@Param("id") UUID id, @Param("at") Instant at);
 
+	@Transactional
+	@Modifying
+	@Query("update AppUser u set u.lastSeenAt = :at where u.id = :id")
+	int recordSeenAt(@Param("id") UUID id, @Param("at") Instant at);
+
 	/** A semester's students in the given states: who moves when it rolls over. */
 	@Query("select u from AppUser u where u.programId = :programId and " + HAS_PERMISSION
 			+ " and u.status in :statuses")

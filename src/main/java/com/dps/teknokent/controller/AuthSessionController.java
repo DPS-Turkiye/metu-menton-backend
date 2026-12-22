@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.dps.teknokent.dto.requests.StartSessionRequest;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.security.SessionTokenService;
+import com.dps.teknokent.service.AppUserService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class AuthSessionController {
 	private static final String BEARER_PREFIX = "Bearer ";
 
 	private final SessionTokenService sessions;
+	private final AppUserService users;
 
 	/**
 	 * Only a Firebase token buys a session; a session cannot renew itself, so one taken from a browser ends
@@ -49,6 +51,7 @@ public class AuthSessionController {
 		}
 		UUID userId = CurrentActor.requireSignedIn();
 		String token = sessions.issue(userId, CurrentActor.signedInAt());
+		users.recordSeen(userId);
 		boolean remember = body != null && Boolean.TRUE.equals(body.remember());
 		return ResponseEntity.noContent()
 				.header(HttpHeaders.SET_COOKIE,

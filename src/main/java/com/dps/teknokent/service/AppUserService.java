@@ -75,6 +75,11 @@ public class AppUserService {
 		return UserResponse.fromEntity(user).withProgramFeatures(menteeProgramService.semesterFeaturesOf(user));
 	}
 
+	/** The browser started a session: the person is here, even if they only read. */
+	public void recordSeen(UUID id) {
+		appUserRepository.recordSeenAt(id, Instant.now());
+	}
+
 	/** The signed-in user for /api/auth/me, with whether their program takes individual students. */
 	@Transactional(readOnly = true)
 	public UserResponse findSignedIn(UUID id) {
@@ -228,6 +233,9 @@ public class AppUserService {
 		}
 
 		target.setStatus(status);
+		if (status == UserAccountStatus.APPROVED) {
+			target.setApprovedAt(Instant.now());
+		}
 		appUserRepository.save(target);
 
 		String inviteCode = null;

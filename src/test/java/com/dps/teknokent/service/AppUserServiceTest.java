@@ -417,6 +417,7 @@ class AppUserServiceTest {
 		assertThat(result.user().status()).isEqualTo(UserAccountStatus.APPROVED);
 		assertThat(result.inviteCode()).isEqualTo("ABCD2345");
 		assertThat(organization.getInviteCode()).isEqualTo("ABCD2345");
+		assertThat(founder.getApprovedAt()).isNotNull();
 	}
 
 	@Test

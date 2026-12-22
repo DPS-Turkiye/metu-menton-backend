@@ -2,13 +2,16 @@ package com.dps.teknokent.service;
 
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -81,10 +84,11 @@ public class CoordinatorConversationService {
 		if (actor.has(UserRole.ADMIN)) {
 			conversations = conversationRepository.findAll();
 		} else if (actor.has(UserRole.COORDINATOR)) {
-			List<UUID> programIds = ProgramCoordination.programsOf(
-					actor.getId(), programRepository, programCoordinatorRepository).stream()
-					.map(Program::getId).toList();
-			conversations = programIds.isEmpty() ? List.of() : conversationRepository.findByProgramIdIn(programIds);
+			List<Program> programs = ProgramCoordination.programsOf(
+					actor.getId(), programRepository, programCoordinatorRepository);
+			conversations = programs.isEmpty() ? List.of()
+					: readable(actor, programs, conversationRepository.findByProgramIdIn(
+							programs.stream().map(Program::getId).toList()));
 		} else {
 			// Both sides for an account that mentors and is also on a team.
 			Map<UUID, CoordinatorConversation> own = new LinkedHashMap<>();
@@ -103,6 +107,37 @@ public class CoordinatorConversationService {
 				? Side.COORDINATOR
 				: Side.COUNTERPART;
 		return toResponses(conversations, side);
+	}
+
+	/** The threads of the caller's programs they may also open, by the rule of {@link #opens}, in a few reads. */
+	private List<CoordinatorConversation> readable(AppUser actor, List<Program> programs,
+			List<CoordinatorConversation> conversations) {
+		Set<UUID> everyThread = new HashSet<>();
+		Map<UUID, Predicate<UUID>> ownStudents = new HashMap<>();
+		for (Program program : programs) {
+			if (featureAccess.opens(actor, program, ProgramFeature.PEER_MENTORING)) {
+				everyThread.add(program.getId());
+			} else if (featureAccess.opens(actor, program, ProgramFeature.ISKUR)) {
+				ownStudents.put(program.getId(), unitScope.studentsOf(actor.getId(), program.getId()));
+			}
+		}
+		Map<UUID, UUID> studentByTeam = ownStudents.isEmpty() ? Map.of()
+				: studentsByTeam(conversations.stream()
+						.filter(conversation -> ownStudents.containsKey(conversation.getProgramId()))
+						.map(CoordinatorConversation::getOrganizationId).filter(Objects::nonNull)
+						.collect(Collectors.toSet()));
+		return conversations.stream()
+				.filter(conversation -> {
+					if (everyThread.contains(conversation.getProgramId())
+							|| actor.getId().equals(conversation.getMentorId())) {
+						return true;
+					}
+					Predicate<UUID> own = ownStudents.get(conversation.getProgramId());
+					UUID studentId = conversation.getOrganizationId() == null ? null
+							: studentByTeam.get(conversation.getOrganizationId());
+					return own != null && studentId != null && own.test(studentId);
+				})
+				.toList();
 	}
 
 	@Transactional
@@ -210,9 +245,12 @@ public class CoordinatorConversationService {
 			boolean shouldMail) {
 		if (senderSide == Side.COUNTERPART) {
 			String path = "/coordinator/messages?conversation=" + conversation.getId();
+			UUID studentId = studentOf(conversation);
 			programRepository.findById(conversation.getProgramId())
 					.map(program -> ProgramCoordination.runners(program, programCoordinatorRepository,
-							appUserRepository))
+							appUserRepository).stream()
+							.filter(runner -> runner.has(UserRole.ADMIN) || opens(runner, program, studentId))
+							.toList())
 					.orElse(List.of())
 					.forEach(coordinator -> {
 						notificationService.create(
@@ -297,20 +335,32 @@ public class CoordinatorConversationService {
 		return actor.has(UserRole.ADMIN)
 				|| (actor.has(UserRole.COORDINATOR)
 						&& ProgramCoordination.coordinates(program, actor.getId(), programCoordinatorRepository)
-						&& (featureAccess.opens(actor, program, ProgramFeature.PEER_MENTORING)
-								|| (studentId != null && featureAccess.opens(actor, program, ProgramFeature.ISKUR)
-										&& unitScope.oversees(actor.getId(), program.getId(), studentId))));
+						&& opens(actor, program, studentId));
+	}
+
+	/** Which threads a coordinator of the program may open: {@code studentId} as {@link #studentOf} answers it. */
+	private boolean opens(AppUser coordinator, Program program, @Nullable UUID studentId) {
+		return featureAccess.opens(coordinator, program, ProgramFeature.PEER_MENTORING)
+				|| (studentId != null && featureAccess.opens(coordinator, program, ProgramFeature.ISKUR)
+						&& unitScope.studentsOf(coordinator.getId(), program.getId()).test(studentId));
 	}
 
 	/** The student a personal-team thread is with, or null for a mentor's or a startup team's thread. */
 	private @Nullable UUID studentOf(CoordinatorConversation conversation) {
 		UUID organizationId = conversation.getOrganizationId();
-		if (organizationId == null || !organizationRepository.findById(organizationId)
-				.map(Organization::isPersonal).orElse(false)) {
-			return null;
+		return organizationId == null ? null : studentsByTeam(Set.of(organizationId)).get(organizationId);
+	}
+
+	/** The one student of each personal team among {@code organizationIds}. */
+	private Map<UUID, UUID> studentsByTeam(Set<UUID> organizationIds) {
+		Set<UUID> personal = organizationRepository.findAllById(organizationIds).stream()
+				.filter(Organization::isPersonal).map(Organization::getId).collect(Collectors.toSet());
+		Map<UUID, UUID> students = new HashMap<>();
+		if (!personal.isEmpty()) {
+			appUserRepository.findByOrganizationIdInOrderByFullNameAsc(personal)
+					.forEach(member -> students.put(member.getOrganization().getId(), member.getId()));
 		}
-		List<AppUser> members = appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId);
-		return members.size() == 1 ? members.getFirst().getId() : null;
+		return students;
 	}
 
 	private static void markRead(CoordinatorConversation conversation, Side side, Instant at) {

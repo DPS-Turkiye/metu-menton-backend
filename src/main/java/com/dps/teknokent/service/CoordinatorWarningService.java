@@ -9,7 +9,6 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +29,7 @@ import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWorkEntryKind;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.ProgramFeature;
-import com.dps.teknokent.domain.ProgramStatus;
+import com.dps.teknokent.domain.ProgramLifecycle;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.HandleCoordinatorWarningRequest;
@@ -63,6 +62,7 @@ import com.dps.teknokent.repository.PeerDailyReportRepository;
 import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.PeerWeeklyReportRepository;
 import com.dps.teknokent.repository.UserMoment;
+import com.dps.teknokent.util.ProgramCalendar;
 
 import lombok.RequiredArgsConstructor;
 
@@ -170,7 +170,9 @@ public class CoordinatorWarningService {
 	}
 
 	private List<CoordinatorWarningResponse> of(AppUser actor, Program program, Instant now) {
-		if (program.getStatus() != ProgramStatus.ACTIVE) {
+		LocalDate today = calendar.today();
+		if (ProgramCalendar.lifecycle(program.getStatus(), program.getStartDate(), today) != ProgramLifecycle.ACTIVE
+				|| (program.getEndDate() != null && program.getEndDate().isBefore(today))) {
 			return List.of();
 		}
 		Set<ProgramFeature> runs = featureAccess.of(actor, program);
@@ -192,7 +194,10 @@ public class CoordinatorWarningService {
 		return warnings;
 	}
 
-	/** The program's approved students whose last login or activity is the program's days old or more. */
+	/**
+	 * The program's approved students whose last login or activity is the program's days old or more. Nobody is quiet
+	 * from before they could take part: the count starts at the approval and the program's start at the earliest.
+	 */
 	private List<CoordinatorWarningResponse> inactive(Program program, Scope scope, Instant now) {
 		int limit = program.getInactiveAfterDays();
 		List<AppUser> students = users
@@ -204,10 +209,12 @@ public class CoordinatorWarningService {
 		if (students.isEmpty()) {
 			return List.of();
 		}
+		Instant opened = program.getStartDate() == null ? null : calendar.startOf(program.getStartDate());
 		Map<UUID, Instant> last = lastActivity(students.stream().map(AppUser::getId).toList(), now);
 		List<CoordinatorWarningResponse> warnings = new ArrayList<>();
 		for (AppUser student : students) {
-			Instant since = latest(last.get(student.getId()), student.getCreatedAt());
+			Instant since = latest(latest(last.get(student.getId()), student.getLastSeenAt()),
+					latest(latest(student.getApprovedAt(), student.getCreatedAt()), opened));
 			int days = days(since, now);
 			if (since != null && days >= limit) {
 				warnings.add(warning(CoordinatorWarningKind.INACTIVE_STUDENT, program, student.getId().toString(),
@@ -224,7 +231,8 @@ public class CoordinatorWarningService {
 				.findNoShowsSince(List.of(program.getId()), now.minus(NO_SHOW_DAYS, ChronoUnit.DAYS),
 						MeetingStatus.CANCELLED)
 				.stream()
-				.filter(meeting -> scope.sees(meeting.getMentorshipRequest().getRequester().getId()))
+				.filter(meeting -> takesPart(meeting.getMentorshipRequest().getRequester(), program)
+						&& scope.sees(meeting.getMentorshipRequest().getRequester().getId()))
 				.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getRequester().getId()));
 		List<CoordinatorWarningResponse> warnings = new ArrayList<>();
 		for (List<Meeting> missed : byStudent.values()) {
@@ -244,10 +252,14 @@ public class CoordinatorWarningService {
 	 * The placed interns of the overseen units whose team work logged for last week, sent or not, is under the
 	 * program's share of their weekly team target. As in the week tracking, the week someone was placed in counts in
 	 * full;
-	 * someone placed in a later week, or with no work days set, owed nothing.
+	 * someone placed in a later week, or with no work days set, owed nothing, and so did everyone in a week the program
+	 * had not fully reached.
 	 */
 	private List<CoordinatorWarningResponse> hoursBehind(Program program, Scope scope) {
 		LocalDate lastWeek = calendar.weekStartOf(calendar.today()).minusDays(7);
+		if (program.getStartDate() != null && program.getStartDate().isAfter(lastWeek)) {
+			return List.of();
+		}
 		record Target(IskurPlacement placement, int minutes) {
 		}
 		List<Target> owed = new ArrayList<>();
@@ -271,7 +283,8 @@ public class CoordinatorWarningService {
 					.forEach(line -> teamMinutes.merge(line.getWeekId(), line.getMinutes(), Integer::sum));
 		}
 		int percent = program.getIskurHoursMinPercent();
-		Map<UUID, AppUser> people = people(owed.stream().map(target -> target.placement().getUserId()).toList());
+		Map<UUID, AppUser> people = people(owed.stream().map(target -> target.placement().getUserId()).toList(),
+				program);
 		List<CoordinatorWarningResponse> warnings = new ArrayList<>();
 		for (Target target : owed) {
 			UUID userId = target.placement().getUserId();
@@ -290,8 +303,9 @@ public class CoordinatorWarningService {
 
 	/**
 	 * Team channels and members' 1:1s with their leader where the latest messages are a member's, and the first of
-	 * them has waited the program's days for a reply. Anyone who is not a member of the team (a leader, a coordinator)
-	 * writing ends the wait. Each leader who owes the reply gets a line: every leader of the team for its channel, the
+	 * them has waited the program's days for a reply. Only a leader or a coordinator writing ends the wait: a message
+	 * from someone since moved out of the team, or with no sender left, is not a reply. Each leader who owes the reply
+	 * gets a line: every leader of the team for its channel, the
 	 * member's own leader for a 1:1.
 	 */
 	private List<CoordinatorWarningResponse> unanswered(Program program, Scope scope, Instant now) {
@@ -309,6 +323,10 @@ public class CoordinatorWarningService {
 		messages.findByChannelIdInAndCreatedAtAfterOrderByCreatedAtDescIdDesc(open.keySet(), floor)
 				.forEach(message -> recent.computeIfAbsent(message.getChannelId(), id -> new ArrayList<>())
 						.add(message));
+		Set<UUID> writers = recent.values().stream().flatMap(List::stream).map(IskurMessage::getSenderId)
+				.filter(Objects::nonNull).collect(Collectors.toSet());
+		Map<UUID, AppUser> senders = writers.isEmpty() ? Map.of()
+				: users.findAllById(writers).stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
 		record Wait(IskurChannel channel, UUID teamId, List<IskurMessage> run, Set<UUID> owers) {
 		}
 		List<Wait> waits = new ArrayList<>();
@@ -331,10 +349,14 @@ public class CoordinatorWarningService {
 			}
 			List<IskurMessage> run = new ArrayList<>();
 			for (IskurMessage message : entry.getValue()) {
-				if (message.getSenderId() == null || !askers.contains(message.getSenderId())) {
+				AppUser sender = message.getSenderId() == null ? null : senders.get(message.getSenderId());
+				if (sender != null && askers.contains(sender.getId())) {
+					if (takesPart(sender, program)) {
+						run.add(message);
+					}
+				} else if (sender != null && answers(sender, scope)) {
 					break;
 				}
-				run.add(message);
 			}
 			if (run.isEmpty() || days(run.getLast().getCreatedAt(), now) < limit) {
 				continue;
@@ -349,31 +371,32 @@ public class CoordinatorWarningService {
 		if (waits.isEmpty()) {
 			return List.of();
 		}
-		Set<UUID> ids = new HashSet<>();
-		waits.forEach(wait -> {
-			ids.addAll(wait.owers());
-			ids.add(wait.run().getLast().getSenderId());
-		});
-		Map<UUID, AppUser> people = people(ids);
+		Map<UUID, AppUser> leaders = people(waits.stream().flatMap(wait -> wait.owers().stream()).toList(), program);
 		Map<UUID, String> teamNames = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).stream()
 				.collect(Collectors.toMap(IskurTeam::getId, IskurTeam::getName));
 		List<CoordinatorWarningResponse> warnings = new ArrayList<>();
 		for (Wait wait : waits) {
 			IskurMessage first = wait.run().getLast();
-			AppUser asker = people.get(first.getSenderId());
+			AppUser asker = Objects.requireNonNull(senders.get(first.getSenderId()));
 			for (UUID owerId : wait.owers()) {
-				AppUser leader = people.get(owerId);
+				AppUser leader = leaders.get(owerId);
 				if (leader != null) {
 					warnings.add(warning(CoordinatorWarningKind.UNANSWERED_MESSAGE, program,
 							wait.channel().getId() + "/" + owerId + "/" + first.getId(), leader, limit,
 							days(first.getCreatedAt(), now),
-							wait.run().size(), null, 0, 0, asker == null ? null : asker.getFullName(),
+							wait.run().size(), null, 0, 0, asker.getFullName(),
 							teamNames.get(wait.teamId())));
 				}
 			}
 		}
 		warnings.sort(Comparator.comparingInt(CoordinatorWarningResponse::days).reversed());
 		return warnings;
+	}
+
+	private static boolean answers(AppUser sender, Scope scope) {
+		IskurPlacement placement = scope.placementOf(sender.getId());
+		return (placement != null && placement.getTeamRole() == IskurTeamRole.LEADER)
+				|| sender.has(UserRole.COORDINATOR) || sender.has(UserRole.ADMIN);
 	}
 
 	/** The team a channel belongs to: its own, or for a 1:1 the member's team. */
@@ -411,9 +434,16 @@ public class CoordinatorWarningService {
 		return last;
 	}
 
-	private Map<UUID, AppUser> people(Collection<UUID> ids) {
+	/** Those of {@code ids} who still take part in the program. */
+	private Map<UUID, AppUser> people(Collection<UUID> ids, Program program) {
 		return ids.isEmpty() ? Map.of()
-				: users.findAllById(ids).stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
+				: users.findAllById(ids).stream().filter(person -> takesPart(person, program))
+						.collect(Collectors.toMap(AppUser::getId, Function.identity()));
+	}
+
+	/** A deleted, rejected or moved account keeps its records, but nobody can help or write to it any more. */
+	private static boolean takesPart(AppUser person, Program program) {
+		return person.getStatus() == UserAccountStatus.APPROVED && program.getId().equals(person.getProgramId());
 	}
 
 	private static CoordinatorWarningResponse warning(CoordinatorWarningKind kind, Program program, String subjectKey,

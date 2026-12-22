@@ -7,6 +7,11 @@ ALTER TABLE program ADD CONSTRAINT chk_program_inactive_after_days CHECK (inacti
 ALTER TABLE program ADD CONSTRAINT chk_program_iskur_hours_min_percent CHECK (iskur_hours_min_percent BETWEEN 1 AND 100);
 ALTER TABLE program ADD CONSTRAINT chk_program_unanswered_message_days CHECK (unanswered_message_days BETWEEN 1 AND 30);
 
+-- What "inactive" counts from: when the browser last started a session, and when a pending account was approved. Both
+-- unknown for what happened before this migration.
+ALTER TABLE app_user ADD COLUMN last_seen_at TIMESTAMPTZ;
+ALTER TABLE app_user ADD COLUMN approved_at TIMESTAMPTZ;
+
 -- A warning a coordinator marked as handled: hidden from every coordinator of the program for seven days, unless its
 -- severity rises above the one stored here. One row per warning; handling it again moves the row.
 CREATE TABLE coordinator_warning_handled (

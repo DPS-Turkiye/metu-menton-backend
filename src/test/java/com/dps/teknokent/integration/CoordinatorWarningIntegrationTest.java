@@ -14,6 +14,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.UUID;
 
 import org.hamcrest.Matchers;
@@ -36,8 +38,10 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurChannel;
@@ -52,6 +56,7 @@ import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
+import com.dps.teknokent.entity.ProgramCoordinatorFeature;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurChannelRepository;
 import com.dps.teknokent.repository.IskurMessageRepository;
@@ -66,6 +71,8 @@ import com.dps.teknokent.repository.OrganizationRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.service.PeerReportCalendar;
+
+import jakarta.persistence.EntityManager;
 
 /**
  * The coordinator home's warnings through the ODTÜ edition's security chain and H2. Accounts are stamped with the real
@@ -109,6 +116,8 @@ class CoordinatorWarningIntegrationTest {
 	private MeetingRepository meetingRepository;
 	@Autowired
 	private OrganizationRepository organizationRepository;
+	@Autowired
+	private EntityManager entityManager;
 	@MockitoSpyBean
 	private PeerReportCalendar calendar;
 
@@ -319,6 +328,106 @@ class CoordinatorWarningIntegrationTest {
 	}
 
 	@Test
+	void aProgramWarnsOnlyBetweenItsDatesAndOnlyAboutTimeInsideIt() throws Exception {
+		LocalDate today = calendar.today();
+		dates(today.plusDays(1), null);
+		warnings(coordinator).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+		dates(null, today.minusDays(1));
+		warnings(coordinator).andExpect(jsonPath("$").isEmpty());
+
+		// Started in the middle of last week: nobody owed that week, and nobody has been quiet for 14 days yet.
+		dates(lastWeek.plusDays(1), today);
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'ISKUR_HOURS_BEHIND')]").isEmpty())
+				.andExpect(jsonPath("$[?(@.kind == 'INACTIVE_STUDENT')]").isEmpty())
+				.andExpect(jsonPath("$[?(@.kind == 'NO_SHOW')]").isNotEmpty());
+
+		dates(lastWeek, today);
+		warnings(coordinator).andExpect(jsonPath("$[?(@.kind == 'ISKUR_HOURS_BEHIND')]").isNotEmpty());
+	}
+
+	@Test
+	void aStudentWhoOnlyReadsOrWasJustApprovedIsNotInactive() throws Exception {
+		userRepository.recordSeenAt(zeynep.getId(), now.minus(Duration.ofDays(2)));
+		entityManager.clear();
+		warnings(coordinator).andExpect(jsonPath("$[?(@.kind == 'INACTIVE_STUDENT')]").isEmpty());
+
+		userRepository.recordSeenAt(zeynep.getId(), now.minus(Duration.ofDays(14)));
+		entityManager.clear();
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'INACTIVE_STUDENT')].days").value(Matchers.contains(14)));
+
+		AppUser saved = userRepository.findById(zeynep.getId()).orElseThrow();
+		saved.setApprovedAt(now.minus(Duration.ofDays(1)));
+		userRepository.saveAndFlush(saved);
+		warnings(coordinator).andExpect(jsonPath("$[?(@.kind == 'INACTIVE_STUDENT')]").isEmpty());
+	}
+
+	@Test
+	void anAccountThatIsNotApprovedAnyMoreGetsNoWarning() throws Exception {
+		for (AppUser gone : List.of(leader, ayse, zeynep)) {
+			gone.setStatus(gone.getId().equals(ayse.getId()) ? UserAccountStatus.DELETED : UserAccountStatus.REJECTED);
+			userRepository.saveAndFlush(gone);
+		}
+		warnings(coordinator).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	void onlyALeadersOrCoordinatorsMessageEndsTheWaitAndEveryLeaderOwesTheReply() throws Exception {
+		AppUser second = user("Deniz Uçar", UserRole.MENTEE, program.getId());
+		place(second, media, IskurTeamRole.LEADER, null);
+		// Kerem has been moved to another team since he wrote here: not a reply.
+		message(teamChannel, kerem, 1);
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].person.fullName")
+						.value(Matchers.containsInAnyOrder("Kaan Yurt", "Deniz Uçar")))
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].days").value(Matchers.contains(4, 4)));
+
+		message(teamChannel, coordinator, 0);
+		warnings(coordinator).andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')]").isEmpty());
+	}
+
+	@Test
+	void aSemesterCoordinatorSeesOnlyTheirFeaturesWarningsAndThreads() throws Exception {
+		program.setProgramType(ProgramType.SEMESTER);
+		program.setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR));
+		programRepository.saveAndFlush(program);
+		entityManager.persist(
+				new ProgramCoordinatorFeature(program.getId(), coordinator.getId(), ProgramFeature.ISKUR));
+		entityManager.persist(new ProgramCoordinatorFeature(program.getId(), otherCoordinator.getId(),
+				ProgramFeature.PEER_MENTORING));
+		entityManager.flush();
+
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'NO_SHOW')]").isEmpty())
+				.andExpect(jsonPath("$[?(@.kind == 'ISKUR_HOURS_BEHIND')]").isNotEmpty());
+		mockMvc.perform(get(WARNINGS).param("programId", program.getId().toString())
+				.with(signedInAs(otherCoordinator)))
+				.andExpect(jsonPath("$[?(@.kind == 'NO_SHOW')]").isNotEmpty())
+				.andExpect(jsonPath("$[?(@.kind == 'ISKUR_HOURS_BEHIND')]").isEmpty())
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')]").isEmpty());
+
+		// Kerem's thread is opened by the peer side; the İŞKUR coordinator of another unit neither opens nor lists it.
+		startWith(otherCoordinator, kerem).andExpect(status().isOk());
+		startWith(coordinator, kerem).andExpect(status().isBadRequest());
+		startWith(coordinator, ayse).andExpect(status().isOk());
+		mockMvc.perform(get("/api/coordinator-conversations").with(signedInAs(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[*].counterpartName").value(Matchers.contains("Ayşe Yıldız")));
+		mockMvc.perform(get("/api/coordinator-conversations").with(signedInAs(otherCoordinator)))
+				.andExpect(jsonPath("$[*].counterpartName")
+						.value(Matchers.containsInAnyOrder("Ayşe Yıldız", "Kerem Ak")));
+	}
+
+	@Test
+	void aStudentAndAMentorAreRefusedOnBothEndpoints() throws Exception {
+		for (AppUser outsider : List.of(ayse, user("Mentor Test", UserRole.MENTOR, null))) {
+			warnings(outsider).andExpect(status().is4xxClientError());
+			handle(outsider, "INACTIVE_STUDENT", zeynep.getId().toString()).andExpect(status().is4xxClientError());
+		}
+	}
+
+	@Test
 	void theProgramsSettingsMoveTheThresholds() throws Exception {
 		mockMvc.perform(put("/api/coordinator/programs/{id}", program.getId())
 				.contentType(MediaType.APPLICATION_JSON)
@@ -364,6 +473,18 @@ class CoordinatorWarningIntegrationTest {
 				.content("{\"programId\":\"%s\",\"studentId\":\"%s\"}".formatted(program.getId(), ece.getId()))
 				.with(signedInAs(coordinator)))
 				.andExpect(status().isBadRequest());
+	}
+
+	private void dates(LocalDate start, LocalDate end) {
+		program.setStartDate(start);
+		program.setEndDate(end);
+		programRepository.saveAndFlush(program);
+	}
+
+	private ResultActions startWith(AppUser actor, AppUser student) throws Exception {
+		return mockMvc.perform(post("/api/coordinator-conversations").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"programId\":\"%s\",\"studentId\":\"%s\"}".formatted(program.getId(), student.getId()))
+				.with(signedInAs(actor)));
 	}
 
 	private ResultActions warnings(AppUser actor) throws Exception {
