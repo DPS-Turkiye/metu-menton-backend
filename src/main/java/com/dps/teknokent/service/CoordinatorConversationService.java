@@ -67,6 +67,7 @@ public class CoordinatorConversationService {
 	private final MessageMailService messageMailService;
 	private final ProgramFeatureAccess featureAccess;
 	private final PersonalTeamService personalTeamService;
+	private final IskurUnitScope unitScope;
 
 	enum Side {
 		COORDINATOR,
@@ -109,18 +110,23 @@ public class CoordinatorConversationService {
 		AppUser actor = domainLookupService.requireUser(actorId);
 		Program program = programRepository.findById(request.programId())
 				.orElseThrow(() -> new ResourceNotFoundException("Program not found: " + request.programId()));
-		boolean student = request.studentId() != null;
-		if (!coordinates(actor, program, student)) {
+		UUID studentId = request.studentId();
+		if (!coordinates(actor, program, studentId)) {
 			throw new InvalidRequestException("Only the program coordinator can start a conversation.");
 		}
 		int chosen = (request.organizationId() == null ? 0 : 1) + (request.mentorId() == null ? 0 : 1)
-				+ (student ? 1 : 0);
+				+ (studentId == null ? 0 : 1);
 		if (chosen != 1) {
 			throw new InvalidRequestException("Choose either a team or a mentor, or a student.");
 		}
 		CoordinatorConversation conversation;
-		if (student) {
-			UUID organizationId = studentTeam(program, request.studentId()).getId();
+		if (studentId != null) {
+			Organization team = studentTeam(program, studentId);
+			// A student's startup team thread is the team's, peer-mentoring work like any team thread.
+			if (!team.isPersonal() && !coordinates(actor, program, null)) {
+				throw new InvalidRequestException("Only the program coordinator can start a conversation.");
+			}
+			UUID organizationId = team.getId();
 			conversation = conversationRepository.findByProgramIdAndOrganizationId(program.getId(), organizationId)
 					.orElseGet(() -> newConversation(program.getId(), organizationId, null));
 		} else if (request.organizationId() != null) {
@@ -269,7 +275,7 @@ public class CoordinatorConversationService {
 	private Side requireSide(AppUser actor, CoordinatorConversation conversation) {
 		Program program = programRepository.findById(conversation.getProgramId())
 				.orElseThrow(() -> new ResourceNotFoundException("Program not found: " + conversation.getProgramId()));
-		if (coordinates(actor, program, withStudent(conversation))) {
+		if (coordinates(actor, program, studentOf(conversation))) {
 			return Side.COORDINATOR;
 		}
 		if (actor.getId().equals(conversation.getMentorId())) {
@@ -284,20 +290,27 @@ public class CoordinatorConversationService {
 
 	/**
 	 * Coordinator ↔ mentor and coordinator ↔ team conversations are peer-mentoring work in a semester; a thread with
-	 * one
-	 * student (their personal team) is also İŞKUR's, whose warnings write to interns and leaders.
+	 * one student (their personal team) is also İŞKUR's, whose warnings write to interns and leaders, for the
+	 * coordinator whose unit oversees the student.
 	 */
-	private boolean coordinates(AppUser actor, Program program, boolean withStudent) {
+	private boolean coordinates(AppUser actor, Program program, @Nullable UUID studentId) {
 		return actor.has(UserRole.ADMIN)
 				|| (actor.has(UserRole.COORDINATOR)
 						&& ProgramCoordination.coordinates(program, actor.getId(), programCoordinatorRepository)
 						&& (featureAccess.opens(actor, program, ProgramFeature.PEER_MENTORING)
-								|| (withStudent && featureAccess.opens(actor, program, ProgramFeature.ISKUR))));
+								|| (studentId != null && featureAccess.opens(actor, program, ProgramFeature.ISKUR)
+										&& unitScope.oversees(actor.getId(), program.getId(), studentId))));
 	}
 
-	private boolean withStudent(CoordinatorConversation conversation) {
-		return conversation.getOrganizationId() != null && organizationRepository
-				.findById(conversation.getOrganizationId()).map(Organization::isPersonal).orElse(false);
+	/** The student a personal-team thread is with, or null for a mentor's or a startup team's thread. */
+	private @Nullable UUID studentOf(CoordinatorConversation conversation) {
+		UUID organizationId = conversation.getOrganizationId();
+		if (organizationId == null || !organizationRepository.findById(organizationId)
+				.map(Organization::isPersonal).orElse(false)) {
+			return null;
+		}
+		List<AppUser> members = appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId);
+		return members.size() == 1 ? members.getFirst().getId() : null;
 	}
 
 	private static void markRead(CoordinatorConversation conversation, Side side, Instant at) {

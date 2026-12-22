@@ -84,6 +84,8 @@ class CoordinatorConversationServiceTest {
 	private ProgramFeatureAccess featureAccess;
 	@Mock
 	private PersonalTeamService personalTeamService;
+	@Mock
+	private IskurUnitScope unitScope;
 	@InjectMocks
 	private CoordinatorConversationService service;
 
@@ -422,6 +424,7 @@ class CoordinatorConversationServiceTest {
 		personal.setId(LUMEN_ID);
 		personal.setPersonal(true);
 		when(personalTeamService.ensureFor(student)).thenReturn(personal);
+		when(unitScope.oversees(COORDINATOR_ID, PROGRAM_ID, MEMBER_ID)).thenReturn(true);
 		when(conversationRepository.findByProgramIdAndOrganizationId(PROGRAM_ID, LUMEN_ID))
 				.thenReturn(Optional.empty());
 		when(conversationRepository.save(any(CoordinatorConversation.class)))
@@ -437,6 +440,35 @@ class CoordinatorConversationServiceTest {
 				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null)))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("Only the program coordinator");
+	}
+
+	@Test
+	void aCoordinatorWhoRunsOnlyIskurReachesOnlyTheirUnitsStudentsAndNoStartupTeam() {
+		when(domainLookupService.requireUser(COORDINATOR_ID))
+				.thenReturn(user(COORDINATOR_ID, UserRole.COORDINATOR, null));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
+		when(featureAccess.opens(any(), any(), eq(ProgramFeature.PEER_MENTORING))).thenReturn(false);
+		UUID otherUnitsIntern = UUID.randomUUID();
+		when(unitScope.oversees(COORDINATOR_ID, PROGRAM_ID, otherUnitsIntern)).thenReturn(false);
+		AppUser founder = user(MEMBER_ID, UserRole.MENTEE, null);
+		founder.setProgramId(PROGRAM_ID);
+		when(appUserRepository.findById(MEMBER_ID)).thenReturn(Optional.of(founder));
+		when(unitScope.oversees(COORDINATOR_ID, PROGRAM_ID, MEMBER_ID)).thenReturn(true);
+		Organization startup = new Organization();
+		startup.setId(TERRA_ID);
+		when(personalTeamService.ensureFor(founder)).thenReturn(startup);
+		lenient().when(programStartupRepository.findByProgramIdAndOrganizationId(PROGRAM_ID, TERRA_ID))
+				.thenReturn(Optional.of(new ProgramStartup()));
+
+		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, otherUnitsIntern)))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("Only the program coordinator");
+		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, MEMBER_ID)))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("Only the program coordinator");
+		verifyNoInteractions(conversationRepository);
 	}
 
 	@Test

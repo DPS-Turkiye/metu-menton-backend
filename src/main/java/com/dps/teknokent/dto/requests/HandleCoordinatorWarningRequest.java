@@ -12,5 +12,5 @@ import jakarta.validation.constraints.Size;
 public record HandleCoordinatorWarningRequest(
 		@NotNull UUID programId,
 		@NotNull CoordinatorWarningKind kind,
-		@NotBlank @Size(max = 80) String subjectKey) {
+		@NotBlank @Size(max = 120) String subjectKey) {
 }

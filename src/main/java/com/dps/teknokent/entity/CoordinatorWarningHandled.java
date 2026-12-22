@@ -38,7 +38,7 @@ public class CoordinatorWarningHandled {
 	@Column(nullable = false, length = 24)
 	private CoordinatorWarningKind kind;
 
-	@Column(name = "subject_key", nullable = false, length = 80)
+	@Column(name = "subject_key", nullable = false, length = 120)
 	private String subjectKey;
 
 	@Column(nullable = false)

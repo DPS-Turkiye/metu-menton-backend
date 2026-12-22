@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.UUID;
 
 import org.hamcrest.Matchers;
@@ -121,6 +122,10 @@ class CoordinatorWarningIntegrationTest {
 	private AppUser zeynep;
 	private AppUser kerem;
 	private MentorshipRequest zeynepsMatch;
+	private Meeting zeynepsLatestMiss;
+	private IskurTeam media;
+	private IskurChannel teamChannel;
+	private IskurChannel direct;
 	private LocalDate lastWeek;
 
 	@BeforeEach
@@ -136,7 +141,7 @@ class CoordinatorWarningIntegrationTest {
 		Program elsewhere = program("Başka Program");
 		coordinatorOf(elsewhere, otherCoordinator);
 
-		IskurTeam media = teamRepository.saveAndFlush(new IskurTeam(unit("Kreatif", coordinator), "Medya", 0, now));
+		media = teamRepository.saveAndFlush(new IskurTeam(unit("Kreatif", coordinator), "Medya", 0, now));
 		IskurTeam research = teamRepository
 				.saveAndFlush(new IskurTeam(unit("Araştırma", otherCoordinator), "Araştırma", 0, now));
 		leader = user("Kaan Yurt", UserRole.MENTEE, program.getId());
@@ -152,10 +157,10 @@ class CoordinatorWarningIntegrationTest {
 
 		// The team channel: Ayşe asked four days ago and again two days ago, and nobody answered. Mert's 1:1 with the
 		// leader was answered. These messages are also the three's latest activity.
-		IskurChannel teamChannel = channel(IskurChannelKind.TEAM, media);
+		teamChannel = channel(IskurChannelKind.TEAM, media);
 		message(teamChannel, ayse, 4);
 		message(teamChannel, ayse, 2);
-		IskurChannel direct = channel(IskurChannelKind.LEADER_DIRECT, null);
+		direct = channel(IskurChannelKind.LEADER_DIRECT, null);
 		direct.setLeaderId(leader.getId());
 		direct.setMemberId(mert.getId());
 		channelRepository.saveAndFlush(direct);
@@ -168,7 +173,7 @@ class CoordinatorWarningIntegrationTest {
 
 		// Zeynep missed two sessions in the last two weeks with Mert; one older miss no longer counts.
 		zeynepsMatch = match(zeynep, mert);
-		noShow(3);
+		zeynepsLatestMiss = noShow(3);
 		noShow(10);
 		noShow(20);
 	}
@@ -234,7 +239,8 @@ class CoordinatorWarningIntegrationTest {
 
 	@Test
 	void aHandledWarningStaysHiddenUntilItGetsWorse() throws Exception {
-		handle(coordinator, "NO_SHOW", zeynep.getId().toString()).andExpect(status().isNoContent());
+		handle(coordinator, "NO_SHOW", zeynep.getId() + "/" + zeynepsLatestMiss.getId())
+				.andExpect(status().isNoContent());
 		handle(coordinator, "INACTIVE_STUDENT", zeynep.getId().toString()).andExpect(status().isNoContent());
 
 		// Hidden for every coordinator of the program, not only the one who handled it.
@@ -259,10 +265,57 @@ class CoordinatorWarningIntegrationTest {
 	void onlyAShownWarningCanBeHandledAndAnAdminOnlyViews() throws Exception {
 		handle(coordinator, "INACTIVE_STUDENT", ayse.getId().toString()).andExpect(status().isNotFound());
 		handle(coordinator, "ISKUR_HOURS_BEHIND", kerem.getId() + "/" + lastWeek).andExpect(status().isNotFound());
-		handle(admin, "NO_SHOW", zeynep.getId().toString()).andExpect(status().isBadRequest());
+		handle(admin, "NO_SHOW", zeynep.getId() + "/" + zeynepsLatestMiss.getId()).andExpect(status().isBadRequest());
 		mockMvc.perform(post(WARNINGS + "/handled").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"programId\":\"%s\",\"kind\":\"NO_SHOW\",\"subjectKey\":\"\"}".formatted(program.getId()))
 				.with(signedInAs(coordinator))).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void aNewWaitAfterAReplyIsANewWarningEvenWhenTheOldOneWasHandled() throws Exception {
+		IskurMessage firstAsk = messageRepository.findAll().stream()
+				.filter(message -> message.getChannelId().equals(teamChannel.getId()))
+				.min(Comparator.comparing(IskurMessage::getCreatedAt)).orElseThrow();
+		handle(coordinator, "UNANSWERED_MESSAGE", teamChannel.getId() + "/" + leader.getId() + "/" + firstAsk.getId())
+				.andExpect(status().isNoContent());
+		warnings(coordinator).andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')]").isEmpty());
+
+		// The leader answers, Ayşe asks once more, and four days pass with no reply: one message, a new wait.
+		message(teamChannel, leader, 1);
+		message(teamChannel, ayse, 0);
+		doReturn(now.plus(Duration.ofDays(4))).when(calendar).now();
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].count").value(Matchers.contains(1)))
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].days").value(Matchers.contains(4)));
+	}
+
+	@Test
+	void aWaitAtTheLongestLimitStillCountsAndAFormerLeaderOwesNothing() throws Exception {
+		Program saved = programRepository.findById(program.getId()).orElseThrow();
+		saved.setUnansweredMessageDays(30);
+		programRepository.saveAndFlush(saved);
+		message(direct, mert, 31);
+		message(direct, mert, 31);
+		messageRepository.findAll().stream()
+				.filter(message -> message.getChannelId().equals(direct.getId())
+						&& !message.getCreatedAt().isBefore(now.minus(Duration.ofDays(5))))
+				.forEach(messageRepository::delete);
+		direct.setLastMessageAt(now.minus(Duration.ofDays(31)));
+		channelRepository.saveAndFlush(direct);
+
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].relatedName")
+						.value(Matchers.contains("Mert Demir")))
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].days").value(Matchers.contains(31)));
+
+		// Mert now answers to Ayşe as his leader; the old 1:1 is no longer Kaan's to answer.
+		IskurPlacement mertsPlace = placementRepository.findByProgramIdAndUserId(program.getId(), mert.getId())
+				.orElseThrow();
+		mertsPlace.setLeaderId(ayse.getId());
+		placementRepository.saveAndFlush(mertsPlace);
+		warnings(coordinator)
+				.andExpect(jsonPath("$[?(@.kind == 'UNANSWERED_MESSAGE')].relatedName")
+						.value(Matchers.not(Matchers.hasItem("Mert Demir"))));
 	}
 
 	@Test
@@ -392,7 +445,7 @@ class CoordinatorWarningIntegrationTest {
 		return requestRepository.saveAndFlush(request);
 	}
 
-	private void noShow(int daysAgo) {
+	private Meeting noShow(int daysAgo) {
 		Meeting meeting = new Meeting();
 		meeting.setOrganization(zeynepsMatch.getOrganization());
 		meeting.setMentor(zeynepsMatch.getMentor());
@@ -401,7 +454,7 @@ class CoordinatorWarningIntegrationTest {
 		meeting.setDurationMinutes(45);
 		meeting.setStatus(MeetingStatus.SCHEDULED);
 		meeting.setNoShowAt(now.minus(Duration.ofDays(daysAgo)).plus(Duration.ofHours(1)));
-		meetingRepository.saveAndFlush(meeting);
+		return meetingRepository.saveAndFlush(meeting);
 	}
 
 	private AppUser user(String name, UserRole role, UUID programId) {

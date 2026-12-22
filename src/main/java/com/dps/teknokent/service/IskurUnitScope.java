@@ -12,6 +12,7 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
@@ -35,6 +36,7 @@ public class IskurUnitScope {
 	private final IskurTeamRepository teams;
 	private final ProgramRepository programs;
 	private final ProgramCoordinatorRepository programCoordinators;
+	private final IskurPlacementRepository placements;
 
 	/** Answers whether the caller oversees a team of the program, by team id. */
 	Predicate<UUID> teamsOf(UUID actorId, UUID programId) {
@@ -54,5 +56,14 @@ public class IskurUnitScope {
 				.map(IskurTeam::getId)
 				.collect(Collectors.toSet());
 		return ownTeams::contains;
+	}
+
+	/**
+	 * Answers whether the caller oversees a student of the program: one not placed, or placed in a team they oversee.
+	 */
+	boolean oversees(UUID actorId, UUID programId, UUID studentId) {
+		return placements.findByProgramIdAndUserId(programId, studentId)
+				.map(placement -> teamsOf(actorId, programId).test(placement.getTeamId()))
+				.orElse(true);
 	}
 }

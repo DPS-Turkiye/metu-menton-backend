@@ -49,6 +49,7 @@ import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserIdentityRepository;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.CoordinatorMessageRepository;
 import com.dps.teknokent.repository.CoordinatorWarningHandledRepository;
 import com.dps.teknokent.repository.IskurChannelRepository;
 import com.dps.teknokent.repository.IskurMessageRepository;
@@ -104,6 +105,7 @@ public class CoordinatorWarningService {
 	private final IskurPlacementRepository placements;
 	private final IskurTeamRepository teams;
 	private final CoordinatorWarningHandledRepository handledMarks;
+	private final CoordinatorMessageRepository coordinatorMessages;
 
 	/** The warnings of every program the caller runs, or only of {@code programId}, without the handled ones. */
 	@Transactional(readOnly = true)
@@ -228,9 +230,10 @@ public class CoordinatorWarningService {
 		for (List<Meeting> missed : byStudent.values()) {
 			Meeting latest = missed.stream().max(Comparator.comparing(Meeting::getScheduledAt)).orElseThrow();
 			AppUser student = latest.getMentorshipRequest().getRequester();
-			warnings.add(warning(CoordinatorWarningKind.NO_SHOW, program, student.getId().toString(), student,
-					NO_SHOW_DAYS, days(latest.getScheduledAt(), now), missed.size(), null, 0, 0,
-					latest.getMentorshipRequest().getMentor().getFullName(), null));
+			warnings.add(
+					warning(CoordinatorWarningKind.NO_SHOW, program, student.getId() + "/" + latest.getId(), student,
+							NO_SHOW_DAYS, days(latest.getScheduledAt(), now), missed.size(), null, 0, 0,
+							latest.getMentorshipRequest().getMentor().getFullName(), null));
 		}
 		warnings.sort(Comparator.comparingInt(CoordinatorWarningResponse::count).reversed()
 				.thenComparingInt(CoordinatorWarningResponse::days));
@@ -239,8 +242,9 @@ public class CoordinatorWarningService {
 
 	/**
 	 * The placed interns of the overseen units whose team work logged for last week, sent or not, is under the
-	 * program's share of their weekly team target. Someone placed after last week began, or with no work days set, owed
-	 * nothing.
+	 * program's share of their weekly team target. As in the week tracking, the week someone was placed in counts in
+	 * full;
+	 * someone placed in a later week, or with no work days set, owed nothing.
 	 */
 	private List<CoordinatorWarningResponse> hoursBehind(Program program, Scope scope) {
 		LocalDate lastWeek = calendar.weekStartOf(calendar.today()).minusDays(7);
@@ -291,7 +295,9 @@ public class CoordinatorWarningService {
 	 * member's own leader for a 1:1.
 	 */
 	private List<CoordinatorWarningResponse> unanswered(Program program, Scope scope, Instant now) {
-		Instant floor = now.minus(UNANSWERED_MAX_DAYS, ChronoUnit.DAYS);
+		int limit = program.getUnansweredMessageDays();
+		// Past the program's days, so a wait at the limit is still loaded whole enough to count.
+		Instant floor = now.minus(limit + UNANSWERED_MAX_DAYS, ChronoUnit.DAYS);
 		Map<UUID, IskurChannel> open = channels.findByProgramId(program.getId()).stream()
 				.filter(channel -> TEAM_CHANNELS.contains(channel.getKind()) && channel.getLastMessageAt() != null
 						&& channel.getLastMessageAt().isAfter(floor))
@@ -305,7 +311,6 @@ public class CoordinatorWarningService {
 						.add(message));
 		record Wait(IskurChannel channel, UUID teamId, List<IskurMessage> run, Set<UUID> owers) {
 		}
-		int limit = program.getUnansweredMessageDays();
 		List<Wait> waits = new ArrayList<>();
 		for (Map.Entry<UUID, List<IskurMessage>> entry : recent.entrySet()) {
 			IskurChannel channel = Objects.requireNonNull(open.get(entry.getKey()));
@@ -315,7 +320,12 @@ public class CoordinatorWarningService {
 			}
 			Set<UUID> askers;
 			if (channel.getKind() == IskurChannelKind.LEADER_DIRECT) {
-				askers = channel.getMemberId() == null ? Set.of() : Set.of(channel.getMemberId());
+				IskurPlacement member = channel.getMemberId() == null ? null : scope.placementOf(channel.getMemberId());
+				// A member moved to another leader keeps the old 1:1; the old leader owes them nothing any more.
+				if (member == null || !Objects.equals(member.getLeaderId(), channel.getLeaderId())) {
+					continue;
+				}
+				askers = Set.of(member.getUserId());
 			} else {
 				askers = scope.ofTeam(teamId, IskurTeamRole.MEMBER);
 			}
@@ -355,7 +365,8 @@ public class CoordinatorWarningService {
 				AppUser leader = people.get(owerId);
 				if (leader != null) {
 					warnings.add(warning(CoordinatorWarningKind.UNANSWERED_MESSAGE, program,
-							wait.channel().getId() + "/" + owerId, leader, limit, days(first.getCreatedAt(), now),
+							wait.channel().getId() + "/" + owerId + "/" + first.getId(), leader, limit,
+							days(first.getCreatedAt(), now),
 							wait.run().size(), null, 0, 0, asker == null ? null : asker.getFullName(),
 							teamNames.get(wait.teamId())));
 				}
@@ -376,7 +387,7 @@ public class CoordinatorWarningService {
 
 	/**
 	 * Each student's latest sign of life: an institution login, a peer session that took place, a request, a report
-	 * started or sent, a weekly log started, saved or sent, an İŞKUR message.
+	 * started or sent, a weekly log started, saved or sent, an İŞKUR message, a message to a coordinator.
 	 */
 	private Map<UUID, Instant> lastActivity(Collection<UUID> ids, Instant now) {
 		Map<UUID, Instant> last = new HashMap<>();
@@ -390,7 +401,8 @@ public class CoordinatorWarningService {
 				meetingReports.lastReportOf(ids),
 				weeks.lastWeekActivityOf(ids),
 				entries.lastEntryOf(ids),
-				messages.lastMessageOf(ids));
+				messages.lastMessageOf(ids),
+				coordinatorMessages.lastMessageOf(ids));
 		sources.forEach(moments -> moments.forEach(moment -> {
 			if (moment.at() != null) {
 				last.merge(moment.userId(), moment.at(), (a, b) -> a.isAfter(b) ? a : b);
