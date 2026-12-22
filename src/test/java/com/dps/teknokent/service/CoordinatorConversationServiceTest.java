@@ -478,18 +478,25 @@ class CoordinatorConversationServiceTest {
 		when(programRepository.findByCreatedByOrderByCreatedAtDesc(COORDINATOR_ID)).thenReturn(List.of(program()));
 		when(programCoordinatorRepository.findByUserId(COORDINATOR_ID)).thenReturn(List.of());
 		when(featureAccess.opens(any(), any(), eq(ProgramFeature.PEER_MENTORING))).thenReturn(false);
-		when(unitScope.studentsOf(COORDINATOR_ID, PROGRAM_ID)).thenReturn(MEMBER_ID::equals);
+		when(unitScope.studentsOf(COORDINATOR_ID, PROGRAM_ID)).thenReturn(id -> !id.equals(OUTSIDER_ID));
 		UUID othersTeamId = UUID.randomUUID();
 		CoordinatorConversation own = threadWith(LUMEN_ID);
-		when(conversationRepository.findByProgramIdIn(List.of(PROGRAM_ID)))
-				.thenReturn(List.of(own, threadWith(othersTeamId), teamConversation(), mentorConversation()));
-		when(organizationRepository.findAllById(any())).thenReturn(
-				List.of(team(LUMEN_ID, true), team(othersTeamId, true), team(TERRA_ID, false)));
+		// A personal team its student added someone to is no longer one student's thread.
+		UUID sharedTeamId = UUID.randomUUID();
+		when(conversationRepository.findByProgramIdIn(List.of(PROGRAM_ID))).thenReturn(List.of(own,
+				threadWith(othersTeamId), threadWith(sharedTeamId), teamConversation(), mentorConversation()));
+		when(organizationRepository.findAllById(any())).thenReturn(List.of(team(LUMEN_ID, true),
+				team(othersTeamId, true), team(sharedTeamId, true), team(TERRA_ID, false)));
 		AppUser mine = user(MEMBER_ID, UserRole.MENTEE, null);
 		mine.setOrganization(team(LUMEN_ID, true));
 		AppUser others = user(OUTSIDER_ID, UserRole.MENTEE, null);
 		others.setOrganization(team(othersTeamId, true));
-		when(appUserRepository.findByOrganizationIdInOrderByFullNameAsc(any())).thenReturn(List.of(mine, others));
+		AppUser founder = user(FOUNDER_ID, UserRole.MENTEE, null);
+		founder.setOrganization(team(sharedTeamId, true));
+		AppUser joined = user(MENTOR_ID, UserRole.MENTEE, null);
+		joined.setOrganization(team(sharedTeamId, true));
+		when(appUserRepository.findByOrganizationIdInOrderByFullNameAsc(any()))
+				.thenReturn(List.of(mine, others, founder, joined));
 		when(programRepository.findAllById(any())).thenReturn(List.of(program()));
 		when(appUserRepository.findAllById(any())).thenReturn(List.of(coordinator));
 
@@ -521,6 +528,35 @@ class CoordinatorConversationServiceTest {
 
 		verify(notificationService).create(eq(ownUnit), any(), any(), any(), any());
 		verify(notificationService, never()).create(eq(otherUnit), any(), any(), any(), any());
+		verify(messageMailService).sendNewMessage(eq(ownUnit), any(), any());
+		verify(messageMailService, never()).sendNewMessage(eq(otherUnit), any(), any());
+	}
+
+	@Test
+	void aReplyNoCoordinatorMayOpenGoesToTheProgramsAdminCreator() {
+		UUID adminId = UUID.randomUUID();
+		Program program = program();
+		program.setCreatedBy(adminId);
+		CoordinatorConversation thread = mentorConversation();
+		when(domainLookupService.requireUser(MENTOR_ID)).thenReturn(user(MENTOR_ID, UserRole.MENTOR, null));
+		when(conversationRepository.findById(thread.getId())).thenReturn(Optional.of(thread));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program));
+		when(featureAccess.opens(any(), any(), eq(ProgramFeature.PEER_MENTORING))).thenReturn(false);
+		ProgramCoordinator added = new ProgramCoordinator();
+		added.setProgramId(PROGRAM_ID);
+		added.setUserId(COORDINATOR_ID);
+		when(programCoordinatorRepository.findByProgramIdIn(any())).thenReturn(List.of(added));
+		AppUser admin = user(adminId, UserRole.ADMIN, null);
+		AppUser iskurOnly = user(COORDINATOR_ID, UserRole.COORDINATOR, null);
+		when(appUserRepository.findAllById(any())).thenReturn(List.of(admin, iskurOnly));
+		when(appUserRepository.findById(adminId)).thenReturn(Optional.of(admin));
+		when(messageRepository.save(any(CoordinatorMessage.class))).thenAnswer(saved -> saved.getArgument(0));
+
+		service.send(MENTOR_ID, thread.getId(), new SendCoordinatorMessageRequest(null, "Uygunum"));
+
+		verify(notificationService).create(eq(admin), any(), any(), any(), any());
+		verify(messageMailService).sendNewMessage(eq(admin), any(), any());
+		verify(notificationService, never()).create(eq(iskurOnly), any(), any(), any(), any());
 	}
 
 	@Test

@@ -247,10 +247,7 @@ public class CoordinatorConversationService {
 			String path = "/coordinator/messages?conversation=" + conversation.getId();
 			UUID studentId = studentOf(conversation);
 			programRepository.findById(conversation.getProgramId())
-					.map(program -> ProgramCoordination.runners(program, programCoordinatorRepository,
-							appUserRepository).stream()
-							.filter(runner -> runner.has(UserRole.ADMIN) || opens(runner, program, studentId))
-							.toList())
+					.map(program -> toTell(program, studentId))
 					.orElse(List.of())
 					.forEach(coordinator -> {
 						notificationService.create(
@@ -345,22 +342,39 @@ public class CoordinatorConversationService {
 						&& unitScope.studentsOf(coordinator.getId(), program.getId()).test(studentId));
 	}
 
+	/**
+	 * Who hears of a reply: those who run the program and may open the thread. When none of them may (an admin's
+	 * semester whose coordinators hold only İŞKUR, a mentor's reply), its admin creator, who can.
+	 */
+	private List<AppUser> toTell(Program program, @Nullable UUID studentId) {
+		List<AppUser> readers = ProgramCoordination.runners(program, programCoordinatorRepository, appUserRepository)
+				.stream()
+				.filter(runner -> runner.has(UserRole.ADMIN) || opens(runner, program, studentId))
+				.toList();
+		return readers.isEmpty()
+				? appUserRepository.findById(program.getCreatedBy()).filter(creator -> creator.has(UserRole.ADMIN))
+						.stream().toList()
+				: readers;
+	}
+
 	/** The student a personal-team thread is with, or null for a mentor's or a startup team's thread. */
 	private @Nullable UUID studentOf(CoordinatorConversation conversation) {
 		UUID organizationId = conversation.getOrganizationId();
 		return organizationId == null ? null : studentsByTeam(Set.of(organizationId)).get(organizationId);
 	}
 
-	/** The one student of each personal team among {@code organizationIds}. */
+	/** The one student of each personal team among {@code organizationIds}; a team someone joined is left out. */
 	private Map<UUID, UUID> studentsByTeam(Set<UUID> organizationIds) {
 		Set<UUID> personal = organizationRepository.findAllById(organizationIds).stream()
 				.filter(Organization::isPersonal).map(Organization::getId).collect(Collectors.toSet());
-		Map<UUID, UUID> students = new HashMap<>();
-		if (!personal.isEmpty()) {
-			appUserRepository.findByOrganizationIdInOrderByFullNameAsc(personal)
-					.forEach(member -> students.put(member.getOrganization().getId(), member.getId()));
+		if (personal.isEmpty()) {
+			return Map.of();
 		}
-		return students;
+		return appUserRepository.findByOrganizationIdInOrderByFullNameAsc(personal).stream()
+				.collect(Collectors.groupingBy(member -> member.getOrganization().getId()))
+				.entrySet().stream()
+				.filter(team -> team.getValue().size() == 1)
+				.collect(Collectors.toMap(Map.Entry::getKey, team -> team.getValue().getFirst().getId()));
 	}
 
 	private static void markRead(CoordinatorConversation conversation, Side side, Instant at) {

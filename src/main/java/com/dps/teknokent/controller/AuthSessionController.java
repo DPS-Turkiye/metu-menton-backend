@@ -3,6 +3,7 @@ package com.dps.teknokent.controller;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ import com.dps.teknokent.service.AppUserService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * The browser's session with the API. After signing in to Firebase the page sends its ID token here once; the
@@ -28,6 +30,7 @@ import lombok.RequiredArgsConstructor;
 @RestController
 @RequestMapping("/api/auth/session")
 @RequiredArgsConstructor
+@Slf4j
 public class AuthSessionController {
 
 	private static final String BEARER_PREFIX = "Bearer ";
@@ -51,7 +54,12 @@ public class AuthSessionController {
 		}
 		UUID userId = CurrentActor.requireSignedIn();
 		String token = sessions.issue(userId, CurrentActor.signedInAt());
-		users.recordSeen(userId);
+		try {
+			users.recordSeen(userId);
+		} catch (DataAccessException failure) {
+			// The stamp only feeds the coordinator's warnings; it must not stop a sign-in.
+			log.warn("Could not record that {} was seen", userId, failure);
+		}
 		boolean remember = body != null && Boolean.TRUE.equals(body.remember());
 		return ResponseEntity.noContent()
 				.header(HttpHeaders.SET_COOKIE,

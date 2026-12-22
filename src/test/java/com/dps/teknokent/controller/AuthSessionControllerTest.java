@@ -2,10 +2,12 @@ package com.dps.teknokent.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Clock;
@@ -20,6 +22,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -77,6 +80,17 @@ class AuthSessionControllerTest {
 		assertThat(claims.userId()).isEqualTo(USER);
 		assertThat(claims.signedInAt()).isEqualTo(SIGNED_IN_AT);
 		verify(users).recordSeen(USER);
+	}
+
+	@Test
+	void aFailedActivityStampDoesNotStopTheSignIn() throws Exception {
+		doThrow(new QueryTimeoutException("slow")).when(users).recordSeen(USER);
+
+		mockMvc.perform(post("/api/auth/session")
+				.with(authentication(signedIn()))
+				.header("Authorization", "Bearer firebase-id-token"))
+				.andExpect(status().isNoContent())
+				.andExpect(header().exists("Set-Cookie"));
 	}
 
 	@Test
