@@ -119,13 +119,13 @@ public class PeerMeetingReportService {
 
 	/**
 	 * A report can only be written for a session that took place, so sending it is the mentor's "Görüşme yapıldı"
-	 * too: without this a session with a sent report and a rating never reached the achievement badges.
+	 * too: without this a session with a sent report and a rating never reached the achievement badges. They are
+	 * checked again for a session already marked, as the report can give it a longer time.
 	 */
 	private void markHeld(Meeting meeting, AppUser mentor) {
-		if (meeting.getHeldConfirmedAt() != null) {
-			return;
+		if (meeting.getHeldConfirmedAt() == null) {
+			meeting.setHeldConfirmedAt(calendar.now());
 		}
-		meeting.setHeldConfirmedAt(calendar.now());
 		// The mentee is checked too: one who already rated the session can now reach "Aktif Mentee".
 		eventPublisher.publishEvent(new AchievementsMayChangeEvent(
 				Set.of(mentor.getId(), meeting.getMentorshipRequest().getRequester().getId())));

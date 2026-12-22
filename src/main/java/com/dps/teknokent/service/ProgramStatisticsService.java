@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -77,6 +78,7 @@ public class ProgramStatisticsService {
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MentorshipRepository mentorshipRepository;
 	private final MeetingRepository meetingRepository;
+	private final SessionMinutes sessionMinutes;
 	private final Clock clock;
 
 	@Autowired
@@ -88,10 +90,11 @@ public class ProgramStatisticsService {
 			InstitutionPersonRepository institutionPersonRepository,
 			MentorshipRequestRepository mentorshipRequestRepository,
 			MentorshipRepository mentorshipRepository,
-			MeetingRepository meetingRepository) {
+			MeetingRepository meetingRepository,
+			SessionMinutes sessionMinutes) {
 		this(programReportService, appUserRepository, programMentorRepository, mentorProfileRepository,
 				institutionPersonRepository, mentorshipRequestRepository, mentorshipRepository, meetingRepository,
-				Clock.systemUTC());
+				sessionMinutes, Clock.systemUTC());
 	}
 
 	ProgramStatisticsService(
@@ -103,6 +106,7 @@ public class ProgramStatisticsService {
 			MentorshipRequestRepository mentorshipRequestRepository,
 			MentorshipRepository mentorshipRepository,
 			MeetingRepository meetingRepository,
+			SessionMinutes sessionMinutes,
 			Clock clock) {
 		this.programReportService = programReportService;
 		this.appUserRepository = appUserRepository;
@@ -112,6 +116,7 @@ public class ProgramStatisticsService {
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.mentorshipRepository = mentorshipRepository;
 		this.meetingRepository = meetingRepository;
+		this.sessionMinutes = sessionMinutes;
 		this.clock = clock;
 	}
 
@@ -147,19 +152,22 @@ public class ProgramStatisticsService {
 		Map<UUID, List<Meeting>> meetingsByParticipant = attributeMeetings(programMeetings, participants,
 				membersByOrg);
 		Map<UUID, MentoringActivity> mentoring = mentoringActivity(programMeetings, participants, membersByOrg);
+		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(programMeetings);
 		Instant now = clock.instant();
 
 		Collator turkishOrder = (Collator) TURKISH.clone();
 		List<ParticipantRow> rows = participants.values().stream()
 				.map(person -> row(person, isPeerMentor(person, acceptedMentorIds), departments.get(person.getId()),
 						mentorProfiles.get(person.getId()), requests,
-						summarizeSessions(meetingsByParticipant.getOrDefault(person.getId(), List.of()), false, now),
+						summarizeSessions(meetingsByParticipant.getOrDefault(person.getId(), List.of()), false,
+								minutesOf, now),
 						mentoring.getOrDefault(person.getId(), NO_MENTORING)))
 				.sorted(Comparator.comparing(ParticipantRow::fullName, Comparator.nullsLast(turkishOrder))
 						.thenComparing(ParticipantRow::userId))
 				.toList();
 		return new ProgramStatisticsResponse(program.getId(),
-				summaryOf(rows, requests.total().toCounts(), summarizeSessions(programMeetings, true, now).counts()),
+				summaryOf(rows, requests.total().toCounts(),
+						summarizeSessions(programMeetings, true, minutesOf, now).counts()),
 				rows);
 	}
 
@@ -441,7 +449,8 @@ public class ProgramStatisticsService {
 	 * again and cancelled again counts twice. Scheduled means still to come: a session whose time has passed and
 	 * that the mentor never confirmed is not counted anywhere.
 	 */
-	static SessionAggregation summarizeSessions(List<Meeting> meetings, boolean programWide, Instant now) {
+	static SessionAggregation summarizeSessions(List<Meeting> meetings, boolean programWide,
+			ToIntFunction<Meeting> minutesOf, Instant now) {
 		Map<Object, Integer> heldSlots = new HashMap<>();
 		Set<Object> scheduledSlots = new HashSet<>();
 		int cancelled = 0;
@@ -454,8 +463,7 @@ public class ProgramStatisticsService {
 			}
 			Object slotKey = slotKey(meeting, programWide);
 			if (meeting.getHeldConfirmedAt() != null) {
-				int minutes = meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes();
-				heldSlots.merge(slotKey, minutes, Math::max);
+				heldSlots.merge(slotKey, minutesOf.applyAsInt(meeting), Math::max);
 				Instant at = meeting.getScheduledAt();
 				if (at != null && (lastHeldAt == null || at.isAfter(lastHeldAt))) {
 					lastHeldAt = at;

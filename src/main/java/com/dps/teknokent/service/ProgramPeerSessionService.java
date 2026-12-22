@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -51,18 +52,20 @@ public class ProgramPeerSessionService {
 
 	private final ProgramReportService programReportService;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
+	private final SessionMinutes sessionMinutes;
 	private final Clock clock;
 
 	@Autowired
 	public ProgramPeerSessionService(ProgramReportService programReportService,
-			MeetingFeedbackRepository meetingFeedbackRepository) {
-		this(programReportService, meetingFeedbackRepository, Clock.systemUTC());
+			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes) {
+		this(programReportService, meetingFeedbackRepository, sessionMinutes, Clock.systemUTC());
 	}
 
 	ProgramPeerSessionService(ProgramReportService programReportService,
-			MeetingFeedbackRepository meetingFeedbackRepository, Clock clock) {
+			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes, Clock clock) {
 		this.programReportService = programReportService;
 		this.meetingFeedbackRepository = meetingFeedbackRepository;
+		this.sessionMinutes = sessionMinutes;
 		this.clock = clock;
 	}
 
@@ -126,9 +129,11 @@ public class ProgramPeerSessionService {
 						|| menteeOf(meeting).getId().equals(filter.menteeId()))
 				.toList();
 		Map<UUID, Double> ratings = menteeRatings(meetings);
+		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(meetings);
 		Instant now = clock.instant();
 		return meetings.stream()
-				.map(meeting -> row(meeting, stateOf(meeting, now), ratings.get(meeting.getId())))
+				.map(meeting -> row(meeting, minutesOf.applyAsInt(meeting), stateOf(meeting, now),
+						ratings.get(meeting.getId())))
 				.filter(row -> filter.state() == null || row.state() == filter.state())
 				.toList();
 	}
@@ -199,7 +204,7 @@ public class ProgramPeerSessionService {
 		return Math.round(mean * 10) / 10.0;
 	}
 
-	private static ProgramPeerSessionsResponse.Row row(Meeting meeting, PeerSessionState state,
+	private static ProgramPeerSessionsResponse.Row row(Meeting meeting, int minutes, PeerSessionState state,
 			@Nullable Double rating) {
 		MentorshipRequest request = meeting.getMentorshipRequest();
 		AppUser mentee = menteeOf(meeting);
@@ -207,7 +212,7 @@ public class ProgramPeerSessionService {
 		return new ProgramPeerSessionsResponse.Row(
 				meeting.getId(),
 				meeting.getScheduledAt(),
-				meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes(),
+				minutes,
 				PeerMeetingFormat.of(request.getMeetingMode()),
 				PeerTopicCategory.fromText(request.getSupportArea()),
 				mentor == null ? null : new ProgramPeerSessionsResponse.Person(mentor.getId(), mentor.getFullName()),

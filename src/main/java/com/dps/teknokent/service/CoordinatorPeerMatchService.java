@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -56,25 +57,29 @@ public class CoordinatorPeerMatchService {
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MeetingRepository meetingRepository;
 	private final MeetingProposalRepository meetingProposalRepository;
+	private final SessionMinutes sessionMinutes;
 	private final Clock clock;
 
 	@Autowired
 	public CoordinatorPeerMatchService(CoordinatorProgramService programService, ProgramFeatureAccess featureAccess,
 			ProgramReportService programReportService, MentorshipRequestRepository mentorshipRequestRepository,
-			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository) {
+			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository,
+			SessionMinutes sessionMinutes) {
 		this(programService, featureAccess, programReportService, mentorshipRequestRepository, meetingRepository,
-				meetingProposalRepository, Clock.systemUTC());
+				meetingProposalRepository, sessionMinutes, Clock.systemUTC());
 	}
 
 	CoordinatorPeerMatchService(CoordinatorProgramService programService, ProgramFeatureAccess featureAccess,
 			ProgramReportService programReportService, MentorshipRequestRepository mentorshipRequestRepository,
-			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository, Clock clock) {
+			MeetingRepository meetingRepository, MeetingProposalRepository meetingProposalRepository,
+			SessionMinutes sessionMinutes, Clock clock) {
 		this.programService = programService;
 		this.featureAccess = featureAccess;
 		this.programReportService = programReportService;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.meetingRepository = meetingRepository;
 		this.meetingProposalRepository = meetingProposalRepository;
+		this.sessionMinutes = sessionMinutes;
 		this.clock = clock;
 	}
 
@@ -98,7 +103,9 @@ public class CoordinatorPeerMatchService {
 			return List.of();
 		}
 		List<UUID> matchIds = matches.stream().map(MentorshipRequest::getId).toList();
-		Map<UUID, List<Meeting>> sessions = meetingRepository.findByMentorshipRequestIdIn(matchIds).stream()
+		List<Meeting> meetings = meetingRepository.findByMentorshipRequestIdIn(matchIds);
+		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(meetings);
+		Map<UUID, List<Meeting>> sessions = meetings.stream()
 				.collect(Collectors.groupingBy(meeting -> meeting.getMentorshipRequest().getId()));
 		// A match has at most one pending proposal; the earliest wins should two ever coexist.
 		Map<UUID, Instant> proposed = meetingProposalRepository
@@ -108,7 +115,7 @@ public class CoordinatorPeerMatchService {
 		Instant now = clock.instant();
 		return matches.stream()
 				.map(request -> row(request, sessions.getOrDefault(request.getId(), List.of()),
-						proposed.get(request.getId()), now))
+						proposed.get(request.getId()), minutesOf, now))
 				.sorted(Comparator.comparingInt(CoordinatorPeerMatchService::rank)
 						.thenComparing(CoordinatorPeerMatchService::nextPlanned,
 								Comparator.nullsLast(Comparator.naturalOrder()))
@@ -137,7 +144,7 @@ public class CoordinatorPeerMatchService {
 	}
 
 	private static CoordinatorPeerMatchResponse row(MentorshipRequest request, List<Meeting> meetings,
-			@Nullable Instant proposedAt, Instant now) {
+			@Nullable Instant proposedAt, ToIntFunction<Meeting> minutesOf, Instant now) {
 		Program program = request.getProgram();
 		return new CoordinatorPeerMatchResponse(
 				request.getId(),
@@ -160,7 +167,7 @@ public class CoordinatorPeerMatchService {
 						.map(meeting -> new CoordinatorPeerMatchResponse.Session(
 								meeting.getId(),
 								meeting.getScheduledAt(),
-								meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes(),
+								minutesOf.applyAsInt(meeting),
 								ProgramPeerSessionService.stateOf(meeting, now)))
 						.toList());
 	}

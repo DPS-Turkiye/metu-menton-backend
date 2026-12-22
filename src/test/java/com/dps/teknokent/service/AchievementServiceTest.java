@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -39,10 +41,12 @@ import com.dps.teknokent.dto.responses.AchievementProgressResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.entity.UserBadge;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.UserBadgeRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -62,6 +66,11 @@ class AchievementServiceTest {
 	private BadgeService badgeService;
 	@Mock
 	private PlatformTransactionManager transactionManager;
+
+	// Without a sent report each session counts at its planned length.
+	private final PeerMeetingReportRepository reports = mock(PeerMeetingReportRepository.class);
+	@Spy
+	private SessionMinutes sessionMinutes = new SessionMinutes(reports);
 
 	@InjectMocks
 	private AchievementService service;
@@ -101,6 +110,26 @@ class AchievementServiceTest {
 
 		nine.add(held(MONDAY.plus(70, ChronoUnit.DAYS), 60));
 		assertThat(service.evaluate(mentor.getId(), true)).contains(BadgeCode.SESSIONS_10);
+	}
+
+	@Test
+	void twentyFiveHoursUseTheReportedLengthOnceTheReportIsSent() {
+		List<Meeting> sessions = new ArrayList<>();
+		for (int week = 0; week < 12; week++) {
+			sessions.add(held(MONDAY.plus(week * 7L, ChronoUnit.DAYS), 120));
+		}
+		when(meetings.findByMentorIdAndHeldConfirmedAtIsNotNull(mentor.getId())).thenReturn(sessions);
+		assertThat(service.evaluate(mentor.getId(), true)).doesNotContain(BadgeCode.HOURS_25);
+
+		PeerMeetingReport report = new PeerMeetingReport();
+		report.setMeetingId(sessions.get(0).getId());
+		report.setActualDurationMinutes(180);
+		report.setPreparationMinutes(30);
+		report.submit(MONDAY);
+		when(reports.findByMeetingIdIn(any())).thenReturn(List.of(report));
+
+		assertThat(service.progressOf(mentor.getId()).minutes()).isEqualTo(25 * 60);
+		assertThat(service.evaluate(mentor.getId(), true)).contains(BadgeCode.HOURS_25);
 	}
 
 	@Test

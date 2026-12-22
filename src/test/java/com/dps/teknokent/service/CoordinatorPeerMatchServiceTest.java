@@ -38,11 +38,13 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingProposal;
 import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.MeetingProposalRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 
 class CoordinatorPeerMatchServiceTest {
 
@@ -54,6 +56,7 @@ class CoordinatorPeerMatchServiceTest {
 	private final MentorshipRequestRepository requests = mock(MentorshipRequestRepository.class);
 	private final MeetingRepository meetings = mock(MeetingRepository.class);
 	private final MeetingProposalRepository proposals = mock(MeetingProposalRepository.class);
+	private final PeerMeetingReportRepository reports = mock(PeerMeetingReportRepository.class);
 	private final UUID actorId = UUID.randomUUID();
 	private final AppUser actor = new AppUser();
 	private final List<Meeting> booked = new ArrayList<>();
@@ -64,7 +67,7 @@ class CoordinatorPeerMatchServiceTest {
 	void setUp() {
 		actor.setId(actorId);
 		service = new CoordinatorPeerMatchService(programs, featureAccess, report, requests, meetings, proposals,
-				Clock.fixed(NOW, ZoneOffset.UTC));
+				new SessionMinutes(reports), Clock.fixed(NOW, ZoneOffset.UTC));
 		program = program("Akran Mentörlüğü", ProgramType.PEER_MENTORING, ProgramStatus.ACTIVE);
 		when(report.requireNamedReportReader(actorId, program.getId())).thenReturn(program);
 		when(meetings.findByMentorshipRequestIdIn(any())).thenReturn(booked);
@@ -107,6 +110,11 @@ class CoordinatorPeerMatchServiceTest {
 		MentorshipRequest match = request("CAREER_INTERNSHIP", MentorshipRequestStatus.ACCEPTED, days(-10));
 		Meeting held = meeting(match, days(-7), MeetingStatus.SCHEDULED);
 		held.setHeldConfirmedAt(days(-7));
+		PeerMeetingReport sent = new PeerMeetingReport();
+		sent.setMeetingId(held.getId());
+		sent.setActualDurationMinutes(35);
+		sent.submit(days(-6));
+		when(reports.findByMeetingIdIn(any())).thenReturn(List.of(sent));
 		Meeting noShow = meeting(match, days(-3), MeetingStatus.SCHEDULED);
 		noShow.setNoShowAt(days(-3));
 		Meeting unmarked = meeting(match, days(-1), MeetingStatus.SCHEDULED);
@@ -129,6 +137,8 @@ class CoordinatorPeerMatchServiceTest {
 		assertThat(row.sessions()).extracting(CoordinatorPeerMatchResponse.Session::state).containsExactly(
 				PeerSessionState.PLANNED, PeerSessionState.UNMARKED, PeerSessionState.NO_SHOW, PeerSessionState.HELD);
 		assertThat(row.sessions().get(1).durationMinutes()).isZero();
+		// The held session shows the length in its sent report, as the program report counts it.
+		assertThat(row.sessions().get(3).durationMinutes()).isEqualTo(35);
 	}
 
 	@Test

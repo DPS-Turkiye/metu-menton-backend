@@ -26,9 +26,11 @@ import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 
 class ProgramPeerSessionServiceTest {
 
@@ -40,6 +42,7 @@ class ProgramPeerSessionServiceTest {
 
 	private final ProgramReportService report = mock(ProgramReportService.class);
 	private final MeetingFeedbackRepository feedback = mock(MeetingFeedbackRepository.class);
+	private final PeerMeetingReportRepository reports = mock(PeerMeetingReportRepository.class);
 	private final UUID actor = UUID.randomUUID();
 	private final Program program = new Program();
 	private ProgramPeerSessionService service;
@@ -49,7 +52,8 @@ class ProgramPeerSessionServiceTest {
 	@BeforeEach
 	void setUp() {
 		program.setId(UUID.randomUUID());
-		service = new ProgramPeerSessionService(report, feedback, Clock.fixed(NOW, ZoneOffset.UTC));
+		service = new ProgramPeerSessionService(report, feedback,
+				new SessionMinutes(reports), Clock.fixed(NOW, ZoneOffset.UTC));
 		when(report.peerProgram(actor, program.getId())).thenReturn(program);
 		mentor = user("Mert Demir");
 		mentee = user("Ayşe Yıldız");
@@ -94,6 +98,20 @@ class ProgramPeerSessionServiceTest {
 
 		assertThat(service.sessions(actor, program.getId(), ALL, 0, 20).sessions().content()).singleElement()
 				.extracting(ProgramPeerSessionsResponse.Row::rating).isNull();
+	}
+
+	@Test
+	void aSessionShowsTheLengthInItsSentReport() {
+		Meeting session = meeting(NOW.minusSeconds(3600), MeetingStatus.SCHEDULED);
+		when(report.peerSessionsIn(program, FROM, TO)).thenReturn(List.of(session));
+		PeerMeetingReport sent = new PeerMeetingReport();
+		sent.setMeetingId(session.getId());
+		sent.setActualDurationMinutes(35);
+		sent.submit(NOW);
+		when(reports.findByMeetingIdIn(List.of(session.getId()))).thenReturn(List.of(sent));
+
+		assertThat(service.sessions(actor, program.getId(), ALL, 0, 20).sessions().content()).singleElement()
+				.extracting(ProgramPeerSessionsResponse.Row::durationMinutes).isEqualTo(35);
 	}
 
 	@Test
