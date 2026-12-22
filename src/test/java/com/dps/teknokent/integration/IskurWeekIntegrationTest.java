@@ -224,6 +224,10 @@ class IskurWeekIntegrationTest {
 				.andExpect(jsonPath("$.mentoring.activityMinutes").value(10))
 				.andExpect(jsonPath("$.mentoring.reportsSubmitted").value(1))
 				.andExpect(jsonPath("$.mentoring.reportsDue").value(2))
+				// Tuesday's reported meeting and activity, and Wednesday's meeting at its planned length.
+				.andExpect(jsonPath("$.mentoring.days[*].date").value(Matchers.contains("2026-11-16", "2026-11-17",
+						"2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22")))
+				.andExpect(jsonPath("$.mentoring.days[*].minutes").value(Matchers.contains(0, 45, 30, 0, 0, 0, 0)))
 				.andExpect(jsonPath("$.totals.mentoringMinutes").value(75))
 				.andExpect(jsonPath("$.totals.teamMinutes").value(0))
 				.andExpect(jsonPath("$.needsSupportActivity").value(false))

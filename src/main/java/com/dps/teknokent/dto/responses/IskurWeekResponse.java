@@ -50,7 +50,11 @@ public record IskurWeekResponse(
 	}
 
 	public record Mentoring(int meetingCount, int meetingMinutes, int activityMinutes, int supportMinutes,
-			int reportsSubmitted, int reportsDue, boolean meetingsAhead) {
+			int reportsSubmitted, int reportsDue, boolean meetingsAhead, List<MentoringDay> days) {
+	}
+
+	/** One day's meetings and other mentoring work, Monday to Sunday; its support lines are in {@code entries}. */
+	public record MentoringDay(LocalDate date, int minutes) {
 	}
 
 	public record Entry(UUID id, LocalDate date, IskurWorkEntryKind kind, @Nullable UUID taskId,
