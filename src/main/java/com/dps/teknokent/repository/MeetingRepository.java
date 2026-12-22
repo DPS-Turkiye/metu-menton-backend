@@ -234,4 +234,24 @@ public interface MeetingRepository extends JpaRepository<Meeting, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select m from Meeting m where m.mentorshipRequest.id = :requestId order by m.id")
 	List<Meeting> findAllByMentorshipRequestIdForUpdate(@Param("requestId") UUID requestId);
+
+	/** Each account's latest peer session that took place as the mentee: started, not cancelled, not a no-show. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(r.requester.id, max(m.scheduledAt)) from Meeting m join m.mentorshipRequest r "
+			+ "where r.requester.id in :userIds and m.scheduledAt <= :now and m.status <> :cancelled "
+			+ "and m.noShowAt is null group by r.requester.id")
+	List<UserMoment> lastSessionAsMenteeOf(@Param("userIds") Collection<UUID> userIds, @Param("now") Instant now,
+			@Param("cancelled") MeetingStatus cancelled);
+
+	/** As {@link #lastSessionAsMenteeOf}, as the peer mentor. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(r.mentor.id, max(m.scheduledAt)) from Meeting m join m.mentorshipRequest r "
+			+ "where r.mentor.id in :userIds and m.scheduledAt <= :now and m.status <> :cancelled "
+			+ "and m.noShowAt is null group by r.mentor.id")
+	List<UserMoment> lastSessionAsMentorOf(@Param("userIds") Collection<UUID> userIds, @Param("now") Instant now,
+			@Param("cancelled") MeetingStatus cancelled);
+
+	/** The peer sessions of the programs marked "Gelmedi" since {@code since}, with their match and its people. */
+	@Query("select m from Meeting m join fetch m.mentorshipRequest r join fetch r.requester join fetch r.mentor "
+			+ "where r.program.id in :programIds and m.noShowAt >= :since and m.status <> :cancelled")
+	List<Meeting> findNoShowsSince(@Param("programIds") Collection<UUID> programIds, @Param("since") Instant since,
+			@Param("cancelled") MeetingStatus cancelled);
 }

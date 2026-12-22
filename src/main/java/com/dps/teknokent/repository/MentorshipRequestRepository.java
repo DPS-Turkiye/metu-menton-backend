@@ -120,4 +120,9 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select r from MentorshipRequest r where r.id = :id")
 	Optional<MentorshipRequest> findForUpdate(@Param("id") UUID id);
+
+	/** Each account's latest request. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(r.requester.id, max(r.createdAt)) from MentorshipRequest r "
+			+ "where r.requester.id in :userIds group by r.requester.id")
+	List<UserMoment> lastRequestOf(@Param("userIds") Collection<UUID> userIds);
 }

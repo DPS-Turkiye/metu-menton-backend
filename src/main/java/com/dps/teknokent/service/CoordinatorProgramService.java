@@ -214,6 +214,15 @@ public class CoordinatorProgramService {
 		if (request.rosterOnly() != null) {
 			program.setRosterOnly(request.rosterOnly());
 		}
+		if (request.inactiveAfterDays() != null) {
+			program.setInactiveAfterDays(request.inactiveAfterDays());
+		}
+		if (request.iskurHoursMinPercent() != null) {
+			program.setIskurHoursMinPercent(request.iskurHoursMinPercent());
+		}
+		if (request.unansweredMessageDays() != null) {
+			program.setUnansweredMessageDays(request.unansweredMessageDays());
+		}
 		if (program.has(ProgramFeature.PEER_MENTORING)) {
 			program.setIndividualMentees(true);
 		} else if (request.individualMentees() != null) {
@@ -737,7 +746,10 @@ public class CoordinatorProgramService {
 						program.getBottleneckFlagDays(),
 						program.getEligibleEmailDomain(),
 						program.isRosterOnly(),
-						program.isIndividualMentees()),
+						program.isIndividualMentees(),
+						program.getInactiveAfterDays(),
+						program.getIskurHoursMinPercent(),
+						program.getUnansweredMessageDays()),
 				health(program, snapshot),
 				awaitingTeams,
 				upcoming,

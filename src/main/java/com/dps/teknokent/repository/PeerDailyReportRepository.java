@@ -7,6 +7,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.entity.PeerDailyReport;
@@ -28,4 +30,9 @@ public interface PeerDailyReportRepository extends JpaRepository<PeerDailyReport
 	long countByProgramIdAndStatusIn(UUID programId, Collection<PeerReportStatus> statuses);
 
 	long countByProgramIdAndMentorIdAndStatusIn(UUID programId, UUID mentorId, Collection<PeerReportStatus> statuses);
+
+	/** Each mentor's latest daily report, sent or started. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(d.mentorId, max(coalesce(d.submittedAt, d.createdAt))) from PeerDailyReport d "
+			+ "where d.mentorId in :userIds group by d.mentorId")
+	List<UserMoment> lastReportOf(@Param("userIds") Collection<UUID> userIds);
 }

@@ -63,6 +63,7 @@ public enum Edition {
 					"/api/coordinator/programs/*/training/**",
 					"/api/coordinator/peer-matches/**",
 					"/api/coordinator/iskur/**",
+					"/api/coordinator/warnings/**",
 					"/api/users/*/badges/**"));
 
 	private final ProgramType newProgramType;

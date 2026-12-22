@@ -31,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.dps.teknokent.domain.CoordinatorConversationCounterpart;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PermissionSource;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.SendCoordinatorMessageRequest;
 import com.dps.teknokent.dto.requests.StartCoordinatorConversationRequest;
@@ -81,6 +82,8 @@ class CoordinatorConversationServiceTest {
 	private MessageMailService messageMailService;
 	@Mock
 	private ProgramFeatureAccess featureAccess;
+	@Mock
+	private PersonalTeamService personalTeamService;
 	@InjectMocks
 	private CoordinatorConversationService service;
 
@@ -139,7 +142,7 @@ class CoordinatorConversationServiceTest {
 		stubNames();
 
 		var conversation = service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null));
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null));
 
 		assertThat(conversation.counterpartType()).isEqualTo(CoordinatorConversationCounterpart.TEAM);
 		assertThat(conversation.counterpartName()).isEqualTo("Terra");
@@ -156,7 +159,7 @@ class CoordinatorConversationServiceTest {
 				.thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, LUMEN_ID, null)))
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, LUMEN_ID, null, null)))
 				.isInstanceOf(InvalidRequestException.class);
 		verify(conversationRepository, never()).save(any());
 	}
@@ -395,7 +398,7 @@ class CoordinatorConversationServiceTest {
 		when(domainLookupService.requireUser(OUTSIDER_ID)).thenReturn(user(OUTSIDER_ID, UserRole.COORDINATOR, null));
 		when(domainLookupService.requireUser(MENTOR_ID)).thenReturn(user(MENTOR_ID, UserRole.MENTOR, null));
 		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
-		var request = new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null);
+		var request = new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null);
 
 		assertThatThrownBy(() -> service.start(OUTSIDER_ID, request))
 				.isInstanceOf(InvalidRequestException.class)
@@ -407,17 +410,70 @@ class CoordinatorConversationServiceTest {
 	}
 
 	@Test
+	void aCoordinatorWhoRunsOnlyIskurWritesToAStudentButNotToATeam() {
+		when(domainLookupService.requireUser(COORDINATOR_ID))
+				.thenReturn(user(COORDINATOR_ID, UserRole.COORDINATOR, null));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
+		when(featureAccess.opens(any(), any(), eq(ProgramFeature.PEER_MENTORING))).thenReturn(false);
+		AppUser student = user(MEMBER_ID, UserRole.MENTEE, null);
+		student.setProgramId(PROGRAM_ID);
+		when(appUserRepository.findById(MEMBER_ID)).thenReturn(Optional.of(student));
+		Organization personal = new Organization();
+		personal.setId(LUMEN_ID);
+		personal.setPersonal(true);
+		when(personalTeamService.ensureFor(student)).thenReturn(personal);
+		when(conversationRepository.findByProgramIdAndOrganizationId(PROGRAM_ID, LUMEN_ID))
+				.thenReturn(Optional.empty());
+		when(conversationRepository.save(any(CoordinatorConversation.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		stubNames();
+
+		var conversation = service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, MEMBER_ID));
+
+		assertThat(conversation.counterpartType()).isEqualTo(CoordinatorConversationCounterpart.TEAM);
+		assertThat(conversation.counterpartId()).isEqualTo(LUMEN_ID);
+		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null)))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("Only the program coordinator");
+	}
+
+	@Test
+	void aStudentWhoIsNotAnApprovedStudentOfTheProgramCannotBeMessaged() {
+		when(domainLookupService.requireUser(COORDINATOR_ID))
+				.thenReturn(user(COORDINATOR_ID, UserRole.COORDINATOR, null));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
+		AppUser elsewhere = user(MEMBER_ID, UserRole.MENTEE, null);
+		elsewhere.setProgramId(UUID.randomUUID());
+		when(appUserRepository.findById(MEMBER_ID)).thenReturn(Optional.of(elsewhere));
+		AppUser mentor = user(MENTOR_ID, UserRole.MENTOR, null);
+		mentor.setProgramId(PROGRAM_ID);
+		when(appUserRepository.findById(MENTOR_ID)).thenReturn(Optional.of(mentor));
+
+		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, MEMBER_ID)))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("student is not in the program");
+		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, MENTOR_ID)))
+				.isInstanceOf(InvalidRequestException.class)
+				.hasMessageContaining("student is not in the program");
+		verifyNoInteractions(personalTeamService, conversationRepository);
+	}
+
+	@Test
 	void aConversationIsWithEitherATeamOrAMentor() {
 		when(domainLookupService.requireUser(COORDINATOR_ID))
 				.thenReturn(user(COORDINATOR_ID, UserRole.COORDINATOR, null));
 		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(program()));
 
 		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, MENTOR_ID)))
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, MENTOR_ID, null)))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("either a team or a mentor");
 		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null)))
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, null, null)))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("either a team or a mentor");
 		verifyNoInteractions(conversationRepository);
@@ -430,7 +486,7 @@ class CoordinatorConversationServiceTest {
 		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null)))
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null)))
 				.isInstanceOf(ResourceNotFoundException.class)
 				.hasMessageContaining(PROGRAM_ID.toString());
 	}
@@ -443,7 +499,7 @@ class CoordinatorConversationServiceTest {
 		when(programMentorRepository.findByProgramIdAndMentorId(PROGRAM_ID, MENTOR_ID)).thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, MENTOR_ID)))
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, MENTOR_ID, null)))
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("mentor is not in the program");
 		verifyNoInteractions(conversationRepository);
@@ -465,7 +521,7 @@ class CoordinatorConversationServiceTest {
 				.thenReturn(List.of(user(COORDINATOR_ID, UserRole.COORDINATOR, null), mentor));
 
 		var conversation = service.start(OUTSIDER_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, MENTOR_ID));
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, null, MENTOR_ID, null));
 
 		assertThat(conversation.counterpartType()).isEqualTo(CoordinatorConversationCounterpart.MENTOR);
 		assertThat(conversation.counterpartId()).isEqualTo(MENTOR_ID);
@@ -491,7 +547,7 @@ class CoordinatorConversationServiceTest {
 		stubNames();
 
 		var conversation = service.start(COORDINATOR_ID,
-				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null));
+				new StartCoordinatorConversationRequest(null, PROGRAM_ID, TERRA_ID, null, null));
 
 		assertThat(conversation.id()).isEqualTo(CONVERSATION_ID);
 		verify(conversationRepository, never()).save(any());
