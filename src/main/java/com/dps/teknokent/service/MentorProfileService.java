@@ -274,9 +274,8 @@ public class MentorProfileService {
 			for (ZonedDateTime at = cursor; !at.plusMinutes(rule.getSlotMinutes()).isAfter(dayEnd); at = at
 					.plusMinutes(rule.getSlotMinutes())) {
 				Instant startsAt = at.toInstant();
-				// Skip anything already past, and anything overlapping a slot the mentor added by hand or one kept for
-				// a
-				// booking: with another session length, a new slot can start inside a booked hour.
+				// Skip anything already past, and anything overlapping a slot added by hand or kept for a booking:
+				// with another session length, a new slot can start inside a booked hour.
 				if (!startsAt.isAfter(Instant.now())
 						|| isExcluded(mentor.getId(), at.toLocalDate())
 						|| overlapsAny(existing, startsAt, rule.getSlotMinutes())) {
