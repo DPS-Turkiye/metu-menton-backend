@@ -77,6 +77,18 @@ public class Program {
 	@Column(name = "bottleneck_flag_days", nullable = false)
 	private int bottleneckFlagDays = 21;
 
+	/** The coordinator home's warnings: a student with no login and no activity for this many days is inactive. */
+	@Column(name = "inactive_after_days", nullable = false)
+	private int inactiveAfterDays = 14;
+
+	/** An İŞKUR intern who logged under this share of last week's team target is behind. */
+	@Column(name = "iskur_hours_min_percent", nullable = false)
+	private int iskurHoursMinPercent = 80;
+
+	/** An İŞKUR team or 1:1 message with no reply for this many days is unanswered. */
+	@Column(name = "unanswered_message_days", nullable = false)
+	private int unansweredMessageDays = 3;
+
 	/** Lowercase, no "@"; subdomains count. Null lets any address join. */
 	@Column(name = "eligible_email_domain")
 	private String eligibleEmailDomain;

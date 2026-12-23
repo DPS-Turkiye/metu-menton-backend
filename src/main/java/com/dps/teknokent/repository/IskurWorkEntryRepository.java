@@ -23,4 +23,9 @@ public interface IskurWorkEntryRepository extends JpaRepository<IskurWorkEntry, 
 	@Modifying(flushAutomatically = true)
 	@Query("update IskurWorkEntry entry set entry.taskId = null where entry.taskId = :taskId")
 	void detachTask(@Param("taskId") UUID taskId);
+
+	/** Each intern's latest saved weekly-log line (saving a day writes its lines anew). */
+	@Query("select new com.dps.teknokent.repository.UserMoment(w.userId, max(e.createdAt)) from IskurWorkEntry e, IskurWorkWeek w "
+			+ "where w.id = e.weekId and w.userId in :userIds group by w.userId")
+	List<UserMoment> lastEntryOf(@Param("userIds") Collection<UUID> userIds);
 }

@@ -27,5 +27,8 @@ public record UpdateProgramDetailsRequest(
 		@Min(1) @Max(365) Integer bottleneckFlagDays,
 		@Size(max = 255) String eligibleEmailDomain,
 		Boolean rosterOnly,
-		Boolean individualMentees) {
+		Boolean individualMentees,
+		@Min(1) @Max(90) Integer inactiveAfterDays,
+		@Min(1) @Max(100) Integer iskurHoursMinPercent,
+		@Min(1) @Max(30) Integer unansweredMessageDays) {
 }

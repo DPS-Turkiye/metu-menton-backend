@@ -2,13 +2,16 @@ package com.dps.teknokent.service;
 
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -18,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.CoordinatorConversationCounterpart;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.SendCoordinatorMessageRequest;
 import com.dps.teknokent.dto.requests.StartCoordinatorConversationRequest;
@@ -65,6 +69,8 @@ public class CoordinatorConversationService {
 	private final NotificationService notificationService;
 	private final MessageMailService messageMailService;
 	private final ProgramFeatureAccess featureAccess;
+	private final PersonalTeamService personalTeamService;
+	private final IskurUnitScope unitScope;
 
 	enum Side {
 		COORDINATOR,
@@ -78,10 +84,11 @@ public class CoordinatorConversationService {
 		if (actor.has(UserRole.ADMIN)) {
 			conversations = conversationRepository.findAll();
 		} else if (actor.has(UserRole.COORDINATOR)) {
-			List<UUID> programIds = ProgramCoordination.programsOf(
-					actor.getId(), programRepository, programCoordinatorRepository).stream()
-					.map(Program::getId).toList();
-			conversations = programIds.isEmpty() ? List.of() : conversationRepository.findByProgramIdIn(programIds);
+			List<Program> programs = ProgramCoordination.programsOf(
+					actor.getId(), programRepository, programCoordinatorRepository);
+			conversations = programs.isEmpty() ? List.of()
+					: readable(actor, programs, conversationRepository.findByProgramIdIn(
+							programs.stream().map(Program::getId).toList()));
 		} else {
 			// Both sides for an account that mentors and is also on a team.
 			Map<UUID, CoordinatorConversation> own = new LinkedHashMap<>();
@@ -102,19 +109,62 @@ public class CoordinatorConversationService {
 		return toResponses(conversations, side);
 	}
 
+	/** The threads of the caller's programs they may also open, by the rule of {@link #opens}, in a few reads. */
+	private List<CoordinatorConversation> readable(AppUser actor, List<Program> programs,
+			List<CoordinatorConversation> conversations) {
+		Set<UUID> everyThread = new HashSet<>();
+		Map<UUID, Predicate<UUID>> ownStudents = new HashMap<>();
+		for (Program program : programs) {
+			if (featureAccess.opens(actor, program, ProgramFeature.PEER_MENTORING)) {
+				everyThread.add(program.getId());
+			} else if (featureAccess.opens(actor, program, ProgramFeature.ISKUR)) {
+				ownStudents.put(program.getId(), unitScope.studentsOf(actor.getId(), program.getId()));
+			}
+		}
+		Map<UUID, UUID> studentByTeam = ownStudents.isEmpty() ? Map.of()
+				: studentsByTeam(conversations.stream()
+						.filter(conversation -> ownStudents.containsKey(conversation.getProgramId()))
+						.map(CoordinatorConversation::getOrganizationId).filter(Objects::nonNull)
+						.collect(Collectors.toSet()));
+		return conversations.stream()
+				.filter(conversation -> {
+					if (everyThread.contains(conversation.getProgramId())
+							|| actor.getId().equals(conversation.getMentorId())) {
+						return true;
+					}
+					Predicate<UUID> own = ownStudents.get(conversation.getProgramId());
+					UUID studentId = conversation.getOrganizationId() == null ? null
+							: studentByTeam.get(conversation.getOrganizationId());
+					return own != null && studentId != null && own.test(studentId);
+				})
+				.toList();
+	}
+
 	@Transactional
 	public CoordinatorConversationResponse start(UUID actorId, StartCoordinatorConversationRequest request) {
 		AppUser actor = domainLookupService.requireUser(actorId);
 		Program program = programRepository.findById(request.programId())
 				.orElseThrow(() -> new ResourceNotFoundException("Program not found: " + request.programId()));
-		if (!coordinates(actor, program)) {
+		UUID studentId = request.studentId();
+		if (!coordinates(actor, program, studentId)) {
 			throw new InvalidRequestException("Only the program coordinator can start a conversation.");
 		}
-		if ((request.organizationId() == null) == (request.mentorId() == null)) {
-			throw new InvalidRequestException("Choose either a team or a mentor.");
+		int chosen = (request.organizationId() == null ? 0 : 1) + (request.mentorId() == null ? 0 : 1)
+				+ (studentId == null ? 0 : 1);
+		if (chosen != 1) {
+			throw new InvalidRequestException("Choose either a team or a mentor, or a student.");
 		}
 		CoordinatorConversation conversation;
-		if (request.organizationId() != null) {
+		if (studentId != null) {
+			Organization team = studentTeam(program, studentId);
+			// A student's startup team thread is the team's, peer-mentoring work like any team thread.
+			if (!team.isPersonal() && !coordinates(actor, program, null)) {
+				throw new InvalidRequestException("Only the program coordinator can start a conversation.");
+			}
+			UUID organizationId = team.getId();
+			conversation = conversationRepository.findByProgramIdAndOrganizationId(program.getId(), organizationId)
+					.orElseGet(() -> newConversation(program.getId(), organizationId, null));
+		} else if (request.organizationId() != null) {
 			if (programStartupRepository.findByProgramIdAndOrganizationId(program.getId(), request.organizationId())
 					.isEmpty()) {
 				throw new InvalidRequestException("This team is not in the program.");
@@ -130,6 +180,23 @@ public class CoordinatorConversationService {
 					.orElseGet(() -> newConversation(program.getId(), null, request.mentorId()));
 		}
 		return toResponses(List.of(conversation), Side.COORDINATOR).getFirst();
+	}
+
+	/**
+	 * The team a coordinator writes to a student of the program through (the warnings' "Mesaj gönder", 21 Dec): the
+	 * student's personal team, made now if they have none yet, or their team when it is in the program.
+	 */
+	private Organization studentTeam(Program program, UUID studentId) {
+		AppUser student = appUserRepository.findById(studentId)
+				.filter(user -> program.getId().equals(user.getProgramId()) && user.has(UserRole.MENTEE)
+						&& user.getStatus() == UserAccountStatus.APPROVED)
+				.orElseThrow(() -> new InvalidRequestException("This student is not in the program."));
+		Organization team = personalTeamService.ensureFor(student);
+		if (!team.isPersonal()
+				&& programStartupRepository.findByProgramIdAndOrganizationId(program.getId(), team.getId()).isEmpty()) {
+			throw new InvalidRequestException("This student is not in the program.");
+		}
+		return team;
 	}
 
 	@Transactional
@@ -178,9 +245,9 @@ public class CoordinatorConversationService {
 			boolean shouldMail) {
 		if (senderSide == Side.COUNTERPART) {
 			String path = "/coordinator/messages?conversation=" + conversation.getId();
+			UUID studentId = studentOf(conversation);
 			programRepository.findById(conversation.getProgramId())
-					.map(program -> ProgramCoordination.runners(program, programCoordinatorRepository,
-							appUserRepository))
+					.map(program -> toTell(program, studentId))
 					.orElse(List.of())
 					.forEach(coordinator -> {
 						notificationService.create(
@@ -243,7 +310,7 @@ public class CoordinatorConversationService {
 	private Side requireSide(AppUser actor, CoordinatorConversation conversation) {
 		Program program = programRepository.findById(conversation.getProgramId())
 				.orElseThrow(() -> new ResourceNotFoundException("Program not found: " + conversation.getProgramId()));
-		if (coordinates(actor, program)) {
+		if (coordinates(actor, program, studentOf(conversation))) {
 			return Side.COORDINATOR;
 		}
 		if (actor.getId().equals(conversation.getMentorId())) {
@@ -256,12 +323,58 @@ public class CoordinatorConversationService {
 		throw new InvalidRequestException("You are not part of this conversation.");
 	}
 
-	/** Coordinator ↔ mentor and coordinator ↔ team conversations are peer-mentoring work in a semester. */
-	private boolean coordinates(AppUser actor, Program program) {
+	/**
+	 * Coordinator ↔ mentor and coordinator ↔ team conversations are peer-mentoring work in a semester; a thread with
+	 * one student (their personal team) is also İŞKUR's, whose warnings write to interns and leaders, for the
+	 * coordinator whose unit oversees the student.
+	 */
+	private boolean coordinates(AppUser actor, Program program, @Nullable UUID studentId) {
 		return actor.has(UserRole.ADMIN)
 				|| (actor.has(UserRole.COORDINATOR)
 						&& ProgramCoordination.coordinates(program, actor.getId(), programCoordinatorRepository)
-						&& featureAccess.opens(actor, program, ProgramFeature.PEER_MENTORING));
+						&& opens(actor, program, studentId));
+	}
+
+	/** Which threads a coordinator of the program may open: {@code studentId} as {@link #studentOf} answers it. */
+	private boolean opens(AppUser coordinator, Program program, @Nullable UUID studentId) {
+		return featureAccess.opens(coordinator, program, ProgramFeature.PEER_MENTORING)
+				|| (studentId != null && featureAccess.opens(coordinator, program, ProgramFeature.ISKUR)
+						&& unitScope.studentsOf(coordinator.getId(), program.getId()).test(studentId));
+	}
+
+	/**
+	 * Who hears of a reply: those who run the program and may open the thread. When none of them may (an admin's
+	 * semester whose coordinators hold only İŞKUR, a mentor's reply), its admin creator, who can.
+	 */
+	private List<AppUser> toTell(Program program, @Nullable UUID studentId) {
+		List<AppUser> readers = ProgramCoordination.runners(program, programCoordinatorRepository, appUserRepository)
+				.stream()
+				.filter(runner -> runner.has(UserRole.ADMIN) || opens(runner, program, studentId))
+				.toList();
+		return readers.isEmpty()
+				? appUserRepository.findById(program.getCreatedBy()).filter(creator -> creator.has(UserRole.ADMIN))
+						.stream().toList()
+				: readers;
+	}
+
+	/** The student a personal-team thread is with, or null for a mentor's or a startup team's thread. */
+	private @Nullable UUID studentOf(CoordinatorConversation conversation) {
+		UUID organizationId = conversation.getOrganizationId();
+		return organizationId == null ? null : studentsByTeam(Set.of(organizationId)).get(organizationId);
+	}
+
+	/** The one student of each personal team among {@code organizationIds}; a team someone joined is left out. */
+	private Map<UUID, UUID> studentsByTeam(Set<UUID> organizationIds) {
+		Set<UUID> personal = organizationRepository.findAllById(organizationIds).stream()
+				.filter(Organization::isPersonal).map(Organization::getId).collect(Collectors.toSet());
+		if (personal.isEmpty()) {
+			return Map.of();
+		}
+		return appUserRepository.findByOrganizationIdInOrderByFullNameAsc(personal).stream()
+				.collect(Collectors.groupingBy(member -> member.getOrganization().getId()))
+				.entrySet().stream()
+				.filter(team -> team.getValue().size() == 1)
+				.collect(Collectors.toMap(Map.Entry::getKey, team -> team.getValue().getFirst().getId()));
 	}
 
 	private static void markRead(CoordinatorConversation conversation, Side side, Instant at) {

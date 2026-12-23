@@ -42,4 +42,12 @@ public interface IskurMessageRepository extends JpaRepository<IskurMessage, UUID
 			group by m.channelId""")
 	List<ChannelCount> countUnread(@Param("channelIds") Collection<UUID> channelIds, @Param("readerId") UUID readerId,
 			@Param("floor") Instant floor);
+
+	/** Each account's latest İŞKUR message. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(m.senderId, max(m.createdAt)) from IskurMessage m "
+			+ "where m.senderId in :userIds group by m.senderId")
+	List<UserMoment> lastMessageOf(@Param("userIds") Collection<UUID> userIds);
+
+	List<IskurMessage> findByChannelIdInAndCreatedAtAfterOrderByCreatedAtDescIdDesc(Collection<UUID> channelIds,
+			Instant after);
 }

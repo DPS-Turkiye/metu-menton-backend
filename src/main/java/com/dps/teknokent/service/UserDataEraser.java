@@ -495,6 +495,9 @@ class UserDataEraser {
 		// An assessment statement and its text are the intern's; who decided it is only a reference.
 		update("delete from IskurAssessmentStatement s where s.userId = :id", "id", id);
 		update("update IskurAssessmentStatement s set s.decidedBy = null where s.decidedBy = :id", "id", id);
+		// A coordinator's "handled" mark names the student or leader in its key; who marked it is only a reference.
+		update("delete from CoordinatorWarningHandled h where locate(:id, h.subjectKey) > 0", "id", id.toString());
+		update("update CoordinatorWarningHandled h set h.handledBy = null where h.handledBy = :id", "id", id);
 		// A support request belongs to the two teams; who opened or answered it is only a reference.
 		update("update IskurTeamSupportRequest r set r.openedBy = null where r.openedBy = :id", "id", id);
 		update("update IskurTeamSupportRequest r set r.answeredBy = null where r.answeredBy = :id", "id", id);

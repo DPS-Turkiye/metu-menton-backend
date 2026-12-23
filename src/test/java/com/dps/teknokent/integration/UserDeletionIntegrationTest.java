@@ -40,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.AppLanguage;
+import com.dps.teknokent.domain.CoordinatorWarningKind;
 import com.dps.teknokent.domain.DocumentKind;
 import com.dps.teknokent.domain.InstitutionDataSource;
 import com.dps.teknokent.domain.IskurTeamRolePreference;
@@ -69,6 +70,7 @@ import com.dps.teknokent.domain.UserDeletionCleanupKind;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.AppUserIdentity;
+import com.dps.teknokent.entity.CoordinatorWarningHandled;
 import com.dps.teknokent.entity.DataProcessingConsent;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurOnboarding;
@@ -1175,6 +1177,36 @@ class UserDeletionIntegrationTest {
 		assertThat(entityManager.find(StudentInterest.class, student.getId())).isNull();
 		assertThat(entityManager.find(MentorProfile.class, otherMentor.getId())).isNotNull();
 		assertThat(languagesOf(otherMentor)).isEqualTo(1);
+	}
+
+	@Test
+	void handledWarningsAboutThePersonGoAndTheirNameOnOthersIsCleared() throws Exception {
+		AppUser gone = user(UserRole.MENTEE, "Selin Arı", UID);
+		String email = gone.getEmail();
+		com.dps.teknokent.entity.Program program = new com.dps.teknokent.entity.Program();
+		program.setId(UUID.randomUUID());
+		program.setName("Güz 2026");
+		program.setCreatedBy(admin.getId());
+		program.setCreatedAt(Instant.now());
+		entityManager.persist(program);
+		CoordinatorWarningHandled about = handled(program.getId(),
+				UUID.randomUUID() + "/" + gone.getId() + "/" + UUID.randomUUID(), admin);
+		CoordinatorWarningHandled by = handled(program.getId(), UUID.randomUUID().toString(), gone);
+		flushAndClear();
+
+		delete(admin, gone.getId(), email).andExpect(status().isOk());
+
+		assertThat(entityManager.find(CoordinatorWarningHandled.class, about.getId())).isNull();
+		assertThat(entityManager.find(CoordinatorWarningHandled.class, by.getId()).getHandledBy()).isNull();
+	}
+
+	private CoordinatorWarningHandled handled(UUID programId, String subjectKey, AppUser by) {
+		CoordinatorWarningHandled mark = new CoordinatorWarningHandled(programId,
+				CoordinatorWarningKind.UNANSWERED_MESSAGE, subjectKey);
+		mark.setHandledBy(by.getId());
+		mark.setHandledAt(Instant.now());
+		entityManager.persist(mark);
+		return mark;
 	}
 
 	// "Can" is a name and an everyday word: replacing it would rewrite sentences that are not about the person.

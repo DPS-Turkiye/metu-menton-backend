@@ -6,6 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.dps.teknokent.entity.AppUserIdentity;
 
@@ -18,4 +20,9 @@ public interface AppUserIdentityRepository extends JpaRepository<AppUserIdentity
 	boolean existsByUserIdAndProviderNot(UUID userId, String provider);
 
 	List<AppUserIdentity> findByUserIdIn(Collection<UUID> userIds);
+
+	/** Each account's latest institution login. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(i.user.id, max(i.lastLoginAt)) from AppUserIdentity i "
+			+ "where i.user.id in :userIds group by i.user.id")
+	List<UserMoment> lastLoginOf(@Param("userIds") Collection<UUID> userIds);
 }

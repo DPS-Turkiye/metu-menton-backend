@@ -117,6 +117,14 @@ public class AppUser {
 	@Column(name = "sign_ins_revoked_at")
 	private Instant signInsRevokedAt;
 
+	/** When the browser last started a session (at most 12 hours each): that someone who only reads was here. */
+	@Column(name = "last_seen_at")
+	private Instant lastSeenAt;
+
+	/** When a pending account was approved; null for one approved at sign-up or before V159. */
+	@Column(name = "approved_at")
+	private Instant approvedAt;
+
 	@Enumerated(EnumType.STRING)
 	@Column(name = "preferred_language", nullable = false, length = 8)
 	private AppLanguage preferredLanguage = AppLanguage.TR;
@@ -262,6 +270,8 @@ public class AppUser {
 		linkedinUrl = null;
 		firebaseUid = null;
 		signInsRevokedAt = now;
+		lastSeenAt = null;
+		approvedAt = null;
 		expertise.clear();
 		contactPreferences.clear();
 		boolean primaryHasRow = false;

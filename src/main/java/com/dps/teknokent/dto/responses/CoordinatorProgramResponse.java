@@ -108,7 +108,10 @@ public record CoordinatorProgramResponse(
 			int bottleneckFlagDays,
 			String eligibleEmailDomain,
 			boolean rosterOnly,
-			boolean individualMentees) {
+			boolean individualMentees,
+			int inactiveAfterDays,
+			int iskurHoursMinPercent,
+			int unansweredMessageDays) {
 	}
 
 	/** Active mentorships by how recently the team met its mentor; see CoordinatorProgramService#classify. */

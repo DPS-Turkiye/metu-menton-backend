@@ -2,9 +2,12 @@ package com.dps.teknokent.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Clock;
@@ -19,9 +22,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,6 +35,7 @@ import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.security.SessionTokenService;
+import com.dps.teknokent.service.AppUserService;
 
 @WebMvcTest(AuthSessionController.class)
 @Import({ SecurityConfig.class, AuthSessionControllerTest.Sessions.class })
@@ -51,6 +57,8 @@ class AuthSessionControllerTest {
 	private MockMvc mockMvc;
 	@Autowired
 	private SessionTokenService sessions;
+	@MockitoBean
+	private AppUserService users;
 
 	private static UsernamePasswordAuthenticationToken signedIn() {
 		return new UsernamePasswordAuthenticationToken(new AppUserPrincipal(USER, "ayse@startup.com",
@@ -71,6 +79,18 @@ class AuthSessionControllerTest {
 		SessionTokenService.SessionClaims claims = sessions.verify(token).orElseThrow();
 		assertThat(claims.userId()).isEqualTo(USER);
 		assertThat(claims.signedInAt()).isEqualTo(SIGNED_IN_AT);
+		verify(users).recordSeen(USER);
+	}
+
+	@Test
+	void aFailedActivityStampDoesNotStopTheSignIn() throws Exception {
+		doThrow(new QueryTimeoutException("slow")).when(users).recordSeen(USER);
+
+		mockMvc.perform(post("/api/auth/session")
+				.with(authentication(signedIn()))
+				.header("Authorization", "Bearer firebase-id-token"))
+				.andExpect(status().isNoContent())
+				.andExpect(header().exists("Set-Cookie"));
 	}
 
 	@Test
@@ -117,7 +137,7 @@ class AuthSessionControllerTest {
 	@Test
 	void withoutASigningKeyThereAreNoSessionsToStart() throws Exception {
 		AuthSessionController controller = new AuthSessionController(
-				new SessionTokenService("", Duration.ofHours(12), Clock.systemUTC()));
+				new SessionTokenService("", Duration.ofHours(12), Clock.systemUTC()), users);
 		MockHttpServletRequest request = new MockHttpServletRequest();
 		request.addHeader("Authorization", "Bearer firebase-id-token");
 

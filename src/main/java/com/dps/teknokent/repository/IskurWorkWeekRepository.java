@@ -8,6 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.dps.teknokent.domain.IskurWeekStatus;
 import com.dps.teknokent.entity.IskurWorkWeek;
@@ -25,4 +27,9 @@ public interface IskurWorkWeekRepository extends JpaRepository<IskurWorkWeek, UU
 
 	/** Weeks whose current decision the intern objected to since {@code since}; a resend clears the objection. */
 	long countByProgramIdInAndObjectedAtAfter(Collection<UUID> programIds, Instant since);
+
+	/** Each intern's latest weekly log started or sent; a reviewer's decision is not the intern's activity. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(w.userId, max(coalesce(w.submittedAt, w.createdAt))) from IskurWorkWeek w "
+			+ "where w.userId in :userIds group by w.userId")
+	List<UserMoment> lastWeekActivityOf(@Param("userIds") Collection<UUID> userIds);
 }

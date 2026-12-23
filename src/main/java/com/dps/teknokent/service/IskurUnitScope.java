@@ -9,9 +9,11 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 import com.dps.teknokent.domain.UserRole;
+import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
@@ -35,6 +37,7 @@ public class IskurUnitScope {
 	private final IskurTeamRepository teams;
 	private final ProgramRepository programs;
 	private final ProgramCoordinatorRepository programCoordinators;
+	private final IskurPlacementRepository placements;
 
 	/** Answers whether the caller oversees a team of the program, by team id. */
 	Predicate<UUID> teamsOf(UUID actorId, UUID programId) {
@@ -54,5 +57,18 @@ public class IskurUnitScope {
 				.map(IskurTeam::getId)
 				.collect(Collectors.toSet());
 		return ownTeams::contains;
+	}
+
+	/**
+	 * Answers whether the caller oversees a student of the program, by user id: one placed in a team they oversee, or
+	 * not placed yet (Arya, 22 Dec: a student waiting for a team is every coordinator's).
+	 */
+	Predicate<UUID> studentsOf(UUID actorId, UUID programId) {
+		Predicate<UUID> ownTeams = teamsOf(actorId, programId);
+		Set<UUID> others = placements.findByProgramId(programId).stream()
+				.filter(placement -> !ownTeams.test(placement.getTeamId()))
+				.map(IskurPlacement::getUserId)
+				.collect(Collectors.toSet());
+		return studentId -> !others.contains(studentId);
 	}
 }

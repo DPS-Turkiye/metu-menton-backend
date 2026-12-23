@@ -45,4 +45,9 @@ public interface PeerMeetingReportRepository extends JpaRepository<PeerMeetingRe
 			@Param("statuses") Collection<PeerReportStatus> statuses);
 
 	List<PeerMeetingReport> findByMeetingIdIn(Collection<UUID> meetingIds);
+
+	/** Each mentor's latest meeting report, sent or started. */
+	@Query("select new com.dps.teknokent.repository.UserMoment(p.mentorId, max(coalesce(p.submittedAt, p.createdAt))) from PeerMeetingReport p "
+			+ "where p.mentorId in :userIds group by p.mentorId")
+	List<UserMoment> lastReportOf(@Param("userIds") Collection<UUID> userIds);
 }
