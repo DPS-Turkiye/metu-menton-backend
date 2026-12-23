@@ -245,7 +245,10 @@ public class IskurWorkWeekService {
 				week == null ? null : objection(week), reviewer, split,
 				totals(lines, mentoring), new IskurWeekResponse.Mentoring(mentoring.meetingCount(),
 						mentoring.meetingMinutes(), mentoring.activityMinutes(), support,
-						mentoring.reportsSubmitted(), mentoring.meetingCount(), mentoring.meetingsAhead()),
+						mentoring.reportsSubmitted(), mentoring.meetingCount(), mentoring.meetingsAhead(),
+						mentoring.days().stream()
+								.map(day -> new IskurWeekResponse.MentoringDay(day.date(), day.minutes()))
+								.toList()),
 				needsSupport, lines.stream().map(IskurWorkWeekService::entry).toList(), weekTasks, options,
 				history.of(week));
 	}
