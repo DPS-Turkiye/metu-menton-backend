@@ -1,5 +1,6 @@
 package com.dps.teknokent.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -263,16 +264,22 @@ public class MentorProfileService {
 				.with(rule.getStartTime());
 		ZonedDateTime horizon = ZonedDateTime.now(BUSINESS_ZONE).plusWeeks(HORIZON_WEEKS);
 
+		// From a day back, so a kept meeting that is running now counts too.
+		List<MentorAvailabilitySlot> existing = mentorAvailabilitySlotRepository
+				.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentor.getId(),
+						Instant.now().minus(Duration.ofDays(1)));
 		List<MentorAvailabilitySlot> created = new ArrayList<>();
 		while (cursor.isBefore(horizon)) {
 			ZonedDateTime dayEnd = cursor.with(rule.getEndTime());
 			for (ZonedDateTime at = cursor; !at.plusMinutes(rule.getSlotMinutes()).isAfter(dayEnd); at = at
 					.plusMinutes(rule.getSlotMinutes())) {
 				Instant startsAt = at.toInstant();
-				// Skip anything already past, and anything the mentor added by hand.
+				// Skip anything already past, and anything overlapping a slot the mentor added by hand or one kept for
+				// a
+				// booking: with another session length, a new slot can start inside a booked hour.
 				if (!startsAt.isAfter(Instant.now())
 						|| isExcluded(mentor.getId(), at.toLocalDate())
-						|| mentorAvailabilitySlotRepository.existsByMentorIdAndStartsAt(mentor.getId(), startsAt)) {
+						|| overlapsAny(existing, startsAt, rule.getSlotMinutes())) {
 					continue;
 				}
 				MentorAvailabilitySlot slot = new MentorAvailabilitySlot();
@@ -286,6 +293,12 @@ public class MentorProfileService {
 			cursor = cursor.plusWeeks(1);
 		}
 		mentorAvailabilitySlotRepository.saveAll(created);
+	}
+
+	private static boolean overlapsAny(List<MentorAvailabilitySlot> slots, Instant startsAt, int minutes) {
+		Instant endsAt = startsAt.plus(Duration.ofMinutes(minutes));
+		return slots.stream().anyMatch(slot -> slot.getStartsAt().isBefore(endsAt)
+				&& slot.getStartsAt().plus(Duration.ofMinutes(slot.getDurationMinutes())).isAfter(startsAt));
 	}
 
 	private boolean isExcluded(UUID mentorId, LocalDate day) {

@@ -6,10 +6,13 @@ import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
@@ -37,6 +40,8 @@ import jakarta.persistence.EntityManager;
 @DataJpaTest
 @Import({ MentorProfileService.class, DomainLookupService.class, MenteeProgramService.class, MentorSlotHolds.class })
 class MentorAvailabilitySettingsPersistenceTest {
+
+	private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
 
 	@Autowired
 	private MentorProfileService mentorProfileService;
@@ -113,17 +118,7 @@ class MentorAvailabilitySettingsPersistenceTest {
 				new UpdateMentorAvailabilitySettingsRequest(rules, List.of(), null, 60, 15));
 		MentorAvailabilitySlot booked = slotRepository
 				.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentor.getId(), Instant.now()).getFirst();
-		Organization startup = new Organization();
-		startup.setName("Startup");
-		entityManager.persist(startup);
-		Meeting meeting = new Meeting();
-		meeting.setOrganization(startup);
-		meeting.setMentor(mentor);
-		meeting.setScheduledAt(booked.getStartsAt());
-		meeting.setDurationMinutes(60);
-		meeting.setStatus(MeetingStatus.SCHEDULED);
-		entityManager.persist(meeting);
-		entityManager.flush();
+		book(booked);
 
 		mentorProfileService.updateAvailabilitySettings(mentor.getId(),
 				new UpdateMentorAvailabilitySettingsRequest(rules, List.of(), null, 60, 15));
@@ -133,6 +128,27 @@ class MentorAvailabilitySettingsPersistenceTest {
 		MentorAvailabilitySlot kept = entityManager.find(MentorAvailabilitySlot.class, booked.getId());
 		assertThat(kept).isNotNull();
 		assertThat(kept.getRule()).isNull();
+	}
+
+	/** An 11:00-12:00 meeting in hours of 10:00-12:00: no new slot may start in it or run into it. */
+	@ParameterizedTest
+	@CsvSource({ "30, '10:00,10:30,11:00'", "90, '11:00'" })
+	void anotherSessionLengthOffersNoTimeInsideABookedMeeting(int minutes, String expected) {
+		mentorProfileService.updateAvailabilitySettings(mentor.getId(), tuesdayMorning(60));
+		MentorAvailabilitySlot booked = slotRepository
+				.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentor.getId(), Instant.now()).getLast();
+		book(booked);
+
+		mentorProfileService.updateAvailabilitySettings(mentor.getId(), tuesdayMorning(minutes));
+		entityManager.flush();
+		entityManager.clear();
+
+		LocalDate day = booked.getStartsAt().atZone(ZONE).toLocalDate();
+		assertThat(slotRepository.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(mentor.getId(), Instant.now()))
+				.extracting(slot -> slot.getStartsAt().atZone(ZONE))
+				.filteredOn(start -> start.toLocalDate().equals(day))
+				.extracting(start -> start.toLocalTime().toString())
+				.containsExactly(expected.split(","));
 	}
 
 	@Test
@@ -148,5 +164,24 @@ class MentorAvailabilitySettingsPersistenceTest {
 		entityManager.flush();
 
 		assertThat(exceptionRepository.findByMentorId(mentor.getId())).hasSize(1);
+	}
+
+	private static UpdateMentorAvailabilitySettingsRequest tuesdayMorning(int minutes) {
+		return new UpdateMentorAvailabilitySettingsRequest(List.of(new CreateMentorAvailabilityRuleRequest(
+				DayOfWeek.TUESDAY, LocalTime.of(10, 0), LocalTime.of(12, 0), minutes)), List.of(), null, minutes, 15);
+	}
+
+	private void book(MentorAvailabilitySlot slot) {
+		Organization startup = new Organization();
+		startup.setName("Startup");
+		entityManager.persist(startup);
+		Meeting meeting = new Meeting();
+		meeting.setOrganization(startup);
+		meeting.setMentor(mentor);
+		meeting.setScheduledAt(slot.getStartsAt());
+		meeting.setDurationMinutes(60);
+		meeting.setStatus(MeetingStatus.SCHEDULED);
+		entityManager.persist(meeting);
+		entityManager.flush();
 	}
 }
