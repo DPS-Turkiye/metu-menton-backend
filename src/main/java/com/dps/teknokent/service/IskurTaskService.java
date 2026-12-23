@@ -140,7 +140,6 @@ public class IskurTaskService {
 		IskurPlacement assignee = requireAssignable(me, request.assigneeId());
 		requireEstimateStep(request);
 		requireDueDate(request.dueDate());
-		requireWorkDay(me.getProgramId(), assignee.getUserId(), request.dueDate());
 		IskurTask task = new IskurTask(me.getProgramId(), me.getTeamId(), assignee.getUserId(), actorId,
 				clock.instant());
 		task.setGroupTaskId(requireOwnGroupTask(me, request.groupTaskId()));
@@ -184,7 +183,6 @@ public class IskurTaskService {
 		requireEstimateStep(request);
 		if (dueMoved || reassigned) {
 			requireDueDate(request.dueDate());
-			requireWorkDay(task.getProgramId(), request.assigneeId(), request.dueDate());
 		}
 		if (reassigned || task.getStatus() == IskurTaskStatus.OPEN) {
 			requireOnlyContributionProject(task.getProgramId(), request.assigneeId(), request.kind(), task);
@@ -236,18 +234,11 @@ public class IskurTaskService {
 		}
 	}
 
+	/** Any day, whether or not the assignee works on it (23 Dec 2026); the form shows a note. */
 	private void requireDueDate(LocalDate dueDate) {
 		LocalDate today = today();
 		if (dueDate.isBefore(today) || dueDate.isAfter(today.plusDays(MAX_DAYS_AHEAD))) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurTaskDueDate", MAX_DAYS_AHEAD));
-		}
-	}
-
-	/** Due on one of the assignee's work days, once they have given them (onboarding); before that, any day. */
-	private void requireWorkDay(UUID programId, UUID assigneeId, LocalDate dueDate) {
-		Set<DayOfWeek> workDays = onboarding.workDays(programId, assigneeId);
-		if (!workDays.isEmpty() && !workDays.contains(dueDate.getDayOfWeek())) {
-			throw new InvalidRequestException(Texts.forRequest("error.iskurTaskNotWorkDay"));
 		}
 	}
 

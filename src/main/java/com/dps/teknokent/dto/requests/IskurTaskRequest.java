@@ -13,13 +13,16 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
-/** The leader's "Görev ata" form (2.1). The estimate is in half-hour steps, checked by the service. */
+/**
+ * The leader's "Görev ata" form (2.1). The estimate goes up to a three-day week, 22.5 hours
+ * (23 Dec 2026), in half-hour steps, checked by the service.
+ */
 public record IskurTaskRequest(
 		@Nullable UUID actorId,
 		@NotNull UUID assigneeId,
 		@NotBlank @Size(max = 200) String title,
 		@NotNull IskurTaskKind kind,
-		@NotNull @Min(60) @Max(450) Integer estimatedMinutes,
+		@NotNull @Min(60) @Max(1350) Integer estimatedMinutes,
 		@NotNull LocalDate dueDate,
 		boolean needsOutput,
 		@Size(max = 1000) String description,

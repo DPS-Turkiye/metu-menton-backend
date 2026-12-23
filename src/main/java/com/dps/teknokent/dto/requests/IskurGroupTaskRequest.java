@@ -26,7 +26,7 @@ public record IskurGroupTaskRequest(
 		@NotNull LocalDate weekStart,
 		@NotBlank @Size(max = 200) String title,
 		@NotNull IskurTaskKind kind,
-		@Min(60) @Max(450) Integer estimatedMinutes,
+		@Min(60) @Max(1350) Integer estimatedMinutes,
 		LocalDate dueDate,
 		boolean needsOutput,
 		@Size(max = 1000) String description) {
