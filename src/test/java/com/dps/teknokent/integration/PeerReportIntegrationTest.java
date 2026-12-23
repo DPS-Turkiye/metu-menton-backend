@@ -309,6 +309,26 @@ class PeerReportIntegrationTest {
 				.extracting(Meeting::getHeldConfirmedAt).isEqualTo(NOW);
 	}
 
+	// The report can give a session marked held earlier a longer time, which may be what "25 Saat Mentorluk" needed.
+	@Test
+	void sendingTheReportOfASessionAlreadyMarkedHeldChecksTheBadgesAgainAtTheReportedLength() throws Exception {
+		Instant marked = NOW.minusSeconds(60);
+		held.setHeldConfirmedAt(marked);
+		meetingRepository.saveAndFlush(held);
+		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());
+
+		mockMvc.perform(post(MEETING_SUBMIT, held.getId()).with(as(mentor))).andExpect(status().isOk());
+
+		assertThat(events.stream(AchievementsMayChangeEvent.class))
+				.extracting(AchievementsMayChangeEvent::userIds)
+				.containsExactly(Set.of(mentor.getId(), mentee.getId()));
+		mockMvc.perform(get("/api/badges/mine/achievements").with(as(mentor)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.code == 'HOURS_25')].current").value(35));
+		assertThat(meetingRepository.findById(held.getId())).get()
+				.extracting(Meeting::getHeldConfirmedAt).isEqualTo(marked);
+	}
+
 	@Test
 	void aFollowUpWithTheSameMenteeIsNumberedAndTyped() throws Exception {
 		saveReport(mentor, held, FULL_REPORT).andExpect(status().isOk());

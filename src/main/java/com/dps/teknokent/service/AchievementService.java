@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -40,7 +41,8 @@ import lombok.RequiredArgsConstructor;
 /**
  * The achievement badges (design §4.2), awarded by rules from what mentors confirmed as held and what mentees
  * rated. Sessions count the way the program report (F5) counts them: only meetings the mentor confirmed as held
- * and not cancelled, a group session once at its longest planned length. The rating is the report's
+ * and not cancelled, a group session once at its longest length
+ * ({@link SessionMinutes}). The rating is the report's
  * "Memnuniyet": every 1–5 answer in mentees' feedback. Achievements are platform-wide and never taken back by
  * a rule (D3); one that was revoked by hand is not awarded again.
  */
@@ -61,6 +63,7 @@ public class AchievementService {
 	private final MeetingFeedbackRepository feedback;
 	private final UserBadgeRepository awards;
 	private final AppUserRepository users;
+	private final SessionMinutes sessionMinutes;
 	private final BadgeService badgeService;
 	private final PlatformTransactionManager transactionManager;
 
@@ -135,10 +138,11 @@ public class AchievementService {
 
 	Progress progressOf(UUID userId) {
 		Map<Instant, Integer> slots = new HashMap<>();
-		for (Meeting meeting : meetings.findByMentorIdAndHeldConfirmedAtIsNotNull(userId)) {
+		List<Meeting> held = meetings.findByMentorIdAndHeldConfirmedAtIsNotNull(userId);
+		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(held);
+		for (Meeting meeting : held) {
 			if (meeting.getStatus() != MeetingStatus.CANCELLED && meeting.getScheduledAt() != null) {
-				int minutes = meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes();
-				slots.merge(meeting.getScheduledAt(), minutes, Math::max);
+				slots.merge(meeting.getScheduledAt(), minutesOf.applyAsInt(meeting), Math::max);
 			}
 		}
 		int minutes = slots.values().stream().mapToInt(Integer::intValue).sum();

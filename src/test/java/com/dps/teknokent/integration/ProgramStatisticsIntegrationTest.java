@@ -43,6 +43,7 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MentorProfile;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.entity.ProgramCoordinatorFeature;
@@ -52,6 +53,7 @@ import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.OrganizationRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorFeatureRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
@@ -88,6 +90,8 @@ class ProgramStatisticsIntegrationTest {
 	private MentorshipRequestRepository mentorshipRequestRepository;
 	@Autowired
 	private MeetingRepository meetingRepository;
+	@Autowired
+	private PeerMeetingReportRepository meetingReportRepository;
 
 	private AppUser admin;
 	private AppUser coordA;
@@ -216,6 +220,36 @@ class ProgramStatisticsIntegrationTest {
 				.andExpect(jsonPath("$.participants[2].sessions.held").value(0))
 				.andExpect(jsonPath("$.participants[2].mentoring.sessionsTaken").value(0))
 				.andExpect(jsonPath("$.participants[2].lastSessionAt").doesNotExist());
+	}
+
+	@Test
+	void aSentReportsSessionLengthReplacesThePlannedOneInTheStatisticsAndTheSessionsReport() throws Exception {
+		Meeting held = meetingRepository.findByMentorIdAndHeldConfirmedAtIsNotNull(peerMentor.getId()).stream()
+				.filter(meeting -> meeting.getScheduledAt().equals(heldAt))
+				.findFirst().orElseThrow();
+		PeerMeetingReport report = new PeerMeetingReport();
+		report.setId(UUID.randomUUID());
+		report.setMeetingId(held.getId());
+		report.setMentorId(peerMentor.getId());
+		report.setMenteeId(activeStudent.getId());
+		report.setProgramId(programA.getId());
+		report.setActualDurationMinutes(70);
+		report.setPreparationMinutes(20);
+		report.setFollowUpMinutes(10);
+		report.setCreatedAt(heldAt);
+		report.submit(heldAt);
+		meetingReportRepository.saveAndFlush(report);
+
+		mockMvc.perform(get(STATS, programA.getId()).with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.summary.totalMinutes").value(70))
+				.andExpect(jsonPath("$.participants[0].sessions.minutes").value(70))
+				.andExpect(jsonPath("$.participants[1].sessions.minutes").value(70));
+		mockMvc.perform(get("/api/coordinator/programs/{id}/sessions", programA.getId())
+				.param("from", "2026-12-01").param("to", "2026-12-31").with(signedInAs(coordA)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.mentors[0].minutes").value(70))
+				.andExpect(jsonPath("$.students[0].minutes").value(70));
 	}
 
 	@Test

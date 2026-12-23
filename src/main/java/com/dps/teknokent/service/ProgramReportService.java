@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -72,6 +73,7 @@ public class ProgramReportService {
 	private final MeetingRepository meetingRepository;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
 	private final MentorshipRepository mentorshipRepository;
+	private final SessionMinutes sessionMinutes;
 
 	@Transactional(readOnly = true)
 	public AdminOverviewResponse report(UUID actorId, UUID programId) {
@@ -198,6 +200,7 @@ public class ProgramReportService {
 						.collect(Collectors.groupingBy(
 								user -> user.getOrganization().getId(),
 								Collectors.mapping(AppUser::getEmail, Collectors.joining(", "))));
+		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(held);
 		return new ProgramSessionsResponse(
 				program.getId(),
 				first,
@@ -205,11 +208,13 @@ public class ProgramReportService {
 				rows(held.stream().filter(meeting -> meeting.getMentor() != null).toList(),
 						meeting -> meeting.getMentor().getId(),
 						meeting -> meeting.getMentor().getFullName(),
-						meeting -> meeting.getMentor().getEmail()),
+						meeting -> meeting.getMentor().getEmail(),
+						minutesOf),
 				rows(held,
 						meeting -> meeting.getOrganization().getId(),
 						meeting -> meeting.getOrganization().getName(),
-						meeting -> teamEmails.get(meeting.getOrganization().getId())));
+						meeting -> teamEmails.get(meeting.getOrganization().getId()),
+						minutesOf));
 	}
 
 	/**
@@ -278,7 +283,8 @@ public class ProgramReportService {
 			List<Meeting> meetings,
 			Function<Meeting, UUID> key,
 			Function<Meeting, String> name,
-			Function<Meeting, String> email) {
+			Function<Meeting, String> email,
+			ToIntFunction<Meeting> minutesOf) {
 		Map<UUID, List<Meeting>> groups = new LinkedHashMap<>();
 		for (Meeting meeting : meetings) {
 			groups.computeIfAbsent(key.apply(meeting), id -> new ArrayList<>()).add(meeting);
@@ -287,8 +293,7 @@ public class ProgramReportService {
 		groups.forEach((id, group) -> {
 			Map<Instant, Integer> slots = new HashMap<>();
 			for (Meeting meeting : group) {
-				int minutes = meeting.getDurationMinutes() == null ? 0 : meeting.getDurationMinutes();
-				slots.merge(meeting.getScheduledAt(), minutes, Math::max);
+				slots.merge(meeting.getScheduledAt(), minutesOf.applyAsInt(meeting), Math::max);
 			}
 			long days = slots.keySet().stream()
 					.map(start -> start.atZone(MeetingSlotTimes.APP_ZONE).toLocalDate())

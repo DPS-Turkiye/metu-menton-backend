@@ -55,6 +55,7 @@ import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 
@@ -79,6 +80,8 @@ class ProgramStatisticsServiceTest {
 	private MentorshipRepository mentorshipRepository;
 	@Mock
 	private MeetingRepository meetingRepository;
+	@Mock
+	private PeerMeetingReportRepository peerMeetingReportRepository;
 
 	private ProgramStatisticsService service;
 
@@ -93,6 +96,7 @@ class ProgramStatisticsServiceTest {
 				mentorshipRequestRepository,
 				mentorshipRepository,
 				meetingRepository,
+				new SessionMinutes(peerMeetingReportRepository),
 				Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
@@ -378,6 +382,7 @@ class ProgramStatisticsServiceTest {
 		var nearMidnight = new ProgramStatisticsService(
 				programReportService, appUserRepository, programMentorRepository, mentorProfileRepository,
 				institutionPersonRepository, mentorshipRequestRepository, mentorshipRepository, meetingRepository,
+				new SessionMinutes(peerMeetingReportRepository),
 				Clock.fixed(Instant.parse("2026-12-11T22:30:00Z"), ZoneOffset.UTC));
 
 		assertThat(nearMidnight.today()).isEqualTo(LocalDate.of(2026, 12, 12));
@@ -494,7 +499,7 @@ class ProgramStatisticsServiceTest {
 		var result = ProgramStatisticsService.summarizeSessions(
 				List.of(confirmedScheduled, unconfirmedGroupMate, completedUnconfirmed, cancelledAfterConfirm,
 						cancelledGroupMate, stillToCome, neverConfirmed),
-				true, now);
+				true, Meeting::getDurationMinutes, now);
 
 		assertThat(result.counts()).isEqualTo(new SessionCounts(1, 1, 2, 45));
 		assertThat(result.lastHeldAt()).isEqualTo(slot1);
