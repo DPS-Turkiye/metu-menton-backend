@@ -747,8 +747,6 @@ class MentorProfileServiceTest {
 					saved.setId(UUID.randomUUID());
 					return saved;
 				});
-		when(mentorAvailabilitySlotRepository.existsByMentorIdAndStartsAt(eq(mentorId), any(Instant.class)))
-				.thenReturn(false);
 
 		mentorProfileService.createAvailabilityRule(mentorId,
 				new CreateMentorAvailabilityRuleRequest(DayOfWeek.TUESDAY,
@@ -1065,8 +1063,9 @@ class MentorProfileServiceTest {
 		when(mentorAvailabilityExceptionRepository.existsByMentorIdAndStartsOnLessThanEqualAndEndsOnGreaterThanEqual(
 				eq(mentorId), any(LocalDate.class), any(LocalDate.class)))
 				.thenAnswer(invocation -> firstWeek.equals(invocation.getArgument(1)));
-		when(mentorAvailabilitySlotRepository.existsByMentorIdAndStartsAt(eq(mentorId), any(Instant.class)))
-				.thenAnswer(invocation -> alreadyOffered.equals(invocation.getArgument(1)));
+		List<MentorAvailabilitySlot> offered = List.of(slotAt(mentor(), alreadyOffered));
+		when(mentorAvailabilitySlotRepository.findByMentorIdAndStartsAtAfterOrderByStartsAtAsc(eq(mentorId),
+				any(Instant.class))).thenReturn(offered);
 
 		var rule = mentorProfileService.createAvailabilityRule(mentorId, new CreateMentorAvailabilityRuleRequest(
 				firstWeek.getDayOfWeek(), LocalTime.of(10, 0), LocalTime.of(12, 0), null));
