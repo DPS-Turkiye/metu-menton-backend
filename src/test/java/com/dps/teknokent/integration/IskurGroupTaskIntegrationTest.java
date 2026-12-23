@@ -287,6 +287,15 @@ class IskurGroupTaskIntegrationTest {
 	}
 
 	@Test
+	void theGuideMayGoUpToTwentyTwoAndAHalfHours() throws Exception {
+		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday, "Sınırın üstünde", 1380, null, false)
+				.andExpect(status().isBadRequest());
+		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday, "Tam sınırda", 1350, null, false)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.tasks[*].estimatedMinutes").value(Matchers.contains(1350)));
+	}
+
+	@Test
 	void refusesPastWeeksBadDatesOtherProgramsAndStudents() throws Exception {
 		create(coordinator, IskurGroupTaskScope.UNIT, unit.getId(), monday.minusWeeks(1), "Geçmiş", null, null, false)
 				.andExpect(status().isBadRequest());

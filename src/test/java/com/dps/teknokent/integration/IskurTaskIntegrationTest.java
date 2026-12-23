@@ -198,25 +198,41 @@ class IskurTaskIntegrationTest {
 	}
 
 	@Test
-	void aTaskIsDueOnOneOfTheAssigneesWorkDaysOnceTheyHaveGivenThem() throws Exception {
+	void aTaskMayBeDueOnADayTheAssigneeDoesNotWork() throws Exception {
 		LocalDate workDay = today;
 		LocalDate offDay = today.plusDays(1);
 		doReturn(EnumSet.of(workDay.getDayOfWeek())).when(onboarding).workDays(program.getId(), mert.getId());
 
-		assign(zeynep, mert, "Gün dışı", 60, offDay, false).andExpect(status().isBadRequest());
+		assign(zeynep, mert, "Gün dışı", 60, offDay, false).andExpect(status().isOk());
 		assign(zeynep, mert, "Görev gününde", 60, workDay, false)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.members[2].workDays").value(Matchers.contains(workDay.getDayOfWeek().name())))
 				// Ayşe has not sent her form: any day, and no days to show.
 				.andExpect(jsonPath("$.members[1].workDays").isEmpty());
 		assign(zeynep, ayse, "Formsuz", 60, offDay, false).andExpect(status().isOk());
+
+		IskurTask task = taskRepository.findAll().stream()
+				.filter(found -> found.getTitle().equals("Görev gününde"))
+				.findFirst().orElseThrow();
+		edit(zeynep, task.getId(), mert, "Güne taşındı", 60, offDay, false).andExpect(status().isOk());
+		assertThat(taskRepository.findById(task.getId()).orElseThrow().getDueDate()).isEqualTo(offDay);
+	}
+
+	@Test
+	void aTaskMayTakeUpToTwentyTwoAndAHalfHours() throws Exception {
+		assign(zeynep, mert, "Tam sınırda", 1350, today, false).andExpect(status().isOk());
+		assign(zeynep, mert, "Sınırın üstünde", 1380, today, false).andExpect(status().isBadRequest());
+
+		IskurTask task = taskRepository.findAll().getFirst();
+		assertThat(taskRepository.findAll()).hasSize(1);
+		assertThat(task.getEstimatedMinutes()).isEqualTo(1350);
+		edit(zeynep, task.getId(), mert, "Uzatıldı", 1380, today, false).andExpect(status().isBadRequest());
 	}
 
 	@Test
 	void checksTheEstimateStepAndTheDueDate() throws Exception {
 		assign(zeynep, mert, "Adımsız", 75, today, false).andExpect(status().isBadRequest());
 		assign(zeynep, mert, "Çok kısa", 30, today, false).andExpect(status().isBadRequest());
-		assign(zeynep, mert, "Çok uzun", 480, today, false).andExpect(status().isBadRequest());
 		assign(zeynep, mert, "Geçmiş", 60, today.minusDays(1), false).andExpect(status().isBadRequest());
 		assign(zeynep, mert, "Çok ileri", 60, today.plusDays(57), false).andExpect(status().isBadRequest());
 		assertThat(taskRepository.findAll()).isEmpty();
