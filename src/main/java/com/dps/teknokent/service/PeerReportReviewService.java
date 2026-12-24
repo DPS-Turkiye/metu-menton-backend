@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.PeerReportKind;
 import com.dps.teknokent.domain.PeerReportStatus;
+import com.dps.teknokent.domain.PeerSessionReportState;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -140,14 +141,45 @@ public class PeerReportReviewService {
 	 * (not sent, or sent back) they stay closed.
 	 */
 	private void requireWeekReadable(UUID mentorId, UUID programId, @Nullable LocalDate day, UUID reportId) {
-		boolean readable = day != null && weeklyReportRepository
+		if (!weekReadable(mentorId, programId, day)) {
+			throw new ResourceNotFoundException("Peer report not found: " + reportId);
+		}
+	}
+
+	private boolean weekReadable(UUID mentorId, UUID programId, @Nullable LocalDate day) {
+		return day != null && weeklyReportRepository
 				.findByMentorIdAndWeekStart(mentorId, calendar.weekStartOf(day))
 				.filter(week -> Objects.equals(week.getProgramId(), programId))
 				.filter(week -> READABLE.contains(week.getStatus()))
 				.isPresent();
-		if (!readable) {
-			throw new ResourceNotFoundException("Peer report not found: " + reportId);
+	}
+
+	/** A session's meeting report as the reviewer would find it, and its id when they may open it. */
+	public record SessionReport(PeerSessionReportState state, @Nullable UUID reportId) {
+	}
+
+	/**
+	 * Where the meeting report of {@code mentee}'s session stands for the reviewer, by the same rules
+	 * {@link #meetingReport} opens it with, so a READABLE answer is one that screen opens.
+	 */
+	@Transactional(readOnly = true)
+	public SessionReport sessionReport(UUID actorId, Meeting meeting, UUID menteeId) {
+		Reviewer reviewer = requireReviewer(actorId);
+		// A report filed under a program the reviewer doesn't run is not this program's report to show.
+		PeerMeetingReport report = meetingReportRepository.findByMeetingIdAndMenteeId(meeting.getId(), menteeId)
+				.filter(found -> READABLE.contains(found.getStatus()))
+				.filter(found -> reviewer.mayReview(found.getProgramId()))
+				.orElse(null);
+		if (report == null) {
+			return new SessionReport(PeerSessionReportState.NOT_SENT, null);
 		}
+		if (reviewer.user().getId().equals(report.getMentorId())) {
+			return new SessionReport(PeerSessionReportState.OWN_REPORT, null);
+		}
+		if (!weekReadable(report.getMentorId(), report.getProgramId(), calendar.dateOf(meeting.getScheduledAt()))) {
+			return new SessionReport(PeerSessionReportState.WITH_WEEKLY_SUMMARY, null);
+		}
+		return new SessionReport(PeerSessionReportState.READABLE, report.getId());
 	}
 
 	@Transactional(readOnly = true)

@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -387,6 +388,19 @@ public class ProgramReportService {
 				.stream()
 				.filter(ProgramReportService::isPeerSession)
 				.toList();
+	}
+
+	/** One of the program's peer sessions, found by the same rule {@link #peerSessionsIn} lists them with. */
+	Optional<Meeting> peerSession(Program program, UUID meetingId) {
+		return meetingRepository.findById(meetingId)
+				.filter(ProgramReportService::isPeerSession)
+				.filter(meeting -> meeting.getScheduledAt() != null)
+				.flatMap(meeting -> {
+					LocalDate day = meeting.getScheduledAt().atZone(MeetingSlotTimes.APP_ZONE).toLocalDate();
+					return peerSessionsIn(program, day, day).stream()
+							.filter(listed -> listed.getId().equals(meetingId))
+							.findFirst();
+				});
 	}
 
 	/** A peer-mentoring screen: a semester coordinator who does not run Akran Mentörlüğü gets a 403. */

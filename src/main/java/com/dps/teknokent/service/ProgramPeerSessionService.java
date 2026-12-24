@@ -27,6 +27,7 @@ import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.dto.responses.PageResponse;
+import com.dps.teknokent.dto.responses.ProgramPeerSessionDetailResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
@@ -34,6 +35,7 @@ import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.exception.InvalidRequestException;
+import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.util.Texts;
 
@@ -53,19 +55,23 @@ public class ProgramPeerSessionService {
 	private final ProgramReportService programReportService;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
 	private final SessionMinutes sessionMinutes;
+	private final PeerReportReviewService reportReview;
 	private final Clock clock;
 
 	@Autowired
 	public ProgramPeerSessionService(ProgramReportService programReportService,
-			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes) {
-		this(programReportService, meetingFeedbackRepository, sessionMinutes, Clock.systemUTC());
+			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes,
+			PeerReportReviewService reportReview) {
+		this(programReportService, meetingFeedbackRepository, sessionMinutes, reportReview, Clock.systemUTC());
 	}
 
 	ProgramPeerSessionService(ProgramReportService programReportService,
-			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes, Clock clock) {
+			MeetingFeedbackRepository meetingFeedbackRepository, SessionMinutes sessionMinutes,
+			PeerReportReviewService reportReview, Clock clock) {
 		this.programReportService = programReportService;
 		this.meetingFeedbackRepository = meetingFeedbackRepository;
 		this.sessionMinutes = sessionMinutes;
+		this.reportReview = reportReview;
 		this.clock = clock;
 	}
 
@@ -94,6 +100,23 @@ public class ProgramPeerSessionService {
 	public ProgramPeerSessionsResponse allSessions(UUID actorId, UUID programId, Filter filter) {
 		return list(actorId, programId, filter,
 				rows -> PageResponse.of(rows, 0, Math.max(rows.size(), 1), rows.size()));
+	}
+
+	/**
+	 * One session of the program, as Görüşmeler lists it, with where its meeting report stands for the caller. A
+	 * meeting that is not one of the program's peer sessions is not found, by the same rule the list uses.
+	 */
+	@Transactional(readOnly = true)
+	public ProgramPeerSessionDetailResponse session(UUID actorId, UUID programId, UUID meetingId) {
+		Program program = programReportService.peerProgram(actorId, programId);
+		Meeting meeting = programReportService.peerSession(program, meetingId)
+				.orElseThrow(() -> new ResourceNotFoundException("Peer session not found: " + meetingId));
+		List<Meeting> one = List.of(meeting);
+		ProgramPeerSessionsResponse.Row row = row(meeting, sessionMinutes.of(one).applyAsInt(meeting),
+				stateOf(meeting, clock.instant()), menteeRatings(one).get(meeting.getId()));
+		PeerReportReviewService.SessionReport report = reportReview.sessionReport(actorId, meeting,
+				menteeOf(meeting).getId());
+		return new ProgramPeerSessionDetailResponse(row, report.state(), report.reportId());
 	}
 
 	/** The list and its choices for the filter's days; only how its rows are paged differs between screen and file. */

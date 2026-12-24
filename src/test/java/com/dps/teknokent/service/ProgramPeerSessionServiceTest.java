@@ -43,6 +43,7 @@ class ProgramPeerSessionServiceTest {
 	private final ProgramReportService report = mock(ProgramReportService.class);
 	private final MeetingFeedbackRepository feedback = mock(MeetingFeedbackRepository.class);
 	private final PeerMeetingReportRepository reports = mock(PeerMeetingReportRepository.class);
+	private final PeerReportReviewService review = mock(PeerReportReviewService.class);
 	private final UUID actor = UUID.randomUUID();
 	private final Program program = new Program();
 	private ProgramPeerSessionService service;
@@ -53,7 +54,7 @@ class ProgramPeerSessionServiceTest {
 	void setUp() {
 		program.setId(UUID.randomUUID());
 		service = new ProgramPeerSessionService(report, feedback,
-				new SessionMinutes(reports), Clock.fixed(NOW, ZoneOffset.UTC));
+				new SessionMinutes(reports), review, Clock.fixed(NOW, ZoneOffset.UTC));
 		when(report.peerProgram(actor, program.getId())).thenReturn(program);
 		mentor = user("Mert Demir");
 		mentee = user("Ayşe Yıldız");

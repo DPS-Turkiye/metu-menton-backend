@@ -40,6 +40,7 @@ import com.dps.teknokent.domain.PeerMeetingTopic;
 import com.dps.teknokent.domain.PeerMeetingType;
 import com.dps.teknokent.domain.PeerMentorSkill;
 import com.dps.teknokent.domain.PeerReportStatus;
+import com.dps.teknokent.domain.PeerSessionReportState;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
@@ -70,6 +71,7 @@ import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.PeerReportCalendar;
+import com.dps.teknokent.service.PeerReportReviewService;
 
 /**
  * Coordinator review of peer-mentor reports: the program's coordinators (and admins) list, read, approve and send back
@@ -114,6 +116,8 @@ class PeerReportReviewIntegrationTest {
 	private PeerWeeklyReportRepository weeklyReportRepository;
 	@MockitoSpyBean
 	private PeerReportCalendar calendar;
+	@Autowired
+	private PeerReportReviewService reviewService;
 
 	private AppUser admin;
 	private AppUser coordinator;
@@ -349,6 +353,21 @@ class PeerReportReviewIntegrationTest {
 		mockMvc.perform(get(QUEUE).with(as(coordinator)))
 				.andExpect(jsonPath("$.length()").value(1))
 				.andExpect(jsonPath("$[0].id").value(sentWeek.getId().toString()));
+	}
+
+	@Test
+	void aSessionsReportStateFollowsWhatTheReviewScreensOpen() {
+		assertThat(reviewService.sessionReport(coordinator.getId(), held, mentee.getId()))
+				.isEqualTo(new PeerReportReviewService.SessionReport(PeerSessionReportState.READABLE,
+						sentMeetingReport.getId()));
+		// Nobody reviews their own: the coordinator who mentored the session is told so, without the id.
+		sentMeetingReport.setMentorId(coordinator.getId());
+		meetingReportRepository.saveAndFlush(sentMeetingReport);
+		assertThat(reviewService.sessionReport(coordinator.getId(), held, mentee.getId()).state())
+				.isEqualTo(PeerSessionReportState.OWN_REPORT);
+		// Another program's coordinator finds no report of theirs on it.
+		assertThat(reviewService.sessionReport(otherCoordinator.getId(), held, mentee.getId()).state())
+				.isEqualTo(PeerSessionReportState.NOT_SENT);
 	}
 
 	@Test

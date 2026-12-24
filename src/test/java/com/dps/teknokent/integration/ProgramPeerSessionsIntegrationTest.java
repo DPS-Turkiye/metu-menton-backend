@@ -9,9 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,6 +34,8 @@ import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.PeerMeetingFormat;
+import com.dps.teknokent.domain.PeerMeetingType;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserRole;
@@ -40,6 +44,8 @@ import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.entity.PeerMeetingReport;
+import com.dps.teknokent.entity.PeerWeeklyReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.repository.AppUserRepository;
@@ -47,6 +53,8 @@ import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.OrganizationRepository;
+import com.dps.teknokent.repository.PeerMeetingReportRepository;
+import com.dps.teknokent.repository.PeerWeeklyReportRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
@@ -64,6 +72,8 @@ class ProgramPeerSessionsIntegrationTest {
 
 	private static final String LIST = "/api/coordinator/programs/{id}/peer-sessions";
 	private static final String EXPORT = "/api/coordinator/programs/{id}/peer-sessions/export";
+	private static final String DETAIL = "/api/coordinator/programs/{id}/peer-sessions/{meetingId}";
+	private static final String REVIEW_MEETING = "/api/peer-mentoring/reports/review/meetings/{id}";
 	private static final String PRIVATE_SUMMARY = "Ailemle ilgili özel bir konu";
 
 	@Autowired
@@ -82,6 +92,10 @@ class ProgramPeerSessionsIntegrationTest {
 	private MeetingRepository meetingRepository;
 	@Autowired
 	private MeetingFeedbackRepository meetingFeedbackRepository;
+	@Autowired
+	private PeerMeetingReportRepository meetingReportRepository;
+	@Autowired
+	private PeerWeeklyReportRepository weeklyReportRepository;
 
 	private final Instant now = Instant.now();
 	private AppUser admin;
@@ -95,6 +109,7 @@ class ProgramPeerSessionsIntegrationTest {
 	private Meeting unmarked;
 	private Meeting planned;
 	private Meeting cancelled;
+	private Meeting otherProgramsSession;
 
 	@BeforeEach
 	void setUp() {
@@ -117,7 +132,8 @@ class ProgramPeerSessionsIntegrationTest {
 		unmarked = meeting(request, now.minus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
 		planned = meeting(request, now.plus(Duration.ofDays(2)), MeetingStatus.SCHEDULED);
 		cancelled = meeting(request, now.plus(Duration.ofDays(1)), MeetingStatus.CANCELLED);
-		meeting(request(otherMentee, mentor, otherProgram), now.minus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		otherProgramsSession = meeting(request(otherMentee, mentor, otherProgram), now.minus(Duration.ofDays(1)),
+				MeetingStatus.SCHEDULED);
 
 		feedback(held, mentee, List.of(4, 5));
 		// The mentor's own feedback is not the session's rating.
@@ -172,6 +188,69 @@ class ProgramPeerSessionsIntegrationTest {
 					.getResponse().getStatus();
 			assertThat(exportStatus).as(outsider.getFullName()).isIn(400, 403);
 		}
+	}
+
+	@Test
+	void aSessionsDetailSaysWhereItsReportStandsAndLinksItOnlyOnceTheReviewerMayOpenIt() throws Exception {
+		mockMvc.perform(get(DETAIL, program.getId(), held.getId()).with(as(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.session.meetingId").value(held.getId().toString()))
+				.andExpect(jsonPath("$.session.state").value("HELD"))
+				.andExpect(jsonPath("$.session.rating").value(4.5))
+				.andExpect(jsonPath("$.report").value("NOT_SENT"))
+				.andExpect(jsonPath("$.reportId").doesNotExist());
+
+		PeerMeetingReport report = sentReport(held);
+		mockMvc.perform(get(DETAIL, program.getId(), held.getId()).with(as(coordinator)))
+				.andExpect(jsonPath("$.report").value("WITH_WEEKLY_SUMMARY"))
+				.andExpect(jsonPath("$.reportId").doesNotExist());
+
+		sentWeekOf(held);
+		mockMvc.perform(get(DETAIL, program.getId(), held.getId()).with(as(admin)))
+				.andExpect(jsonPath("$.report").value("READABLE"))
+				.andExpect(jsonPath("$.reportId").value(report.getId().toString()));
+		// The id opens on the review screen the detail links to.
+		mockMvc.perform(get(REVIEW_MEETING, report.getId()).with(as(coordinator))).andExpect(status().isOk());
+	}
+
+	@Test
+	void aSessionOutsideTheProgramOrAnOutsiderGetsNoDetail() throws Exception {
+		mockMvc.perform(get(DETAIL, program.getId(), otherProgramsSession.getId()).with(as(coordinator)))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get(DETAIL, program.getId(), UUID.randomUUID()).with(as(coordinator)))
+				.andExpect(status().isNotFound());
+		for (AppUser outsider : List.of(otherCoordinator, mentor, mentee)) {
+			int status = mockMvc.perform(get(DETAIL, program.getId(), held.getId()).with(as(outsider))).andReturn()
+					.getResponse().getStatus();
+			assertThat(status).as(outsider.getFullName()).isIn(400, 403, 404);
+		}
+	}
+
+	private PeerMeetingReport sentReport(Meeting meeting) {
+		PeerMeetingReport report = new PeerMeetingReport();
+		report.setId(UUID.randomUUID());
+		report.setMeetingId(meeting.getId());
+		report.setMentorId(mentor.getId());
+		report.setMenteeId(mentee.getId());
+		report.setProgramId(program.getId());
+		report.setMeetingType(PeerMeetingType.FIRST);
+		report.setMeetingFormat(PeerMeetingFormat.IN_PERSON);
+		report.setActualDurationMinutes(30);
+		report.setCreatedAt(now);
+		report.submit(now);
+		return meetingReportRepository.saveAndFlush(report);
+	}
+
+	private void sentWeekOf(Meeting meeting) {
+		LocalDate day = LocalDate.ofInstant(meeting.getScheduledAt(), MeetingSlotTimes.APP_ZONE);
+		PeerWeeklyReport week = new PeerWeeklyReport();
+		week.setId(UUID.randomUUID());
+		week.setMentorId(mentor.getId());
+		week.setProgramId(program.getId());
+		week.setWeekStart(day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)));
+		week.setCreatedAt(now);
+		week.submit(now);
+		weeklyReportRepository.saveAndFlush(week);
 	}
 
 	@Test
