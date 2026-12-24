@@ -37,6 +37,7 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 			       count(distinct f.id) as feedbackCount
 			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
 			where m.mentor.id = :mentorId
+			  and f.author.id <> m.mentor.id
 			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			group by req.id, req.supportArea
 			""")
@@ -48,11 +49,13 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 
 	/**
 	 * The mentees' feedback on these meetings. A peer mentor is a student with the MENTOR role, and on their own
-	 * request they are the mentee, so who asked for the session counts as its mentee too, whatever their role.
+	 * request they are the mentee, so who asked for the session counts as its mentee too, whatever their role. The
+	 * session's own mentor never counts, even when their role is MENTEE (a student who also mentors peers).
 	 */
 	@Query("""
 			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
 			where m.id in :meetingIds
+			  and (m.mentor is null or f.author.id <> m.mentor.id)
 			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			""")
 	List<MeetingFeedback> findMenteeFeedbackByMeetingIdIn(@Param("meetingIds") Collection<UUID> meetingIds);
@@ -71,6 +74,7 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	@Query("""
 			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
 			where m.mentor.id = :mentorId
+			  and f.author.id <> m.mentor.id
 			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			""")
 	List<MeetingFeedback> findMenteeFeedbackByMentorId(@Param("mentorId") UUID mentorId);
