@@ -747,7 +747,7 @@ public class MentorshipRequestService {
 					request,
 					scheduledAt,
 					minutes,
-					request.getSupportArea() + " — Mentorluk Görüşmesi",
+					Meeting.agendaFor(request),
 					null,
 					null,
 					MeetingStatus.SCHEDULED,

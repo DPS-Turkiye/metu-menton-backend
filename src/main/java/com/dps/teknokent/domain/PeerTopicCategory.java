@@ -45,6 +45,15 @@ public enum PeerTopicCategory {
 	}
 
 	/**
+	 * How a stored support area reads in text shared by both sides, such as a meeting's agenda: a peer request's code
+	 * becomes its Turkish name, a startup's free text stays as written.
+	 */
+	public static String nameOf(String supportArea) {
+		PeerTopicCategory category = fromCode(supportArea);
+		return category == null ? supportArea : category.turkishLabel;
+	}
+
+	/**
 	 * The category a stored code names exactly (what a peer request stores); null for a label or anything else, so a
 	 * startup's free-text support area never reads as one.
 	 */
