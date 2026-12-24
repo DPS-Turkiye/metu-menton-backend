@@ -165,16 +165,18 @@ public class PeerReportReviewService {
 	@Transactional(readOnly = true)
 	public SessionReport sessionReport(UUID actorId, Meeting meeting, UUID menteeId) {
 		Reviewer reviewer = requireReviewer(actorId);
-		// A report filed under a program the reviewer doesn't run is not this program's report to show.
 		PeerMeetingReport report = meetingReportRepository.findByMeetingIdAndMenteeId(meeting.getId(), menteeId)
 				.filter(found -> READABLE.contains(found.getStatus()))
-				.filter(found -> reviewer.mayReview(found.getProgramId()))
 				.orElse(null);
 		if (report == null) {
 			return new SessionReport(PeerSessionReportState.NOT_SENT, null);
 		}
 		if (reviewer.user().getId().equals(report.getMentorId())) {
 			return new SessionReport(PeerSessionReportState.OWN_REPORT, null);
+		}
+		// Sent, so "not sent" would be false; but the review screens don't open it for this reviewer either.
+		if (!reviewer.mayReview(report.getProgramId())) {
+			return new SessionReport(PeerSessionReportState.OUTSIDE_PROGRAM, null);
 		}
 		if (!weekReadable(report.getMentorId(), report.getProgramId(), calendar.dateOf(meeting.getScheduledAt()))) {
 			return new SessionReport(PeerSessionReportState.WITH_WEEKLY_SUMMARY, null);

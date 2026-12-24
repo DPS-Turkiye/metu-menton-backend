@@ -9,6 +9,11 @@ public enum PeerSessionReportState {
 	NOT_SENT,
 	/** Sent, but its week's summary is not: it opens with the summary. */
 	WITH_WEEKLY_SUMMARY,
+	/**
+	 * Sent, but filed under no program the viewer reviews (an older report, or another program's): it does not open
+	 * here.
+	 */
+	OUTSIDE_PROGRAM,
 	/** Sent with its week; the reviewer may open it. */
 	READABLE,
 	/** The viewer mentored the session: nobody reviews their own reports. */

@@ -365,9 +365,9 @@ class PeerReportReviewIntegrationTest {
 		meetingReportRepository.saveAndFlush(sentMeetingReport);
 		assertThat(reviewService.sessionReport(coordinator.getId(), held, mentee.getId()).state())
 				.isEqualTo(PeerSessionReportState.OWN_REPORT);
-		// Another program's coordinator finds no report of theirs on it.
+		// Sent, but not under a program they review: told so, not that it was never sent.
 		assertThat(reviewService.sessionReport(otherCoordinator.getId(), held, mentee.getId()).state())
-				.isEqualTo(PeerSessionReportState.NOT_SENT);
+				.isEqualTo(PeerSessionReportState.OUTSIDE_PROGRAM);
 	}
 
 	@Test
