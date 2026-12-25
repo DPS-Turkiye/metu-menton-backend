@@ -41,15 +41,10 @@ public class IskurUnitScope {
 
 	/** Answers whether the caller oversees a team of the program, by team id. */
 	Predicate<UUID> teamsOf(UUID actorId, UUID programId) {
-		if (users.findById(actorId).filter(actor -> actor.has(UserRole.ADMIN)).isPresent()) {
+		if (isAdmin(actorId)) {
 			return teamId -> true;
 		}
-		List<UUID> coordinatorIds = programs.findById(programId)
-				.map(program -> ProgramCoordination.coordinatorIds(program, programCoordinators))
-				.orElse(List.of());
-		Set<UUID> ownUnits = units.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).stream()
-				.filter(unit -> unit.getCoordinatorId() == null || unit.getCoordinatorId().equals(actorId)
-						|| !coordinatorIds.contains(unit.getCoordinatorId()))
+		Set<UUID> ownUnits = unitsOf(actorId, programId).stream()
 				.map(IskurUnit::getId)
 				.collect(Collectors.toSet());
 		Set<UUID> ownTeams = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).stream()
@@ -57,6 +52,27 @@ public class IskurUnitScope {
 				.map(IskurTeam::getId)
 				.collect(Collectors.toSet());
 		return ownTeams::contains;
+	}
+
+	/** Whether the caller oversees all of the program's units, so that a total over them is theirs to read. */
+	boolean overseesEveryUnit(UUID actorId, UUID programId) {
+		return isAdmin(actorId) || unitsOf(actorId, programId).size() == units
+				.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).size();
+	}
+
+	private boolean isAdmin(UUID actorId) {
+		return users.findById(actorId).filter(actor -> actor.has(UserRole.ADMIN)).isPresent();
+	}
+
+	/** The units a coordinator oversees; an admin is let through before this. */
+	private List<IskurUnit> unitsOf(UUID actorId, UUID programId) {
+		List<UUID> coordinatorIds = programs.findById(programId)
+				.map(program -> ProgramCoordination.coordinatorIds(program, programCoordinators))
+				.orElse(List.of());
+		return units.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).stream()
+				.filter(unit -> unit.getCoordinatorId() == null || unit.getCoordinatorId().equals(actorId)
+						|| !coordinatorIds.contains(unit.getCoordinatorId()))
+				.toList();
 	}
 
 	/**

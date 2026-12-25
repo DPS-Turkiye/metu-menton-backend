@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -166,30 +167,13 @@ public class ProgramAttendanceService {
 			}
 		}
 
-		Set<String> checkedIn = new HashSet<>();
-		if (!weekNumbers.isEmpty()) {
-			attendanceRepository.findByProgramIdAndWeekNumberBetween(
-					program.getId(), weekNumbers.getFirst(), weekNumbers.getLast())
-					.forEach(row -> checkedIn.add(row.getUserId() + ":" + row.getWeekNumber()));
-		}
+		Set<String> checkedIn = checkInsIn(program, weekNumbers);
 		List<Person> people = participantsOf(program);
 
 		List<ProgramAttendanceReportResponse.Week> weeks = weekNumbers.stream().map(week -> {
-			int count = 0;
-			int expected = 0;
-			for (Person person : people) {
-				boolean attended = checkedIn.contains(person.user().getId() + ":" + week);
-				// Someone who has left the program counts only in the weeks they checked in.
-				if (person.current() || attended) {
-					expected++;
-				}
-				if (attended) {
-					count++;
-				}
-			}
-			Integer rate = expected == 0 ? null : Math.round(count * 100f / expected);
-			return new ProgramAttendanceReportResponse.Week(
-					week, weekStart(start, week), weekEnd(start, end, week), count, expected, rate);
+			CheckIns counted = countWeek(week, people, checkedIn);
+			return new ProgramAttendanceReportResponse.Week(week, weekStart(start, week), weekEnd(start, end, week),
+					counted.count(), counted.expected(), counted.rate());
 		}).toList();
 		List<ProgramAttendanceReportResponse.Participant> rows = people.stream().map(person -> {
 			List<Boolean> attended = weekNumbers.stream()
@@ -203,6 +187,63 @@ public class ProgramAttendanceService {
 					(int) attended.stream().filter(Boolean::booleanValue).count());
 		}).toList();
 		return new ProgramAttendanceReportResponse(program.getId(), first, last, weeks, rows);
+	}
+
+	/** Check-ins against the people expected to check in. */
+	record CheckIns(int count, int expected) {
+
+		/** In percent; null when nobody was expected. */
+		@Nullable
+		Integer rate() {
+			return expected == 0 ? null : Math.round(count * 100f / expected);
+		}
+	}
+
+	/** All check-ins of the program weeks that begin in [first, last] and end before {@code overBefore}. */
+	CheckIns checkInsOf(Program program, LocalDate first, LocalDate last, LocalDate overBefore) {
+		LocalDate start = program.getStartDate();
+		LocalDate end = program.getEndDate();
+		List<Integer> weekNumbers = new ArrayList<>();
+		for (int week = 1; week <= lastBegunWeek(start, end, last); week++) {
+			if (!weekStart(start, week).isBefore(first) && weekEnd(start, end, week).isBefore(overBefore)) {
+				weekNumbers.add(week);
+			}
+		}
+		if (weekNumbers.isEmpty()) {
+			return new CheckIns(0, 0);
+		}
+		Set<String> checkedIn = checkInsIn(program, weekNumbers);
+		List<Person> people = participantsOf(program);
+		List<CheckIns> weeks = weekNumbers.stream().map(week -> countWeek(week, people, checkedIn)).toList();
+		return new CheckIns(weeks.stream().mapToInt(CheckIns::count).sum(),
+				weeks.stream().mapToInt(CheckIns::expected).sum());
+	}
+
+	/** Who checked in in these consecutive weeks, as "user:week". */
+	private Set<String> checkInsIn(Program program, List<Integer> weekNumbers) {
+		if (weekNumbers.isEmpty()) {
+			return Set.of();
+		}
+		return attendanceRepository.findByProgramIdAndWeekNumberBetween(
+				program.getId(), weekNumbers.getFirst(), weekNumbers.getLast()).stream()
+				.map(row -> row.getUserId() + ":" + row.getWeekNumber())
+				.collect(Collectors.toSet());
+	}
+
+	private static CheckIns countWeek(int week, List<Person> people, Set<String> checkedIn) {
+		int count = 0;
+		int expected = 0;
+		for (Person person : people) {
+			boolean attended = checkedIn.contains(person.user().getId() + ":" + week);
+			// Someone who has left the program counts only in the weeks they checked in.
+			if (person.current() || attended) {
+				expected++;
+			}
+			if (attended) {
+				count++;
+			}
+		}
+		return new CheckIns(count, expected);
 	}
 
 	/**

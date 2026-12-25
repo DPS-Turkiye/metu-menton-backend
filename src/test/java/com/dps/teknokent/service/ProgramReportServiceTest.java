@@ -47,6 +47,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -66,6 +67,8 @@ class ProgramReportServiceTest {
 	private MeetingFeedbackRepository meetingFeedbackRepository;
 	@Mock
 	private MentorshipRepository mentorshipRepository;
+	@Mock
+	private MentorshipRequestRepository mentorshipRequestRepository;
 	@Mock
 	private AppUserRepository appUserRepository;
 
@@ -115,14 +118,13 @@ class ProgramReportServiceTest {
 		Organization team = team(startup.getOrganizationId());
 		Meeting held = meeting(MeetingStatus.COMPLETED, Instant.now().minus(Duration.ofDays(2)), team);
 		Meeting cancelled = meeting(MeetingStatus.CANCELLED, Instant.now().minus(Duration.ofDays(1)), team);
-		Meeting beforeTheWindow = meeting(MeetingStatus.COMPLETED, Instant.now().minus(Duration.ofDays(30)), team);
-		Meeting notYet = meeting(MeetingStatus.SCHEDULED, Instant.now().plus(Duration.ofDays(1)), team);
-		Meeting noShow = meeting(MeetingStatus.SCHEDULED, Instant.now().minus(Duration.ofDays(3)), team);
-		noShow.setNoShowAt(Instant.now().minus(Duration.ofDays(3)));
 		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
 		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of(startup));
-		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(team.getId())))
-				.thenReturn(List.of(notYet, cancelled, held, noShow, beforeTheWindow));
+		// Only meetings marked as held are asked for, so an unmarked one or a no-show never reaches the ratings.
+		when(meetingRepository
+				.findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+						eq(Set.of(team.getId())), eq(from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant()), any()))
+				.thenReturn(List.of(cancelled, held));
 		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(held.getId())))
 				.thenReturn(List.of(feedback(held, 4, 4, 4, 4)));
 
@@ -166,7 +168,9 @@ class ProgramReportServiceTest {
 					}
 				}));
 		when(mentorshipRepository.findByOrganizationIdIn(Set.of(moved.getId()))).thenReturn(List.of(here, there));
-		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(moved.getId())))
+		when(meetingRepository
+				.findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+						eq(Set.of(moved.getId())), eq(Instant.EPOCH), any()))
 				.thenReturn(List.of(withNewMentor, withOldMentor));
 		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(withOldMentor.getId())))
 				.thenReturn(List.of());
@@ -213,7 +217,9 @@ class ProgramReportServiceTest {
 				MeetingStatus.COMPLETED, Instant.now().minus(Duration.ofDays(1)), team(startup.getOrganizationId()));
 		when(programService.requireManagedProgram(actorId, program.getId())).thenReturn(program);
 		when(programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())).thenReturn(List.of(startup));
-		when(meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(Set.of(startup.getOrganizationId())))
+		when(meetingRepository
+				.findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+						eq(Set.of(startup.getOrganizationId())), eq(Instant.EPOCH), any()))
 				.thenReturn(List.of(held));
 		when(meetingFeedbackRepository.findByMeetingIdIn(any(), any())).thenReturn(Page.empty());
 

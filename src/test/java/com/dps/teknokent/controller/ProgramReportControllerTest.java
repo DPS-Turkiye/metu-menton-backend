@@ -28,13 +28,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.dps.teknokent.config.SecurityConfig;
+import com.dps.teknokent.domain.IskurSummaryAccess;
 import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.dto.responses.ManagementSummaryResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
+import com.dps.teknokent.service.ManagementSummaryService;
 import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 
@@ -54,6 +57,28 @@ class ProgramReportControllerTest {
 
 	@MockitoBean
 	private ProgramPeerSessionService programPeerSessionService;
+
+	@MockitoBean
+	private ManagementSummaryService managementSummaryService;
+
+	@Test
+	void theManagementSummaryGoesToTheSignedInCallerForTheDaysAsked() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/management-summary";
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		LocalDate to = LocalDate.of(2026, 12, 31);
+		when(managementSummaryService.summary(ACTOR, PROGRAM, from, to))
+				.thenReturn(new ManagementSummaryResponse(new ManagementSummaryResponse.Period(PROGRAM, "Güz", from, to,
+						to, false, null, IskurSummaryAccess.NOT_IN_PROGRAM, null), null));
+
+		mockMvc.perform(get(path).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(managementSummaryService);
+
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.period.countedTo").value("2026-12-31"))
+				.andExpect(jsonPath("$.period.iskurAccess").value("NOT_IN_PROGRAM"));
+	}
 
 	@Test
 	void theCancelledSessionsOfAProgramGoToTheSignedInCallerForTheDaysAsked() throws Exception {

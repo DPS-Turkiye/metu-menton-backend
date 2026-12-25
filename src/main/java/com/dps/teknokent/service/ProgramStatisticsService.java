@@ -134,13 +134,6 @@ public class ProgramStatisticsService {
 		Program program = programReportService.requireNamedReportReader(actorId, programId);
 		Set<UUID> acceptedMentorIds = acceptedMentorIds(program.getId());
 		Map<UUID, AppUser> participants = enrolledParticipants(program.getId(), acceptedMentorIds);
-		if (participants.isEmpty()) {
-			return new ProgramStatisticsResponse(
-					program.getId(),
-					new Summary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-					List.of());
-		}
-
 		Map<UUID, MentorProfile> mentorProfiles = mentorProfilesOf(participants.values().stream()
 				.filter(user -> isPeerMentor(user, acceptedMentorIds))
 				.map(AppUser::getId)
@@ -486,7 +479,7 @@ public class ProgramStatisticsService {
 				&& meeting.getScheduledAt().isAfter(now);
 	}
 
-	private static Object slotKey(Meeting meeting, boolean programWide) {
+	static Object slotKey(Meeting meeting, boolean programWide) {
 		Instant at = meeting.getScheduledAt();
 		if (at == null) {
 			return meeting.getId();
