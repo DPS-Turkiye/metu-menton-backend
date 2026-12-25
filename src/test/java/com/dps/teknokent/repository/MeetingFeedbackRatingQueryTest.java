@@ -113,6 +113,23 @@ class MeetingFeedbackRatingQueryTest {
 				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(5.0);
 	}
 
+	// Only the mentor and the team can leave feedback, so a teammate counts on the mentee side whatever their role.
+	@Test
+	void aTeammateWhoIsNotTheRequesterCountsWhateverTheirRole() {
+		AppUser teammateWhoMentorsElsewhere = user("teammate-mentor@tekno.com", UserRole.MENTOR, organization);
+		Meeting meeting = meeting(request());
+		feedback(meeting, teammateWhoMentorsElsewhere, List.of(4, 4, 4, 4));
+		entityManager.flush();
+		entityManager.clear();
+
+		assertThat(feedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId())))
+				.extracting(item -> item.getAuthor().getId()).containsExactly(teammateWhoMentorsElsewhere.getId());
+		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(mentor.getId()))
+				.extracting(item -> item.getAuthor().getId()).containsExactly(teammateWhoMentorsElsewhere.getId());
+		assertThat(feedbackRepository.ratingsByMentorship(mentor.getId()))
+				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(4.0);
+	}
+
 	// A student who also mentors peers keeps the MENTEE role; rating a session they mentored must not count as a
 	// mentee's rating of themselves.
 	@Test

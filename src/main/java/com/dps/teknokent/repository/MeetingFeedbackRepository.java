@@ -38,7 +38,6 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
 			where m.mentor.id = :mentorId
 			  and f.author.id <> m.mentor.id
-			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			group by req.id, req.supportArea
 			""")
 	List<MentorshipRating> ratingsByMentorship(@Param("mentorId") UUID mentorId);
@@ -48,15 +47,15 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	List<MeetingFeedback> findByMeetingIdInAndAuthorId(Collection<UUID> meetingIds, UUID authorId);
 
 	/**
-	 * The mentees' feedback on these meetings. A peer mentor is a student with the MENTOR role, and on their own
-	 * request they are the mentee, so who asked for the session counts as its mentee too, whatever their role. The
-	 * session's own mentor never counts, even when their role is MENTEE (a student who also mentors peers).
+	 * The mentees' feedback on these meetings. Only the meeting's mentor and its team can leave feedback, so the
+	 * mentee side is everyone but the mentor, whatever their role (a peer mentor is mentored on their own requests),
+	 * the same way {@code ProgramMeetingFeedbackResponse} picks the side. A meeting with no mentor left has only
+	 * mentee feedback.
 	 */
 	@Query("""
-			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
+			select f from MeetingFeedback f join f.meeting m
 			where m.id in :meetingIds
 			  and (m.mentor is null or f.author.id <> m.mentor.id)
-			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			""")
 	List<MeetingFeedback> findMenteeFeedbackByMeetingIdIn(@Param("meetingIds") Collection<UUID> meetingIds);
 
@@ -68,14 +67,13 @@ public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback
 	List<MeetingFeedback> findByMeetingIdIn(Collection<UUID> meetingIds);
 
 	/**
-	 * Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"). Who
-	 * asked for a peer session is its mentee even when they hold the MENTOR role.
+	 * Mentee feedback on a mentor's meetings, for the {@code WELL_RATED} badge (same answers as "Memnuniyet"): all
+	 * of it but the mentor's own, as in {@link #findMenteeFeedbackByMeetingIdIn}.
 	 */
 	@Query("""
-			select f from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req
+			select f from MeetingFeedback f join f.meeting m
 			where m.mentor.id = :mentorId
 			  and f.author.id <> m.mentor.id
-			  and (f.author.role = com.dps.teknokent.domain.UserRole.MENTEE or f.author = req.requester)
 			""")
 	List<MeetingFeedback> findMenteeFeedbackByMentorId(@Param("mentorId") UUID mentorId);
 
