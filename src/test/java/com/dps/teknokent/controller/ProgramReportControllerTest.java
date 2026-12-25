@@ -81,6 +81,31 @@ class ProgramReportControllerTest {
 	}
 
 	@Test
+	void theManagementSummaryIsAlsoAFileInTheLanguageAskedFor() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/management-summary/export";
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		LocalDate to = LocalDate.of(2026, 12, 31);
+		when(managementSummaryService.summary(ACTOR, PROGRAM, from, to))
+				.thenReturn(new ManagementSummaryResponse(new ManagementSummaryResponse.Period(PROGRAM, "Güz", from, to,
+						to, false, null, IskurSummaryAccess.NOT_IN_PROGRAM, null), null));
+
+		mockMvc.perform(get(path).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(managementSummaryService);
+
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Content-Disposition",
+						containsString("yonetim-ozeti-2026-12-01-2026-12-31.xlsx")));
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31")
+				.param("language", "EN").param("format", "PDF"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Content-Type", "application/pdf"))
+				.andExpect(header().string("Content-Disposition",
+						containsString("management-summary-2026-12-01-2026-12-31.pdf")));
+	}
+
+	@Test
 	void theCancelledSessionsOfAProgramGoToTheSignedInCallerForTheDaysAsked() throws Exception {
 		String path = "/api/coordinator/programs/" + PROGRAM + "/cancelled-sessions";
 		LocalDate from = LocalDate.of(2026, 12, 1);

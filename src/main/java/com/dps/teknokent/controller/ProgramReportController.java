@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse;
@@ -26,6 +27,8 @@ import com.dps.teknokent.service.ManagementSummaryService;
 import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 import com.dps.teknokent.util.Downloads;
+import com.dps.teknokent.util.ManagementSummaryExport;
+import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.PeerSessionsExport;
 import com.dps.teknokent.util.SessionsExport;
 
@@ -60,6 +63,22 @@ public class ProgramReportController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
 			@RequestParam(required = false) UUID actorId) {
 		return managementSummaryService.summary(CurrentActor.resolve(actorId), id, from, to);
+	}
+
+	/** The same totals as a file to pass on, in the language asked for. */
+	@GetMapping("/management-summary/export")
+	public ResponseEntity<byte[]> exportManagementSummary(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(defaultValue = "TR") AppLanguage language,
+			@RequestParam(defaultValue = "XLSX") ManagementSummaryExport.Format format,
+			@RequestParam(required = false) UUID actorId) {
+		ManagementSummaryResponse summary = managementSummaryService.summary(CurrentActor.resolve(actorId), id, from,
+				to);
+		return Downloads.attachment(
+				ManagementSummaryExport.write(summary, language, format, LocalDate.now(MeetingSlotTimes.APP_ZONE)),
+				ManagementSummaryExport.filename(summary, language, format), format.contentType());
 	}
 
 	/** {@code from} is an inclusive day in the app's time zone; without it every held meeting counts. */
