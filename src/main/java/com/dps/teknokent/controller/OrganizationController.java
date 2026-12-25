@@ -107,7 +107,7 @@ public class OrganizationController {
 		return organizationService.resubmit(id, CurrentActor.resolve(actorId));
 	}
 
-	/** Same audience as {@link #findById}. */
+	/** Same audience as {@link #findById}; a mentor gets it without the e-mails. */
 	@GetMapping("/{id}/members")
 	public List<OrganizationMemberResponse> members(
 			@PathVariable UUID id,

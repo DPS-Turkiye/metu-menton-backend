@@ -240,13 +240,39 @@ class AppUserServiceTest {
 		organization.setFounder(member);
 		when(domainLookupService.requireOrganization(organizationId)).thenReturn(organization);
 		when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId)).thenReturn(List.of(member));
+		when(startupAccessService.requireTeamStaffOrMentor(member.getId(), organizationId)).thenReturn(member);
+		when(startupAccessService.isTeamOrStaff(member, organizationId)).thenReturn(true);
 
 		var result = appUserService.findByOrganization(member.getId(), organizationId);
 
 		assertThat(result).hasSize(1);
 		assertThat(result.get(0).fullName()).isEqualTo("Ekip Üyesi");
+		assertThat(result.get(0).email()).isEqualTo("ekip@greenloop.demo");
 		assertThat(result.get(0).organizationId()).isEqualTo(organizationId);
 		assertThat(result.get(0).founder()).isTrue();
+	}
+
+	@Test
+	void findByOrganization_givesAMentorTheTeamWithoutEMails() {
+		UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000504");
+		Organization organization = organization(organizationId, "GreenLoop");
+		AppUser member = user(
+				UUID.fromString("00000000-0000-0000-0000-000000000505"), "ekip@greenloop.demo", "Ekip Üyesi",
+				UserRole.MENTEE, organization, "Ürün Müdürü");
+		UUID mentorId = UUID.fromString("00000000-0000-0000-0000-000000000506");
+		AppUser mentor = user(mentorId, "mentor@example.test", "Mentor", UserRole.MENTOR, null, null);
+		when(domainLookupService.requireOrganization(organizationId)).thenReturn(organization);
+		when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId)).thenReturn(List.of(member));
+		when(startupAccessService.requireTeamStaffOrMentor(mentorId, organizationId)).thenReturn(mentor);
+		when(startupAccessService.isTeamOrStaff(mentor, organizationId)).thenReturn(false);
+
+		var result = appUserService.findByOrganization(mentorId, organizationId);
+
+		assertThat(result).singleElement().satisfies(row -> {
+			assertThat(row.email()).isNull();
+			assertThat(row.fullName()).isEqualTo("Ekip Üyesi");
+			assertThat(row.jobTitle()).isEqualTo("Ürün Müdürü");
+		});
 	}
 
 	@Test
