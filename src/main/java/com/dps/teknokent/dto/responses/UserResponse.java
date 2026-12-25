@@ -26,7 +26,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * {@code officeHoursOpen}: whether Office Hours is open to this person (OFFICE_HOURS_ENABLED, or an admin); only
  * /api/auth/me fills it, like {@code edition}.
  * {@code email}: null on another person's account when the caller may not reach them by e-mail (a mentee reading
- * their mentor or their program's coordinator; see {@code PersonAccessService.seesEmail}).
+ * their mentor or their program's coordinator, or a mentor reading their mentee; see
+ * {@code PersonAccessService.seesEmail}).
  */
 public record UserResponse(
 		UUID id,

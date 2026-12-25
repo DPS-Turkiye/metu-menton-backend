@@ -40,6 +40,11 @@ public interface ProgramMentorRepository extends JpaRepository<ProgramMentor, UU
 
 	List<ProgramMentor> findByMentorIdOrderByCreatedAtAsc(UUID mentorId);
 
+	List<ProgramMentor> findByProgramIdInAndStatusAndInvitedBy(
+			Collection<UUID> programIds,
+			ProgramMentorStatus status,
+			ProgramMentorInvitedBy invitedBy);
+
 	boolean existsByMentorIdAndProgramIdNotAndStatusIn(
 			UUID mentorId,
 			UUID programId,

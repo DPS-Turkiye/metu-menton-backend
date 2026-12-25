@@ -152,16 +152,38 @@ class MentorDirectoryEmailIntegrationTest {
 	}
 
 	@Test
-	void aMentorOnlyAskingToJoinAProgramStaysWithoutEmailForItsCoordinator() throws Exception {
+	void aMentorAskingToJoinAProgramShowsTheirEmailToItsCoordinatorAsTheirAccountDoes() throws Exception {
 		AppUser coordinator = user("Koordinatör Dört", UserRole.COORDINATOR);
 		Program applied = program("Pending", admin);
 		coordinate(applied, coordinator);
 		AppUser applicant = mentor("Ada Er");
-		membership(applicant, applied, ProgramMentorStatus.PENDING);
+		membership(applicant, applied, ProgramMentorStatus.PENDING, ProgramMentorInvitedBy.MENTOR);
 
 		mockMvc.perform(get(PROFILE, applicant.getId()).with(authentication(signedIn(coordinator))))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.email").value(applicant.getEmail()));
+		directoryAs(coordinator).andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.id == '" + applicant.getId() + "')].email",
+						contains(applicant.getEmail())));
+		accountAs(coordinator, applicant).andExpect(status().isOk())
+				.andExpect(jsonPath("$.email").value(applicant.getEmail()));
+	}
+
+	@Test
+	void aMentorACoordinatorOnlyInvitedStaysWithoutEmailForThem() throws Exception {
+		AppUser coordinator = user("Koordinatör Beş", UserRole.COORDINATOR);
+		Program inviting = program("Invites", admin);
+		coordinate(inviting, coordinator);
+		AppUser invited = mentor("Can Tan");
+		membership(invited, inviting, ProgramMentorStatus.PENDING, ProgramMentorInvitedBy.COORDINATOR);
+
+		mockMvc.perform(get(PROFILE, invited.getId()).with(authentication(signedIn(coordinator))))
+				.andExpect(status().isOk())
 				.andExpect(emailIsNull());
+		directoryAs(coordinator).andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.id == '" + invited.getId() + "')].email", contains(nullValue())));
+		// The account itself stays out of reach (404), so there is no e-mail to compare there.
+		accountAs(coordinator, invited).andExpect(status().isNotFound());
 	}
 
 	@Test
@@ -331,16 +353,17 @@ class MentorDirectoryEmailIntegrationTest {
 	}
 
 	private void accept(AppUser member, Program joined) {
-		membership(member, joined, ProgramMentorStatus.ACCEPTED);
+		membership(member, joined, ProgramMentorStatus.ACCEPTED, ProgramMentorInvitedBy.MENTOR);
 	}
 
-	private void membership(AppUser member, Program joined, ProgramMentorStatus membershipStatus) {
+	private void membership(AppUser member, Program joined, ProgramMentorStatus membershipStatus,
+			ProgramMentorInvitedBy invitedBy) {
 		ProgramMentor membership = new ProgramMentor();
 		membership.setId(UUID.randomUUID());
 		membership.setProgramId(joined.getId());
 		membership.setMentorId(member.getId());
 		membership.setStatus(membershipStatus);
-		membership.setInvitedBy(ProgramMentorInvitedBy.MENTOR);
+		membership.setInvitedBy(invitedBy);
 		membership.setCreatedAt(Instant.now());
 		if (membershipStatus == ProgramMentorStatus.ACCEPTED) {
 			membership.setDecidedAt(Instant.now());

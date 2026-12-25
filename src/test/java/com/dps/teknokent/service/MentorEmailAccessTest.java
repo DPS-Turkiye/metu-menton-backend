@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.dps.teknokent.domain.MentorMatchingMethod;
+import com.dps.teknokent.domain.ProgramMentorInvitedBy;
+import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -25,7 +28,9 @@ import com.dps.teknokent.dto.responses.MentorRecommendationResult;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
+import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
+import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +42,8 @@ class MentorEmailAccessTest {
 	private ProgramRepository programRepository;
 	@Mock
 	private ProgramCoordinatorRepository programCoordinatorRepository;
+	@Mock
+	private ProgramMentorRepository programMentorRepository;
 
 	@InjectMocks
 	private MentorEmailAccess mentorEmailAccess;
@@ -72,7 +79,7 @@ class MentorEmailAccessTest {
 		assertThat(mentorEmailAccess.asSeenBy(admin.getId(), List.of(inBuild, inExplore)))
 				.extracting(MentorProfileResponse::email)
 				.containsExactly("deniz@mentor.test", "ece@mentor.test");
-		verifyNoInteractions(programRepository, programCoordinatorRepository);
+		verifyNoInteractions(programRepository, programCoordinatorRepository, programMentorRepository);
 	}
 
 	@Test
@@ -96,11 +103,28 @@ class MentorEmailAccessTest {
 	}
 
 	@Test
+	void aCoordinatorAlsoGetsTheEmailOfAMentorWhoAskedToJoinTheirProgram() {
+		AppUser coordinator = caller(UserRole.COORDINATOR, UserAccountStatus.APPROVED);
+		MentorProfileResponse applicant = mentor("Ada", exploreId, UUID.randomUUID());
+		when(programRepository.findByCreatedByOrderByCreatedAtDesc(coordinator.getId())).thenReturn(List.of());
+		when(programCoordinatorRepository.findByUserId(coordinator.getId()))
+				.thenReturn(List.of(coordinatorOf(buildId, coordinator.getId())));
+		when(programRepository.findAllById(List.of(buildId))).thenReturn(List.of(program(buildId)));
+		when(programMentorRepository.findByProgramIdInAndStatusAndInvitedBy(Set.of(buildId),
+				ProgramMentorStatus.PENDING, ProgramMentorInvitedBy.MENTOR))
+				.thenReturn(List.of(joinRequest(buildId, applicant.id())));
+
+		assertThat(mentorEmailAccess.asSeenBy(coordinator.getId(), List.of(applicant, inExplore)))
+				.extracting(MentorProfileResponse::email)
+				.containsExactly("ada@mentor.test", null);
+	}
+
+	@Test
 	void aCoordinatorWhoseApprovalWasWithdrawnGetsNoEmail() {
 		AppUser coordinator = caller(UserRole.COORDINATOR, UserAccountStatus.REJECTED);
 
 		assertThat(mentorEmailAccess.asSeenBy(coordinator.getId(), inBuild).email()).isNull();
-		verifyNoInteractions(programRepository, programCoordinatorRepository);
+		verifyNoInteractions(programRepository, programCoordinatorRepository, programMentorRepository);
 	}
 
 	@Test
@@ -147,6 +171,16 @@ class MentorEmailAccessTest {
 		link.setProgramId(programId);
 		link.setUserId(userId);
 		return link;
+	}
+
+	private static ProgramMentor joinRequest(UUID programId, UUID mentorId) {
+		ProgramMentor request = new ProgramMentor();
+		request.setId(UUID.randomUUID());
+		request.setProgramId(programId);
+		request.setMentorId(mentorId);
+		request.setStatus(ProgramMentorStatus.PENDING);
+		request.setInvitedBy(ProgramMentorInvitedBy.MENTOR);
+		return request;
 	}
 
 	private static Program program(UUID id) {
