@@ -38,7 +38,8 @@ import jakarta.persistence.EntityManager;
  * can't see Hibernate's insert-before-delete flush order or the unique constraints.
  */
 @DataJpaTest
-@Import({ MentorProfileService.class, DomainLookupService.class, MenteeProgramService.class, MentorSlotHolds.class })
+@Import({ MentorProfileService.class, DomainLookupService.class, MenteeProgramService.class, MentorSlotHolds.class,
+		MentorEmailAccess.class })
 class MentorAvailabilitySettingsPersistenceTest {
 
 	private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");

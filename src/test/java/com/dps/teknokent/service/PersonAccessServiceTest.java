@@ -514,6 +514,58 @@ class PersonAccessServiceTest {
 		assertThat(service.seesContactDetails(teammate.getId(), person.getId())).isFalse();
 	}
 
+	@Test
+	void aMenteeGetsNeitherTheirMentorsNorTheirCoordinatorsEmail() {
+		AppUser theirMentor = user(UserRole.MENTOR, UserAccountStatus.APPROVED);
+		requestTo(theirMentor, MentorshipRequestStatus.ACCEPTED);
+		AppUser coordinator = user(UserRole.COORDINATOR, UserAccountStatus.APPROVED);
+		linkStartup(program(ProgramType.STARTUP_MENTORING, coordinator.getId()), startup);
+
+		assertThat(service.seesEmail(person.getId(), theirMentor.getId())).isFalse();
+		assertThat(service.seesEmail(person.getId(), coordinator.getId())).isFalse();
+	}
+
+	@Test
+	void aMentorOpensTheirMenteesAccountWithoutTheEmail() {
+		AppUser mentor = user(UserRole.MENTOR, UserAccountStatus.APPROVED);
+		requestTo(mentor, MentorshipRequestStatus.ACCEPTED);
+
+		assertThat(service.requireVisible(mentor.getId(), person.getId())).isSameAs(person);
+		assertThat(service.seesEmail(mentor.getId(), person.getId())).isFalse();
+	}
+
+	@Test
+	void thePersonAdminsTeammatesAndTheirCoordinatorsKeepTheEmail() {
+		AppUser admin = user(UserRole.ADMIN, UserAccountStatus.APPROVED);
+		AppUser teammate = user(UserRole.MENTEE, UserAccountStatus.APPROVED);
+		teammate.setOrganization(startup);
+		AppUser coordinator = user(UserRole.COORDINATOR, UserAccountStatus.APPROVED);
+		linkStartup(program(ProgramType.STARTUP_MENTORING, coordinator.getId()), startup);
+
+		assertThat(service.seesEmail(person.getId(), person.getId())).isTrue();
+		assertThat(service.seesEmail(admin.getId(), person.getId())).isTrue();
+		assertThat(service.seesEmail(teammate.getId(), person.getId())).isTrue();
+		assertThat(service.seesEmail(coordinator.getId(), person.getId())).isTrue();
+	}
+
+	@Test
+	void aProgramsCoordinatorAndItsAcceptedMentorsKeepEachOthersEmail() {
+		AppUser coordinator = user(UserRole.COORDINATOR, UserAccountStatus.APPROVED);
+		Program program = program(ProgramType.STARTUP_MENTORING, coordinator.getId());
+		AppUser mentor = user(UserRole.MENTOR, UserAccountStatus.APPROVED);
+		pool(program, mentor, ProgramMentorStatus.ACCEPTED, ProgramMentorInvitedBy.COORDINATOR);
+
+		assertThat(service.seesEmail(coordinator.getId(), mentor.getId())).isTrue();
+		assertThat(service.seesEmail(mentor.getId(), coordinator.getId())).isTrue();
+	}
+
+	@Test
+	void anAccountWhoseApprovalWasWithdrawnGetsNoEmail() {
+		AppUser admin = user(UserRole.ADMIN, UserAccountStatus.REJECTED);
+
+		assertThat(service.seesEmail(admin.getId(), person.getId())).isFalse();
+	}
+
 	private void addCoordinator(Program program, AppUser coordinator) {
 		ProgramCoordinator row = new ProgramCoordinator();
 		row.setProgramId(program.getId());

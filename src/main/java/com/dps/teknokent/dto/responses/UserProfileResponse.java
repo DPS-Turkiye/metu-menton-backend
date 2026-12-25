@@ -10,10 +10,11 @@ import com.dps.teknokent.entity.AppUser;
 
 // Separate from UserResponse, which backs /api/auth/me and the session cookie;
 // widening that would put a bio and LinkedIn URL into every response using it.
+// email: null where PersonAccessService.seesEmail says the caller may not reach the person by e-mail.
 public record UserProfileResponse(
 		UUID id,
 		String fullName,
-		String email,
+		@Nullable String email,
 		String jobTitle,
 		@Nullable String phone,
 		String bio,
@@ -26,6 +27,11 @@ public record UserProfileResponse(
 				user.getId(), user.getFullName(), user.getEmail(), user.getJobTitle(), user.getPhone(),
 				user.getBio(), user.getLinkedinUrl(), List.copyOf(user.getExpertise()),
 				List.copyOf(user.getContactPreferences()));
+	}
+
+	public UserProfileResponse withoutEmail() {
+		return new UserProfileResponse(id, fullName, null, jobTitle, phone, bio, linkedinUrl, expertise,
+				contactPreferences);
 	}
 
 	/** Without the phone number and contact preferences, for someone other than the person or an admin. */

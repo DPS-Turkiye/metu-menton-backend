@@ -25,10 +25,13 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * talking to the backend of its own edition.
  * {@code officeHoursOpen}: whether Office Hours is open to this person (OFFICE_HOURS_ENABLED, or an admin); only
  * /api/auth/me fills it, like {@code edition}.
+ * {@code email}: null on another person's account when the caller may not reach them by e-mail (a mentee reading
+ * their mentor or their program's coordinator, or a mentor reading their mentee; see
+ * {@code PersonAccessService.seesEmail}).
  */
 public record UserResponse(
 		UUID id,
-		String email,
+		@Nullable String email,
 		String fullName,
 		UserRole role,
 		UserAccountStatus status,
@@ -80,6 +83,12 @@ public record UserResponse(
 	public UserResponse withInstitutionKinds(List<IdentityKind> kinds) {
 		return new UserResponse(id, email, fullName, role, status, organizationId, organizationName, jobTitle,
 				signInsRevokedAt, individualMentee, permissions, List.copyOf(kinds), personalOrganization, edition,
+				programFeatures, officeHoursOpen);
+	}
+
+	public UserResponse withoutEmail() {
+		return new UserResponse(id, null, fullName, role, status, organizationId, organizationName, jobTitle,
+				signInsRevokedAt, individualMentee, permissions, institutionKinds, personalOrganization, edition,
 				programFeatures, officeHoursOpen);
 	}
 

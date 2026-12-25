@@ -17,6 +17,7 @@ import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingRatingsResponse;
+import com.dps.teknokent.dto.responses.ProgramPeerSessionDetailResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.security.CurrentActor;
@@ -114,6 +115,13 @@ public class ProgramReportController {
 			@RequestParam(required = false) UUID actorId) {
 		return programPeerSessionService.sessions(CurrentActor.resolve(actorId), id,
 				new ProgramPeerSessionService.Filter(from, to, mentorId, menteeId, state), page, size);
+	}
+
+	/** One peer session of the program, and where its meeting report stands for the caller (Görüşme detayı). */
+	@GetMapping("/peer-sessions/{meetingId}")
+	public ProgramPeerSessionDetailResponse peerSession(@PathVariable UUID id, @PathVariable UUID meetingId,
+			@RequestParam(required = false) UUID actorId) {
+		return programPeerSessionService.session(CurrentActor.resolve(actorId), id, meetingId);
 	}
 
 	/** Every row {@code /peer-sessions} would list with these filters, as one file. */

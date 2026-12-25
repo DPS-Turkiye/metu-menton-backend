@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -18,8 +19,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.PeerReportKind;
 import com.dps.teknokent.domain.PeerReportStatus;
+import com.dps.teknokent.domain.PeerSessionReportState;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -140,14 +143,67 @@ public class PeerReportReviewService {
 	 * (not sent, or sent back) they stay closed.
 	 */
 	private void requireWeekReadable(UUID mentorId, UUID programId, @Nullable LocalDate day, UUID reportId) {
-		boolean readable = day != null && weeklyReportRepository
-				.findByMentorIdAndWeekStart(mentorId, calendar.weekStartOf(day))
-				.filter(week -> Objects.equals(week.getProgramId(), programId))
-				.filter(week -> READABLE.contains(week.getStatus()))
-				.isPresent();
-		if (!readable) {
+		if (!weekReadable(mentorId, programId, day)) {
 			throw new ResourceNotFoundException("Peer report not found: " + reportId);
 		}
+	}
+
+	private boolean weekReadable(UUID mentorId, UUID programId, @Nullable LocalDate day) {
+		return sentWeek(mentorId, day).filter(week -> Objects.equals(week.getProgramId(), programId)).isPresent();
+	}
+
+	/** The mentor's sent summary of the week {@code day} falls in, under whichever program it was filed. */
+	private Optional<PeerWeeklyReport> sentWeek(UUID mentorId, @Nullable LocalDate day) {
+		if (day == null) {
+			return Optional.empty();
+		}
+		return weeklyReportRepository.findByMentorIdAndWeekStart(mentorId, calendar.weekStartOf(day))
+				.filter(week -> READABLE.contains(week.getStatus()));
+	}
+
+	/** A session's meeting report as the reviewer would find it, and its id when they may open it. */
+	public record SessionReport(PeerSessionReportState state, @Nullable UUID reportId) {
+	}
+
+	/**
+	 * Where the meeting report of {@code mentee}'s session in {@code programId} stands for the reviewer, by the same
+	 * rules {@link #meetingReport} opens it with and the page for that program shows it with, so a READABLE answer is
+	 * one that page opens.
+	 */
+	@Transactional(readOnly = true)
+	public SessionReport sessionReport(UUID actorId, UUID programId, Meeting meeting, UUID menteeId) {
+		Reviewer reviewer = requireReviewer(actorId);
+		PeerMeetingReport report = meetingReportRepository.findByMeetingIdAndMenteeId(meeting.getId(), menteeId)
+				.filter(found -> READABLE.contains(found.getStatus()))
+				.orElse(null);
+		if (report == null) {
+			return new SessionReport(noReportExpected(meeting)
+					? PeerSessionReportState.NOT_EXPECTED
+					: PeerSessionReportState.NOT_SENT, null);
+		}
+		if (reviewer.user().getId().equals(report.getMentorId())) {
+			return new SessionReport(PeerSessionReportState.OWN_REPORT, null);
+		}
+		// Sent, so "not sent" would be false; but neither this program's page nor the review screens open it.
+		if (!Objects.equals(report.getProgramId(), programId) || !reviewer.mayReview(report.getProgramId())) {
+			return new SessionReport(PeerSessionReportState.OUTSIDE_PROGRAM, null);
+		}
+		Optional<PeerWeeklyReport> week = sentWeek(report.getMentorId(), calendar.dateOf(meeting.getScheduledAt()));
+		if (week.isEmpty()) {
+			return new SessionReport(PeerSessionReportState.WITH_WEEKLY_SUMMARY, null);
+		}
+		// The week is filed under the mentor's running program, the report under the request's: when they differ,
+		// the summary is already sent and waiting for it would be forever.
+		if (!Objects.equals(week.get().getProgramId(), programId)) {
+			return new SessionReport(PeerSessionReportState.OUTSIDE_PROGRAM, null);
+		}
+		return new SessionReport(PeerSessionReportState.READABLE, report.getId());
+	}
+
+	/** Nobody writes a report for a session that was cancelled, missed, or has not started yet. */
+	private boolean noReportExpected(Meeting meeting) {
+		return meeting.getStatus() == MeetingStatus.CANCELLED || meeting.getNoShowAt() != null
+				|| meeting.getScheduledAt().isAfter(calendar.now());
 	}
 
 	@Transactional(readOnly = true)

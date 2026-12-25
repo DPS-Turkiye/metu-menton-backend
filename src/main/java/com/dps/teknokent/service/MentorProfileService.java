@@ -69,6 +69,7 @@ public class MentorProfileService {
 	private final ProgramMentorRepository programMentorRepository;
 	private final MenteeProgramService menteeProgramService;
 	private final MentorSlotHolds mentorSlotHolds;
+	private final MentorEmailAccess mentorEmailAccess;
 
 	private static final List<MentorshipStatus> ONGOING_MENTORSHIP = List.of(
 			MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
@@ -78,14 +79,18 @@ public class MentorProfileService {
 		return withActivity(approvedMentors());
 	}
 
-	/** The directory as {@code actorId} sees it: a mentee in a program gets only that program's accepted mentors. */
+	/**
+	 * The directory as {@code actorId} sees it: a mentee in a program gets only that program's accepted mentors,
+	 * and e-mails only go where {@link MentorEmailAccess} allows.
+	 */
 	@Transactional(readOnly = true)
 	public List<MentorProfileResponse> findReachable(UUID actorId) {
-		return menteeProgramService.reachableMentorIds(actorId)
+		List<MentorProfileResponse> mentors = menteeProgramService.reachableMentorIds(actorId)
 				.map(ids -> withActivity(approvedMentors().stream()
 						.filter(profile -> ids.contains(profile.getId()))
 						.toList()))
 				.orElseGet(this::findAll);
+		return mentorEmailAccess.asSeenBy(actorId, mentors);
 	}
 
 	/** Every approved mentor of {@code mentorIds} except one, for offering someone else. */
@@ -346,11 +351,12 @@ public class MentorProfileService {
 	/**
 	 * A mentor's profile as {@code actorId} may read it. Anyone reads an approved mentor. Before approval (and
 	 * after a rejection) only the mentor reads their own: onboarding fills the profile in while they are PENDING.
+	 * The e-mail goes only where {@link MentorEmailAccess} allows.
 	 */
 	@Transactional(readOnly = true)
 	public MentorProfileResponse findReadable(UUID id, UUID actorId) {
 		requireReadable(id, actorId);
-		return findById(id);
+		return mentorEmailAccess.asSeenBy(actorId, findById(id));
 	}
 
 	/** The mentor's open slots, under the same rule as {@link #findReadable}. */

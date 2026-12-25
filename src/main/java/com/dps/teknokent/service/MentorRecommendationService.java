@@ -61,6 +61,7 @@ public class MentorRecommendationService {
 	// The same settings AiProviderClient sends with, so the shortlist is labelled and cached under the provider and
 	// model that actually produced the embeddings.
 	private final AiProperties aiProperties;
+	private final MentorEmailAccess mentorEmailAccess;
 
 	public MentorRecommendationResult recommend(RecommendMentorsRequest request) {
 		return rank(request, request.excludedMentorId() == null
@@ -68,8 +69,15 @@ public class MentorRecommendationService {
 				: mentorProfileService.findAllExcept(request.excludedMentorId()));
 	}
 
-	/** What a mentee is offered: ranked among their program's accepted mentors when they are in a program. */
+	/**
+	 * What a mentee is offered: ranked among their program's accepted mentors when they are in a program, with
+	 * e-mails only where {@link MentorEmailAccess} allows.
+	 */
 	public MentorRecommendationResult recommendFor(UUID actorId, RecommendMentorsRequest request) {
+		return mentorEmailAccess.asSeenBy(actorId, rankFor(actorId, request));
+	}
+
+	private MentorRecommendationResult rankFor(UUID actorId, RecommendMentorsRequest request) {
 		return menteeProgramService.reachableMentorIds(actorId)
 				.map(ids -> {
 					Set<UUID> pool = new HashSet<>(ids);

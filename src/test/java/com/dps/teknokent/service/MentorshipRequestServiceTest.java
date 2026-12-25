@@ -135,6 +135,8 @@ class MentorshipRequestServiceTest {
 
 	@Mock
 	private StartupAccessService startupAccessService;
+	@Mock
+	private MentorEmailAccess mentorEmailAccess;
 
 	@Mock
 	private MentorSlotHolds mentorSlotHolds;
@@ -1704,9 +1706,11 @@ class MentorshipRequestServiceTest {
 				"Selin Aksoy");
 		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
 		when(mentorProfileService.findAllExcept(MENTOR_ID)).thenReturn(List.of(other));
+		UUID caller = signedIn(request.getMentor());
+		when(mentorEmailAccess.asSeenBy(caller, List.of(other))).thenReturn(List.of(other.withoutEmail()));
 
-		assertThat(mentorshipRequestService.findAlternatives(REQUEST_ID, signedIn(request.getMentor())))
-				.containsExactly(other);
+		assertThat(mentorshipRequestService.findAlternatives(REQUEST_ID, caller))
+				.containsExactly(other.withoutEmail());
 		verifyNoInteractions(menteeProgramService);
 	}
 
@@ -1722,9 +1726,11 @@ class MentorshipRequestServiceTest {
 		when(menteeProgramService.acceptedMentorIds(program.getId())).thenReturn(Set.of(MENTOR_ID, poolMentorId));
 		when(mentorProfileService.findAmongExcept(Set.of(MENTOR_ID, poolMentorId), MENTOR_ID))
 				.thenReturn(List.of(inPool));
+		UUID caller = signedIn(request.getMentor());
+		when(mentorEmailAccess.asSeenBy(caller, List.of(inPool))).thenReturn(List.of(inPool.withoutEmail()));
 
-		assertThat(mentorshipRequestService.findAlternatives(REQUEST_ID, signedIn(request.getMentor())))
-				.containsExactly(inPool);
+		assertThat(mentorshipRequestService.findAlternatives(REQUEST_ID, caller))
+				.containsExactly(inPool.withoutEmail());
 		verify(mentorProfileService, never()).findAllExcept(any());
 	}
 
