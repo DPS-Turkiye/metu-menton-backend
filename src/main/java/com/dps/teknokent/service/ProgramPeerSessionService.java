@@ -114,7 +114,7 @@ public class ProgramPeerSessionService {
 		List<Meeting> one = List.of(meeting);
 		ProgramPeerSessionsResponse.Row row = row(meeting, sessionMinutes.of(one).applyAsInt(meeting),
 				stateOf(meeting, clock.instant()), menteeRatings(one).get(meeting.getId()));
-		PeerReportReviewService.SessionReport report = reportReview.sessionReport(actorId, meeting,
+		PeerReportReviewService.SessionReport report = reportReview.sessionReport(actorId, programId, meeting,
 				menteeOf(meeting).getId());
 		return new ProgramPeerSessionDetailResponse(row, report.state(), report.reportId());
 	}

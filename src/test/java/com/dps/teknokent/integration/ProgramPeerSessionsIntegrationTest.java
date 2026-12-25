@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,6 +37,7 @@ import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerMeetingType;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserRole;
@@ -219,11 +221,37 @@ class ProgramPeerSessionsIntegrationTest {
 				.andExpect(status().isNotFound());
 		mockMvc.perform(get(DETAIL, program.getId(), UUID.randomUUID()).with(as(coordinator)))
 				.andExpect(status().isNotFound());
+		// Not this program's coordinator (or not staff at all): the program is not theirs to manage.
 		for (AppUser outsider : List.of(otherCoordinator, mentor, mentee)) {
 			int status = mockMvc.perform(get(DETAIL, program.getId(), held.getId()).with(as(outsider))).andReturn()
 					.getResponse().getStatus();
-			assertThat(status).as(outsider.getFullName()).isIn(400, 403, 404);
+			assertThat(status).as(outsider.getFullName()).isEqualTo(400);
 		}
+	}
+
+	@Test
+	void aSemesterCoordinatorWhoDoesNotRunPeerMentoringIsForbidden() throws Exception {
+		AppUser officeHoursCoordinator = user("Ofis Saati Koordinatörü", UserRole.COORDINATOR, null);
+		Program semester = peerProgram("2026 Güz", officeHoursCoordinator);
+		semester.setProgramType(ProgramType.SEMESTER);
+		semester.setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.OFFICE_HOURS));
+		programRepository.saveAndFlush(semester);
+
+		// A co-coordinator holds only the features assigned to them, and none was.
+		mockMvc.perform(get(DETAIL, semester.getId(), held.getId()).with(as(officeHoursCoordinator)))
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void aPlannedOrCancelledSessionExpectsNoReport() throws Exception {
+		for (Meeting none : List.of(planned, cancelled, noShow)) {
+			mockMvc.perform(get(DETAIL, program.getId(), none.getId()).with(as(coordinator)))
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.report").value("NOT_EXPECTED"))
+					.andExpect(jsonPath("$.reportId").doesNotExist());
+		}
+		mockMvc.perform(get(DETAIL, program.getId(), unmarked.getId()).with(as(coordinator)))
+				.andExpect(jsonPath("$.report").value("NOT_SENT"));
 	}
 
 	private PeerMeetingReport sentReport(Meeting meeting) {

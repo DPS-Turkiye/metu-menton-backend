@@ -357,17 +357,56 @@ class PeerReportReviewIntegrationTest {
 
 	@Test
 	void aSessionsReportStateFollowsWhatTheReviewScreensOpen() {
-		assertThat(reviewService.sessionReport(coordinator.getId(), held, mentee.getId()))
+		assertThat(reviewService.sessionReport(coordinator.getId(), program.getId(), held, mentee.getId()))
 				.isEqualTo(new PeerReportReviewService.SessionReport(PeerSessionReportState.READABLE,
 						sentMeetingReport.getId()));
+		// Sent, but not under a program they review: told so, not that it was never sent.
+		assertThat(reviewService.sessionReport(otherCoordinator.getId(), program.getId(), held, mentee.getId()).state())
+				.isEqualTo(PeerSessionReportState.OUTSIDE_PROGRAM);
 		// Nobody reviews their own: the coordinator who mentored the session is told so, without the id.
 		sentMeetingReport.setMentorId(coordinator.getId());
 		meetingReportRepository.saveAndFlush(sentMeetingReport);
-		assertThat(reviewService.sessionReport(coordinator.getId(), held, mentee.getId()).state())
+		assertThat(reviewService.sessionReport(coordinator.getId(), program.getId(), held, mentee.getId()).state())
 				.isEqualTo(PeerSessionReportState.OWN_REPORT);
-		// Sent, but not under a program they review: told so, not that it was never sent.
-		assertThat(reviewService.sessionReport(otherCoordinator.getId(), held, mentee.getId()).state())
+	}
+
+	@Test
+	void anAdminOnAnotherProgramsPageGetsNoLinkThatPageWouldRefuse() {
+		// mayReview is true for an admin on every program, so the page's own program decides.
+		assertThat(reviewService.sessionReport(admin.getId(), otherProgram.getId(), held, mentee.getId()))
+				.isEqualTo(new PeerReportReviewService.SessionReport(PeerSessionReportState.OUTSIDE_PROGRAM, null));
+		assertThat(reviewService.sessionReport(admin.getId(), program.getId(), held, mentee.getId()).state())
+				.isEqualTo(PeerSessionReportState.READABLE);
+	}
+
+	@Test
+	void aWeekSentUnderAnotherProgramIsNotAWeekStillToWaitFor() throws Exception {
+		sentWeek.setProgramId(otherProgram.getId());
+		weeklyReportRepository.saveAndFlush(sentWeek);
+
+		assertThat(reviewService.sessionReport(coordinator.getId(), program.getId(), held, mentee.getId()).state())
 				.isEqualTo(PeerSessionReportState.OUTSIDE_PROGRAM);
+		// The review screen doesn't open it either, so there is no link to offer.
+		mockMvc.perform(get(MEETING, sentMeetingReport.getId()).with(as(coordinator)))
+				.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void noReportIsExpectedForACancelledMissedOrFutureSessionButOneOnNowIsStillOwed() {
+		MentorshipRequest request = request(mentee, mentor, program, "CAREER_INTERNSHIP");
+		Meeting cancelled = meeting(request, NOW.minus(Duration.ofDays(1)), MeetingStatus.CANCELLED);
+		Meeting missed = meeting(request, NOW.minus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		missed.setNoShowAt(NOW);
+		meetingRepository.saveAndFlush(missed);
+		Meeting ahead = meeting(request, NOW.plus(Duration.ofDays(1)), MeetingStatus.SCHEDULED);
+		Meeting goingOn = meeting(request, NOW.minus(Duration.ofMinutes(10)), MeetingStatus.SCHEDULED);
+
+		for (Meeting none : List.of(cancelled, missed, ahead)) {
+			assertThat(reviewService.sessionReport(coordinator.getId(), program.getId(), none, mentee.getId()).state())
+					.as(none.getScheduledAt().toString()).isEqualTo(PeerSessionReportState.NOT_EXPECTED);
+		}
+		assertThat(reviewService.sessionReport(coordinator.getId(), program.getId(), goingOn, mentee.getId()).state())
+				.isEqualTo(PeerSessionReportState.NOT_SENT);
 	}
 
 	@Test
