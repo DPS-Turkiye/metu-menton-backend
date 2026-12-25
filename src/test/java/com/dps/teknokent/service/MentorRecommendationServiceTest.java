@@ -1,6 +1,8 @@
 package com.dps.teknokent.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -26,6 +28,7 @@ import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.dto.requests.RecommendMentorsRequest;
 import com.dps.teknokent.dto.responses.MentorEvidenceResponse;
 import com.dps.teknokent.dto.responses.MentorProfileResponse;
+import com.dps.teknokent.dto.responses.MentorRecommendationResult;
 import com.dps.teknokent.dto.responses.StudentProfileResponse;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +40,8 @@ class MentorRecommendationServiceTest {
 	private PgVectorMentorRetrievalService pgVectorRetrievalService;
 	@Mock
 	private MenteeProgramService menteeProgramService;
+	@Mock
+	private MentorEmailAccess mentorEmailAccess;
 
 	private static final AiProperties OPENROUTER = new AiProperties(AiProvider.OPENROUTER, null,
 			new AiProperties.OpenRouter("key", null, null, null, "openai/text-embedding-3-small", null));
@@ -46,7 +51,7 @@ class MentorRecommendationServiceTest {
 	@BeforeEach
 	void setUp() {
 		recommendationService = new MentorRecommendationService(mentorProfileService, pgVectorRetrievalService,
-				menteeProgramService, TestAiFeatures.allOn(), OPENROUTER);
+				menteeProgramService, TestAiFeatures.allOn(), OPENROUTER, mentorEmailAccess);
 		try {
 			org.mockito.Mockito.lenient().when(pgVectorRetrievalService.shortlist(
 					org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList(),
@@ -150,7 +155,8 @@ class MentorRecommendationServiceTest {
 	@Test
 	void theShortlistIsAskedForAndLabelledWithTheProviderAndModelTheClientSendsTo() throws Exception {
 		recommendationService = new MentorRecommendationService(mentorProfileService, pgVectorRetrievalService,
-				menteeProgramService, TestAiFeatures.allOn(), new AiProperties(null, null, null));
+				menteeProgramService, TestAiFeatures.allOn(), new AiProperties(null, null, null),
+				mentorEmailAccess);
 		MentorProfileResponse mentor = mentor("Ali Yazılım", "Mimar", List.of("Yapay zeka"));
 		List<MentorProfileResponse> pool = List.of(mentor);
 		when(mentorProfileService.findAll()).thenReturn(pool);
@@ -277,6 +283,8 @@ class MentorRecommendationServiceTest {
 		when(mentorProfileService.findAll()).thenReturn(List.of(inProgram, current, outside));
 		when(menteeProgramService.reachableMentorIds(mentee))
 				.thenReturn(Optional.of(Set.of(inProgram.id(), current.id())));
+		when(mentorEmailAccess.asSeenBy(eq(mentee), any(MentorRecommendationResult.class)))
+				.thenAnswer(call -> call.getArgument(1));
 
 		var result = recommendationService.recommendFor(mentee, request(current.id()));
 
@@ -290,10 +298,32 @@ class MentorRecommendationServiceTest {
 		MentorProfileResponse second = mentor("Zeynep Finans", "Finans", List.of("Yatırım"));
 		when(mentorProfileService.findAll()).thenReturn(List.of(first, second));
 		when(menteeProgramService.reachableMentorIds(coordinator)).thenReturn(Optional.empty());
+		when(mentorEmailAccess.asSeenBy(eq(coordinator), any(MentorRecommendationResult.class)))
+				.thenAnswer(call -> call.getArgument(1));
 
 		var result = recommendationService.recommendFor(coordinator, request(null));
 
 		assertThat(result.mentors()).hasSize(2);
+	}
+
+	@Test
+	void recommendFor_answersWhatTheEmailRuleLeavesTheCaller() {
+		UUID mentee = UUID.randomUUID();
+		MentorProfileResponse only = mentor("Ali Yazılım", "Yazılım mimarı", List.of("Yazılım"));
+		when(mentorProfileService.findAll()).thenReturn(List.of(only));
+		when(menteeProgramService.reachableMentorIds(mentee)).thenReturn(Optional.empty());
+		when(mentorEmailAccess.asSeenBy(eq(mentee), any(MentorRecommendationResult.class)))
+				.thenAnswer(call -> {
+					MentorRecommendationResult ranked = call.getArgument(1);
+					return new MentorRecommendationResult(ranked.matchingMethod(), ranked.matchingModel(),
+							ranked.generatedAt(),
+							ranked.mentors().stream().map(MentorProfileResponse::withoutEmail).toList());
+				});
+
+		var result = recommendationService.recommendFor(mentee, request(null));
+
+		assertThat(result.mentors()).extracting(MentorProfileResponse::fullName).containsExactly("Ali Yazılım");
+		assertThat(result.mentors()).extracting(MentorProfileResponse::email).containsOnlyNulls();
 	}
 
 	private static RecommendMentorsRequest request(UUID excludedMentorId) {

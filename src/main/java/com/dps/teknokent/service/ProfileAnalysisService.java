@@ -61,6 +61,7 @@ public class ProfileAnalysisService {
 	private final AiFeatures aiFeatures;
 	private final DataProcessingConsentService consents;
 	private final StartupAccessService startupAccessService;
+	private final MentorEmailAccess mentorEmailAccess;
 
 	/**
 	 * Parses a CV into a profile analysis filed under the signed-in caller's own startup, never one the request
@@ -296,7 +297,7 @@ public class ProfileAnalysisService {
 				firstText(profile, "sectors", "industries"), profile.path("stage").asString(""),
 				firstText(profile, "startup_summary", "professional_summary"), textList(profile.path("technologies")),
 				null);
-		return mentorRecommendationService.recommend(request);
+		return mentorEmailAccess.asSeenBy(actorId, mentorRecommendationService.recommend(request));
 	}
 
 	public ProfileAnalysisResponse confirm(UUID actorId, UUID id, ConfirmProfileAnalysisRequest request) {

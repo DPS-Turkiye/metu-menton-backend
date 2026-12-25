@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -91,22 +92,29 @@ public class ProgramService {
 		return toResponse(programRepository.save(program));
 	}
 
+	/**
+	 * A coordinator gets the programs they run and an admin every program, each with its whole mentor roster. A
+	 * mentor gets every launched program but only their own row in each: the list tells them which programs they
+	 * joined or asked to join, never who else did or their e-mails.
+	 */
 	@Transactional(readOnly = true)
 	public List<ProgramResponse> list(UUID actorId) {
 		AppUser actor = domainLookupService.requireUser(actorId);
-		List<Program> programs;
 		if (actor.has(UserRole.COORDINATOR) && !actor.has(UserRole.ADMIN)) {
-			programs = ProgramCoordination.programsOf(actor.getId(), programRepository, programCoordinatorRepository);
-		} else if (actor.has(UserRole.ADMIN)) {
-			programs = programRepository.findAllByOrderByCreatedAtDesc();
-		} else if (actor.has(UserRole.MENTOR)) {
-			programs = programRepository.findAllByOrderByCreatedAtDesc().stream()
+			return toResponses(
+					ProgramCoordination.programsOf(actor.getId(), programRepository, programCoordinatorRepository),
+					ProgramService::everyRow);
+		}
+		if (actor.has(UserRole.ADMIN)) {
+			return toResponses(programRepository.findAllByOrderByCreatedAtDesc(), ProgramService::everyRow);
+		}
+		if (actor.has(UserRole.MENTOR)) {
+			List<Program> launched = programRepository.findAllByOrderByCreatedAtDesc().stream()
 					.filter(program -> program.getStatus() != ProgramStatus.DRAFT)
 					.toList();
-		} else {
-			throw new InvalidRequestException("Only a coordinator or mentor can view programs.");
+			return toResponses(launched, rowOf(actor));
 		}
-		return toResponses(programs);
+		throw new InvalidRequestException("Only a coordinator or mentor can view programs.");
 	}
 
 	/**
@@ -162,12 +170,16 @@ public class ProgramService {
 		return listForOrganization(actorId);
 	}
 
+	/** Mentors' e-mails go only to the people running the program; its mentors and startups see names. */
 	@Transactional(readOnly = true)
 	public ProgramDetailResponse findDetail(UUID actorId, UUID programId) {
 		AppUser actor = requireActor(actorId);
 		Program program = requireProgram(programId);
-		assertCanViewProgram(actor, program);
-		return toDetailResponse(program);
+		boolean runs = runsProgram(actor, program);
+		if (!runs) {
+			assertMemberOfProgram(actor, program);
+		}
+		return toDetailResponse(program, runs);
 	}
 
 	@Transactional(readOnly = true)
@@ -241,7 +253,7 @@ public class ProgramService {
 					Texts.get(runner, "notification.joinRequest.body", mentor.getFullName(), program.getName()),
 					"/programs");
 		}
-		return toResponse(program);
+		return toResponses(List.of(program), rowOf(mentor)).getFirst();
 	}
 
 	@Transactional
@@ -388,14 +400,13 @@ public class ProgramService {
 		return organization;
 	}
 
-	private void assertCanViewProgram(AppUser actor, Program program) {
-		if (actor.has(UserRole.ADMIN)) {
-			return;
-		}
-		if (actor.has(UserRole.COORDINATOR)
-				&& ProgramCoordination.coordinates(program, actor.getId(), programCoordinatorRepository)) {
-			return;
-		}
+	private boolean runsProgram(AppUser actor, Program program) {
+		return actor.has(UserRole.ADMIN)
+				|| (actor.has(UserRole.COORDINATOR)
+						&& ProgramCoordination.coordinates(program, actor.getId(), programCoordinatorRepository));
+	}
+
+	private void assertMemberOfProgram(AppUser actor, Program program) {
 		if (actor.has(UserRole.MENTOR)
 				&& programMentorRepository
 						.findByProgramIdAndMentorId(program.getId(), actor.getId())
@@ -412,7 +423,7 @@ public class ProgramService {
 		throw new InvalidRequestException("You are not a member of this program.");
 	}
 
-	private ProgramDetailResponse toDetailResponse(Program program) {
+	private ProgramDetailResponse toDetailResponse(Program program, boolean withEmails) {
 		List<ProgramStartup> rows = programStartupRepository.findByProgramIdOrderByCreatedAtAsc(program.getId());
 		List<ProgramMentor> accepted = programMentorRepository.findByProgramIdOrderByCreatedAtAsc(program.getId())
 				.stream()
@@ -447,7 +458,8 @@ public class ProgramService {
 				})
 				.toList();
 		List<ProgramMentorResponse> mentors = accepted.stream()
-				.map(membership -> toMentorResponse(membership, require(users, membership.getMentorId(), "User")))
+				.map(membership -> toMentorResponse(
+						membership, require(users, membership.getMentorId(), "User"), withEmails))
 				.toList();
 		return new ProgramDetailResponse(
 				program.getId(),
@@ -465,12 +477,24 @@ public class ProgramService {
 				program.isIndividualMentees());
 	}
 
+	/** For the people running the program: the whole mentor roster. */
 	private ProgramResponse toResponse(Program program) {
-		return toResponses(List.of(program)).getFirst();
+		return toResponses(List.of(program), ProgramService::everyRow).getFirst();
 	}
 
-	/** One query per table for the whole list, not one per startup and mentor of every program. */
-	private List<ProgramResponse> toResponses(List<Program> programs) {
+	private static boolean everyRow(ProgramMentor membership) {
+		return true;
+	}
+
+	private static Predicate<ProgramMentor> rowOf(AppUser mentor) {
+		return membership -> membership.getMentorId().equals(mentor.getId());
+	}
+
+	/**
+	 * One query per table for the whole list, not one per startup and mentor of every program. {@code shown} picks
+	 * the program-mentor rows the caller may see.
+	 */
+	private List<ProgramResponse> toResponses(List<Program> programs, Predicate<ProgramMentor> shown) {
 		if (programs.isEmpty()) {
 			return List.of();
 		}
@@ -480,6 +504,7 @@ public class ProgramService {
 				.collect(Collectors.groupingBy(ProgramStartup::getProgramId));
 		Map<UUID, List<ProgramMentor>> mentorRows = programMentorRepository
 				.findByProgramIdInOrderByCreatedAtAsc(programIds).stream()
+				.filter(shown)
 				.collect(Collectors.groupingBy(ProgramMentor::getProgramId));
 		Map<UUID, Organization> organizations = organizationsById(startupRows.values().stream()
 				.flatMap(List::stream)
@@ -498,7 +523,7 @@ public class ProgramService {
 							.toList();
 					List<ProgramMentorResponse> mentors = mentorRows.getOrDefault(program.getId(), List.of()).stream()
 							.map(membership -> toMentorResponse(
-									membership, require(users, membership.getMentorId(), "User")))
+									membership, require(users, membership.getMentorId(), "User"), true))
 							.toList();
 					return new ProgramResponse(
 							program.getId(),
@@ -547,11 +572,11 @@ public class ProgramService {
 		return row;
 	}
 
-	private ProgramMentorResponse toMentorResponse(ProgramMentor membership, AppUser mentor) {
+	private ProgramMentorResponse toMentorResponse(ProgramMentor membership, AppUser mentor, boolean withEmail) {
 		return new ProgramMentorResponse(
 				mentor.getId(),
 				mentor.getFullName(),
-				mentor.getEmail(),
+				withEmail ? mentor.getEmail() : null,
 				membership.getStatus(),
 				membership.getInvitedBy(),
 				membership.getCreatedAt(),
