@@ -2,6 +2,7 @@ package com.dps.teknokent.domain;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 
@@ -49,8 +50,17 @@ public enum PeerTopicCategory {
 	 * becomes its Turkish name, a startup's free text stays as written.
 	 */
 	public static String nameOf(String supportArea) {
+		return labelOf(supportArea, category -> category.turkishLabel);
+	}
+
+	/**
+	 * A stored support area as text: a peer request's code reads as {@code label} gives its category, a startup's
+	 * free text stays as written. The label is the caller's, since a shared agenda is always Turkish while a
+	 * notification follows its reader's language.
+	 */
+	public static String labelOf(String supportArea, Function<PeerTopicCategory, String> label) {
 		PeerTopicCategory category = fromCode(supportArea);
-		return category == null ? supportArea : category.turkishLabel;
+		return category == null ? supportArea : label.apply(category);
 	}
 
 	/**

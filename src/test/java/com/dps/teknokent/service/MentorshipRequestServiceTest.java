@@ -2162,6 +2162,22 @@ class MentorshipRequestServiceTest {
 	}
 
 	@Test
+	void decide_acceptingAPeerRequestNamesItsCategoryInTheAgenda() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setSupportArea("CAREER_INTERNSHIP");
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
+		stubResponseLookups();
+
+		mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Görüşme saati: 2099-03-04T11:00", List.of()));
+
+		ArgumentCaptor<Meeting> booked = ArgumentCaptor.forClass(Meeting.class);
+		verify(meetingRepository).saveAndFlush(booked.capture());
+		assertThat(booked.getValue().getAgenda()).isEqualTo("Kariyer ve Staj — Mentorluk Görüşmesi");
+	}
+
+	@Test
 	void decide_acceptingARequestThatAlreadyHasAMeetingKeepsThatMeeting() {
 		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
 		Meeting existing = Meeting.forMentorshipRequest(request, slot("00000000-0000-0000-0000-000000000911",

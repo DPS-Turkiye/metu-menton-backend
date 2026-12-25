@@ -13,4 +13,12 @@ class PeerTopicCategoryTest {
 		// Only the exact code: a label or a lower-case code is someone's own text.
 		assertThat(PeerTopicCategory.nameOf("career_internship")).isEqualTo("career_internship");
 	}
+
+	@Test
+	void eachCallerChoosesTheLabelOfACodeAndFreeTextNeverGetsOne() {
+		assertThat(PeerTopicCategory.labelOf("CAREER_INTERNSHIP", category -> "Career and internships"))
+				.isEqualTo("Career and internships");
+		assertThat(PeerTopicCategory.labelOf("Product strategy", category -> "never used"))
+				.isEqualTo("Product strategy");
+	}
 }
