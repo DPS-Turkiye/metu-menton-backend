@@ -134,7 +134,7 @@ public class ProgramPeerSessionService {
 	 * The report's last day, at most a year after the first: every page and the export load the whole range, so an
 	 * open-ended one would grow with the program's history.
 	 */
-	private static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
+	static LocalDate lastDay(LocalDate first, @Nullable LocalDate to) {
 		LocalDate last = ProgramReportService.lastDay(first, to);
 		if (last.isAfter(first.plusYears(1))) {
 			throw new InvalidRequestException(Texts.forRequest("error.peerSessionsRangeTooLong"));

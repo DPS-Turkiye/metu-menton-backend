@@ -479,7 +479,7 @@ public class ProgramStatisticsService {
 				&& meeting.getScheduledAt().isAfter(now);
 	}
 
-	private static Object slotKey(Meeting meeting, boolean programWide) {
+	static Object slotKey(Meeting meeting, boolean programWide) {
 		Instant at = meeting.getScheduledAt();
 		if (at == null) {
 			return meeting.getId();
