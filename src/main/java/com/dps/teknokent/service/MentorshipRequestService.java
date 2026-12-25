@@ -749,7 +749,7 @@ public class MentorshipRequestService {
 					request,
 					scheduledAt,
 					minutes,
-					request.getSupportArea() + " — Mentorluk Görüşmesi",
+					Meeting.agendaFor(request),
 					null,
 					null,
 					MeetingStatus.SCHEDULED,
@@ -817,10 +817,6 @@ public class MentorshipRequestService {
 	 * startup's support area is free text and stays as written.
 	 */
 	private static String topicLabel(AppUser reader, String supportArea) {
-		PeerTopicCategory category = PeerTopicCategory.fromCode(supportArea);
-		if (category == null) {
-			return supportArea;
-		}
-		return Texts.get(reader, "peerTopic." + category.name());
+		return PeerTopicCategory.labelOf(supportArea, category -> Texts.get(reader, "peerTopic." + category.name()));
 	}
 }

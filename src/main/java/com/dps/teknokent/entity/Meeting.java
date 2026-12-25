@@ -15,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.PeerSessionCancelCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
 import com.dps.teknokent.util.TextUtils;
 
@@ -160,6 +161,11 @@ public class Meeting {
 		return forMentorshipRequest(request, slot.getStartsAt(), slot.getDurationMinutes());
 	}
 
+	/** "Kariyer ve Staj — Mentorluk Görüşmesi": a request's session agenda, never a peer category's raw code. */
+	public static String agendaFor(MentorshipRequest request) {
+		return PeerTopicCategory.nameOf(request.getSupportArea()) + " — Mentorluk Görüşmesi";
+	}
+
 	/** A session of the request at a time both sides agreed on, which may no longer be one of the mentor's slots. */
 	public static Meeting forMentorshipRequest(MentorshipRequest request, Instant startsAt, int durationMinutes) {
 		Meeting meeting = new Meeting();
@@ -168,7 +174,7 @@ public class Meeting {
 		meeting.mentor = request.getMentor();
 		meeting.scheduledAt = startsAt;
 		meeting.durationMinutes = durationMinutes;
-		meeting.agenda = request.getSupportArea() + " — Mentorluk Görüşmesi";
+		meeting.agenda = agendaFor(request);
 		meeting.place = request.getMeetingPlace();
 		meeting.status = MeetingStatus.SCHEDULED;
 		return meeting;
