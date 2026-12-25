@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
+import com.dps.teknokent.dto.responses.ManagementDetailResponse;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
@@ -23,10 +24,12 @@ import com.dps.teknokent.dto.responses.ProgramPeerSessionDetailResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.security.CurrentActor;
+import com.dps.teknokent.service.ManagementDetailService;
 import com.dps.teknokent.service.ManagementSummaryService;
 import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 import com.dps.teknokent.util.Downloads;
+import com.dps.teknokent.util.ManagementDetailExport;
 import com.dps.teknokent.util.ManagementSummaryExport;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.PeerSessionsExport;
@@ -44,6 +47,7 @@ public class ProgramReportController {
 	private final ProgramReportService programReportService;
 	private final ProgramPeerSessionService programPeerSessionService;
 	private final ManagementSummaryService managementSummaryService;
+	private final ManagementDetailService managementDetailService;
 
 	@GetMapping("/report")
 	public AdminOverviewResponse report(
@@ -79,6 +83,19 @@ public class ProgramReportController {
 		return Downloads.attachment(
 				ManagementSummaryExport.write(summary, language, format, LocalDate.now(MeetingSlotTimes.APP_ZONE)),
 				ManagementSummaryExport.filename(summary, language, format), format.contentType());
+	}
+
+	/** Who is behind the summary's sessions and tasks, by name: its own file, never part of the summary's. */
+	@GetMapping("/management-detail/export")
+	public ResponseEntity<byte[]> exportManagementDetail(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(defaultValue = "TR") AppLanguage language,
+			@RequestParam(required = false) UUID actorId) {
+		ManagementDetailResponse detail = managementDetailService.detail(CurrentActor.resolve(actorId), id, from, to);
+		return Downloads.attachment(ManagementDetailExport.write(detail, language),
+				ManagementDetailExport.filename(detail, language), ManagementDetailExport.CONTENT_TYPE);
 	}
 
 	/** {@code from} is an inclusive day in the app's time zone; without it every held meeting counts. */

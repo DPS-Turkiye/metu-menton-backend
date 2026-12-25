@@ -89,16 +89,22 @@ public class ManagementSummaryService {
 	@Transactional(readOnly = true)
 	public ManagementSummaryResponse summary(UUID actorId, UUID programId, @Nullable LocalDate from,
 			@Nullable LocalDate to) {
-		Program program = reports.requireNamedReportReader(actorId, programId);
-		LocalDate first = PeerReportCalendar.requirePlausible(ProgramReportService.firstDay(from));
-		LocalDate last = ProgramPeerSessionService.lastDay(first, to);
-		AppUser actor = domainLookupService.requireUser(actorId);
 		Instant now = calendar.now();
-		SummaryPeriod period = SummaryPeriod.of(program, first, last, calendar.dateOf(now));
+		SummaryPeriod period = readablePeriod(actorId, programId, from, to, now);
+		AppUser actor = domainLookupService.requireUser(actorId);
 		SummaryPeriod before = periodBefore(actor, period, calendar.dateOf(now));
 		return new ManagementSummaryResponse(
 				numbers(actor, period, now),
 				before == null || !before.insideProgram() ? null : numbers(actor, before, now));
+	}
+
+	/** The days asked for in the program, once the caller is known to be one who may read its reports. */
+	SummaryPeriod readablePeriod(UUID actorId, UUID programId, @Nullable LocalDate from, @Nullable LocalDate to,
+			Instant now) {
+		Program program = reports.requireNamedReportReader(actorId, programId);
+		LocalDate first = PeerReportCalendar.requirePlausible(ProgramReportService.firstDay(from));
+		LocalDate last = ProgramPeerSessionService.lastDay(first, to);
+		return SummaryPeriod.of(program, first, last, calendar.dateOf(now));
 	}
 
 	private @Nullable SummaryPeriod periodBefore(AppUser actor, SummaryPeriod period, LocalDate today) {
@@ -242,7 +248,16 @@ public class ManagementSummaryService {
 		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(held);
 		var total = ProgramStatisticsService.summarizeSessions(held, true, minutesOf, now).counts();
 
-		// A group session is several meetings, one per team; it goes to one topic whole, so the topics add up.
+		return new Sessions(total.held(), total.minutes(), count(states, PeerSessionState.CANCELLED),
+				count(states, PeerSessionState.NO_SHOW), count(states, PeerSessionState.UNMARKED),
+				topics(held, minutesOf, now));
+	}
+
+	/**
+	 * The held sessions by topic: every category, then the ones without. A group session is several meetings, one per
+	 * team; it goes to one topic whole, so the topics add up.
+	 */
+	static List<Topic> topics(List<Meeting> held, ToIntFunction<Meeting> minutesOf, Instant now) {
 		Map<Object, List<Meeting>> bySession = held.stream()
 				.collect(Collectors.groupingBy(ProgramReportService::sessionKey));
 		Map<@Nullable PeerTopicCategory, List<Meeting>> byTopic = new HashMap<>();
@@ -251,15 +266,13 @@ public class ManagementSummaryService {
 						.addAll(session));
 		List<@Nullable PeerTopicCategory> categories = new ArrayList<>(List.of(PeerTopicCategory.values()));
 		categories.add(null);
-		List<Topic> topics = categories.stream()
+		return categories.stream()
 				.map(category -> {
 					var counts = ProgramStatisticsService.summarizeSessions(
 							byTopic.getOrDefault(category, List.of()), true, minutesOf, now).counts();
 					return new Topic(category, counts.held(), counts.minutes());
 				})
 				.toList();
-		return new Sessions(total.held(), total.minutes(), count(states, PeerSessionState.CANCELLED),
-				count(states, PeerSessionState.NO_SHOW), count(states, PeerSessionState.UNMARKED), topics);
 	}
 
 	private static int count(Map<PeerSessionState, Long> states, PeerSessionState state) {

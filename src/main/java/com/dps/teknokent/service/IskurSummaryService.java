@@ -4,12 +4,15 @@ import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -17,11 +20,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.IskurSummaryAccess;
+import com.dps.teknokent.domain.IskurTaskState;
 import com.dps.teknokent.domain.IskurTaskStatus;
 import com.dps.teknokent.domain.IskurWeekStatus;
 import com.dps.teknokent.domain.IskurWorkEntryKind;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.dto.responses.IskurWeekResponse;
+import com.dps.teknokent.dto.responses.ManagementDetailResponse;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse.Iskur;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse.TeamHours;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse.TeamTasks;
@@ -29,8 +34,10 @@ import com.dps.teknokent.dto.responses.ManagementSummaryResponse.WeeklyLogs;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurTask;
+import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Program;
+import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
@@ -39,7 +46,10 @@ import com.dps.teknokent.repository.IskurWorkWeekRepository;
 
 import lombok.RequiredArgsConstructor;
 
-/** The İŞKUR side of the management summary: a whole program's team hours, weekly logs and tasks for a period. */
+/**
+ * The İŞKUR side of the management summary: a whole program's team hours, weekly logs and tasks for a period, and the
+ * named tasks of its detail list.
+ */
 @Service
 @RequiredArgsConstructor
 class IskurSummaryService {
@@ -58,6 +68,7 @@ class IskurSummaryService {
 	private final IskurTaskRepository tasks;
 	private final IskurWorkEntryRepository entries;
 	private final IskurWorkWeekRepository weeks;
+	private final AppUserRepository users;
 
 	/** Only someone who runs İŞKUR in all the program's units reads its totals. */
 	@Transactional(readOnly = true)
@@ -150,34 +161,89 @@ class IskurSummaryService {
 
 	/**
 	 * Only the tasks students were given: a coordinator's task that a leader handed out is counted through those, so
-	 * never twice. A handed-over task is neither done nor open.
+	 * never twice.
 	 */
 	private List<TeamTasks> tasksByTeam(SummaryPeriod period, Instant now) {
 		UUID programId = period.program().getId();
 		Map<UUID, List<IskurTask>> byTeam = tasks.findByProgramId(programId).stream()
-				.filter(task -> task.getStatus() != IskurTaskStatus.HANDED_OVER)
 				.collect(Collectors.groupingBy(IskurTask::getTeamId));
-		Instant start = period.start();
-		Instant end = period.end(now);
 		return teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(programId).stream()
 				.map(team -> {
-					int done = 0;
-					int open = 0;
-					int overdue = 0;
-					for (IskurTask task : byTeam.getOrDefault(team.getId(), List.of())) {
-						Instant completedAt = task.getCompletedAt();
-						boolean doneByThen = completedAt != null && completedAt.isBefore(end);
-						if (doneByThen && !completedAt.isBefore(start)) {
-							done++;
-						} else if (!doneByThen && task.getCreatedAt().isBefore(end)) {
-							open++;
-							if (task.getDueDate().isBefore(period.last())) {
-								overdue++;
-							}
-						}
-					}
+					Map<IskurTaskState, Long> states = byTeam.getOrDefault(team.getId(), List.of()).stream()
+							.map(task -> stateOf(task, period, now))
+							.filter(state -> state != null)
+							.collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+					int done = states.getOrDefault(IskurTaskState.DONE, 0L).intValue();
+					int overdue = states.getOrDefault(IskurTaskState.OVERDUE, 0L).intValue();
+					int open = states.getOrDefault(IskurTaskState.OPEN, 0L).intValue() + overdue;
 					return new TeamTasks(team.getName(), done, open, overdue);
 				})
 				.toList();
+	}
+
+	/**
+	 * How the task counts at the end of the period; null when it does not: handed over, given later, or done before.
+	 */
+	private static @Nullable IskurTaskState stateOf(IskurTask task, SummaryPeriod period, Instant now) {
+		Instant end = period.end(now);
+		Instant completedAt = task.getCompletedAt();
+		if (task.getStatus() == IskurTaskStatus.HANDED_OVER) {
+			return null;
+		}
+		if (completedAt != null && completedAt.isBefore(end)) {
+			return completedAt.isBefore(period.start()) ? null : IskurTaskState.DONE;
+		}
+		if (!task.getCreatedAt().isBefore(end)) {
+			return null;
+		}
+		return task.getDueDate().isBefore(period.last()) ? IskurTaskState.OVERDUE : IskurTaskState.OPEN;
+	}
+
+	/**
+	 * The tasks {@link #tasksByTeam} counts, one by one and with the student's name, in the teams the reader oversees.
+	 * Null when the program has no İŞKUR or the reader does not run it.
+	 */
+	@Transactional(readOnly = true)
+	public ManagementDetailResponse.@Nullable Tasks namedTasks(AppUser actor, SummaryPeriod period, Instant now) {
+		Program program = period.program();
+		if (!featureAccess.of(actor, program).contains(ProgramFeature.ISKUR)) {
+			return null;
+		}
+		boolean everyTeam = unitScope.overseesEveryUnit(actor.getId(), program.getId());
+		if (!period.insideProgram()) {
+			return new ManagementDetailResponse.Tasks(everyTeam, List.of());
+		}
+		Predicate<UUID> overseen = unitScope.teamsOf(actor.getId(), program.getId());
+		Map<UUID, String> teamNames = teams.findByProgramIdOrderBySortOrderAscCreatedAtAsc(program.getId()).stream()
+				.filter(team -> overseen.test(team.getId()))
+				.collect(Collectors.toMap(IskurTeam::getId, IskurTeam::getName));
+		List<IskurTask> listed = tasks.findByProgramId(program.getId()).stream()
+				.filter(task -> teamNames.containsKey(task.getTeamId()))
+				.toList();
+		Map<UUID, AppUser> students = users
+				.findAllById(listed.stream().map(IskurTask::getAssigneeId).collect(Collectors.toSet())).stream()
+				.collect(Collectors.toMap(AppUser::getId, Function.identity()));
+		List<ManagementDetailResponse.Task> rows = new ArrayList<>();
+		for (IskurTask task : listed) {
+			IskurTaskState state = stateOf(task, period, now);
+			String team = teamNames.get(task.getTeamId());
+			if (state != null && team != null) {
+				rows.add(row(task, state, team, students.get(task.getAssigneeId())));
+			}
+		}
+		rows.sort(Comparator.comparing(ManagementDetailResponse.Task::student, ManagementDetailService.byName())
+				.thenComparing(ManagementDetailResponse.Task::dueDate)
+				.thenComparing(ManagementDetailResponse.Task::title));
+		return new ManagementDetailResponse.Tasks(everyTeam, rows);
+	}
+
+	/** A task done after the period was still open at its end, so neither its day nor its time is given. */
+	private ManagementDetailResponse.Task row(IskurTask task, IskurTaskState state, String team,
+			@Nullable AppUser student) {
+		Instant completedAt = state == IskurTaskState.DONE ? task.getCompletedAt() : null;
+		return new ManagementDetailResponse.Task(student == null ? null : student.getFullName(), team, task.getTitle(),
+				task.getKind(), task.getDueDate(), state,
+				completedAt == null ? null : calendar.dateOf(completedAt),
+				completedAt == null ? null : task.getActualMinutes());
 	}
 }

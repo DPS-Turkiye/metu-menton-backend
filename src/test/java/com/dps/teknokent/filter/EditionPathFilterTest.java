@@ -43,6 +43,7 @@ class EditionPathFilterTest {
 				"/api/office-hours/requests",
 				"/api/coordinator/programs/" + ID + "/academics",
 				"/api/coordinator/programs/" + ID + "/badges/awards",
+				"/api/coordinator/programs/" + ID + "/management-detail/export",
 				"/api/coordinator/programs/" + ID + "/management-summary",
 				"/api/coordinator/programs/" + ID + "/office-hours/appointments",
 				"/api/coordinator/programs/" + ID + "/office-hours/appointments/" + ID,

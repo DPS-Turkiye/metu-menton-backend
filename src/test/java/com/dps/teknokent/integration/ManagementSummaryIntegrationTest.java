@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +19,9 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -381,6 +385,133 @@ class ManagementSummaryIntegrationTest {
 		return second;
 	}
 
+	@Test
+	void theDetailListNamesMentorsAndStudentsAndAddsUpToTheSummary() throws Exception {
+		MentorshipRequest career = match(ayse, mentor, spring, TOPIC, "2027-03-02T09:00:00Z");
+		held(career, "2027-03-08T09:00:00Z", 60);
+		held(career, "2027-03-09T09:00:00Z", 45);
+		held(match(mert, mentor, spring, "CAMPUS_LIFE", "2027-03-02T09:00:00Z"), "2027-03-10T09:00:00Z", 30);
+		meeting(career, "2027-03-11T09:00:00Z", 60);
+		IskurTask done = task(media, mert, "2027-03-02T09:00:00Z", "2027-03-05");
+		done.setActualMinutes(90);
+		done.complete(Instant.parse("2027-03-04T22:30:00Z"));
+		task(media, ayse, "2027-03-02T09:00:00Z", "2027-03-05");
+		task(research, ayse, "2027-03-03T09:00:00Z", "2027-03-25");
+		task(media, ayse, "2027-03-03T09:00:00Z", "2027-03-05").handOver("Sınav haftası", NOW);
+
+		march(coordinator)
+				.andExpect(jsonPath("$.period.peer.sessions.held").value(3))
+				.andExpect(jsonPath("$.period.peer.sessions.heldMinutes").value(135))
+				.andExpect(jsonPath("$.period.iskur.tasks[*].done").value(contains(1, 0)))
+				.andExpect(jsonPath("$.period.iskur.tasks[*].open").value(contains(1, 1)))
+				.andExpect(jsonPath("$.period.iskur.tasks[*].overdue").value(contains(1, 0)));
+		List<List<List<String>>> sheets = detailOf(coordinator);
+
+		assertThat(sheets).hasSize(2);
+		assertThat(sheets.getFirst()).containsExactly(
+				List.of("Mentor", "Konu", "Yapılan görüşme", "Saat"),
+				List.of("Deniz Ak", "Kariyer ve Staj", "2", "1.75"),
+				List.of("Deniz Ak", "Üniversite ve Kampüs Yaşamı", "1", "0.5"));
+		// 22:30 UTC is the next day in Istanbul.
+		assertThat(sheets.getLast()).containsExactly(
+				List.of("Öğrenci", "Ekip", "Görev", "Tür", "Son tarih", "Durum", "Tamamlanma tarihi", "Saat"),
+				List.of("Ayşe Yıldız", "Medya", "Afiş", "Ekip görevi", "05.03.2027", "Gecikti", "", ""),
+				List.of("Ayşe Yıldız", "Araştırma", "Afiş", "Ekip görevi", "25.03.2027", "Açık", "", ""),
+				List.of("Mert Demir", "Medya", "Afiş", "Ekip görevi", "05.03.2027", "Tamamlandı", "05.03.2027", "1.5"));
+	}
+
+	@Test
+	void theDetailListLeavesOutEverythingPrivate() throws Exception {
+		MentorshipRequest request = match(ayse, mentor, spring, TOPIC, "2027-03-02T09:00:00Z");
+		request.setRequesterMessage("OZEL-MESAJ");
+		rate(held(request, "2027-03-08T09:00:00Z", 60), ayse, 2);
+		IskurTask done = task(media, mert, "2027-03-02T09:00:00Z", "2027-03-05");
+		done.setDescription("OZEL-ACIKLAMA");
+		done.setOutputNote("OZEL-NOT");
+		done.setOutputLink("https://ozel.example/cikti");
+		done.complete(Instant.parse("2027-03-04T09:00:00Z"));
+		done.setHandoverReason("OZEL-GEREKCE");
+
+		String all = detailOf(admin).toString();
+
+		assertThat(all).contains("Deniz Ak", "Mert Demir")
+				.doesNotContain("OZEL", "ozel.example", "@summary.test", "Staj başvurusu", ayse.getFullName());
+	}
+
+	@Test
+	void whoeverRunsSomeUnitsGetsTheirTeamsTasksAndIsToldSo() throws Exception {
+		task(media, ayse, "2027-03-02T09:00:00Z", "2027-03-25");
+		task(research, mert, "2027-03-02T09:00:00Z", "2027-03-25");
+
+		List<List<String>> tasks = detailOf(unitCoordinator).getLast();
+
+		assertThat(tasks.getFirst()).singleElement().asString().contains("yalnız sizin sorumlu olduğunuz ekipler");
+		assertThat(tasks.toString()).contains("Mert Demir", "Araştırma").doesNotContain("Ayşe Yıldız", "Medya");
+	}
+
+	@Test
+	void withoutIskurTheDetailListHasNoTaskSheet() throws Exception {
+		task(media, ayse, "2027-03-02T09:00:00Z", "2027-03-25");
+		AppUser peerOnly = user("Ece Akın", UserRole.COORDINATOR, null);
+		coordinates(peerOnly, spring, ProgramFeature.PEER_MENTORING);
+
+		assertThat(detailOf(peerOnly)).hasSize(1);
+		entityManager.find(Program.class, spring.getId()).setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		assertThat(detailOf(admin)).hasSize(1);
+	}
+
+	@Test
+	void aTaskFinishedAfterThePeriodIsOpenInItAndAPeriodOutsideTheProgramIsEmpty() throws Exception {
+		IskurTask later = task(media, ayse, "2027-02-10T09:00:00Z", "2027-02-20");
+		later.setActualMinutes(60);
+		later.complete(Instant.parse("2027-03-04T09:00:00Z"));
+
+		assertThat(sheetsOf(detail(coordinator, spring, "2027-02-01", "2027-02-28")).getLast().getLast())
+				.containsExactly("Ayşe Yıldız", "Medya", "Afiş", "Ekip görevi", "20.02.2027", "Gecikti", "", "");
+		assertThat(sheetsOf(detail(coordinator, spring, "2026-12-01", "2026-12-31")))
+				.allSatisfy(sheet -> assertThat(sheet).hasSize(1));
+	}
+
+	@Test
+	void theDetailListIsForTheSameReadersAsTheSummary() throws Exception {
+		detail(unitCoordinator, fall, "2026-10-01", "2026-10-31").andExpect(status().isForbidden());
+		detail(ayse, spring, "2027-03-01", "2027-03-31").andExpect(status().isForbidden());
+		detail(coordinator, spring, "2027-03-31", "2027-03-01").andExpect(status().isBadRequest());
+	}
+
+	private List<List<List<String>>> detailOf(AppUser actor) throws Exception {
+		return sheetsOf(detail(actor, spring, "2027-03-01", "2027-03-31"));
+	}
+
+	private ResultActions detail(AppUser actor, Program program, String from, String to) throws Exception {
+		entityManager.flush();
+		entityManager.clear();
+		return mockMvc.perform(get("/api/coordinator/programs/{id}/management-detail/export", program.getId())
+				.param("from", from).param("to", to).with(signedInAs(actor)));
+	}
+
+	/** The file's sheets, as rows of cell texts. */
+	private static List<List<List<String>>> sheetsOf(ResultActions file) throws Exception {
+		byte[] body = file.andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+		List<List<List<String>>> sheets = new ArrayList<>();
+		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(body), StandardCharsets.UTF_8)) {
+			for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+				if (entry.getName().startsWith("xl/worksheets/")) {
+					sheets.add(rowsOf(new String(zip.readAllBytes(), StandardCharsets.UTF_8)));
+				}
+			}
+		}
+		return sheets;
+	}
+
+	private static List<List<String>> rowsOf(String sheet) {
+		return Pattern.compile("<row>(.*?)</row>").matcher(sheet).results()
+				.map(row -> Pattern.compile("<(?:v|t)>(.*?)</(?:v|t)>").matcher(row.group(1)).results()
+						.map(cell -> cell.group(1))
+						.toList())
+				.toList();
+	}
+
 	private ResultActions summary(AppUser actor, Program program, String from, String to) throws Exception {
 		return request(actor, program, from, to).andExpect(status().isOk());
 	}
@@ -551,6 +682,10 @@ class ManagementSummaryIntegrationTest {
 	}
 
 	private void coordinates(AppUser user, Program program) {
+		coordinates(user, program, program.features().toArray(ProgramFeature[]::new));
+	}
+
+	private void coordinates(AppUser user, Program program, ProgramFeature... features) {
 		ProgramCoordinator link = new ProgramCoordinator();
 		link.setId(UUID.randomUUID());
 		link.setProgramId(program.getId());
@@ -558,7 +693,7 @@ class ManagementSummaryIntegrationTest {
 		link.setAddedBy(admin.getId());
 		link.setCreatedAt(NOW);
 		entityManager.persist(link);
-		for (ProgramFeature feature : program.features()) {
+		for (ProgramFeature feature : features) {
 			entityManager.persist(new ProgramCoordinatorFeature(program.getId(), user.getId(), feature));
 		}
 	}
