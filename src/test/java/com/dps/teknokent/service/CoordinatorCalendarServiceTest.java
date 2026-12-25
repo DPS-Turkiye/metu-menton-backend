@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.i18n.LocaleContextHolder;
 
 import com.dps.teknokent.domain.CoordinatorAgendaKind;
 import com.dps.teknokent.domain.CoordinatorMentorshipHealth;
@@ -155,6 +157,25 @@ class CoordinatorCalendarServiceTest {
 		assertThat(calendar.summary().events()).isEqualTo(1);
 		assertThat(calendar.summary().deadlines()).isEqualTo(1);
 		assertThat(calendar.summary().unscheduledRisky()).isEqualTo(1);
+	}
+
+	@Test
+	void aPeerSessionsCategoryReadsInTheCallersLanguage() {
+		stubScope(List.of());
+		AppUser deniz = user("Deniz Kaya", UserRole.MENTEE);
+		AppUser can = user("Can Aksoy", UserRole.MENTEE);
+		Meeting session = meeting(deniz, organization("Can Aksoy"), at(MONDAY.plusDays(1), 14, 0));
+		when(peerOverview.sessions(eq(coordinator), eq(List.of(program)), any(), any())).thenReturn(List.of(
+				new PlacedSession(session, match(deniz, can, "CAREER_INTERNSHIP"), program, 1)));
+
+		LocaleContextHolder.setLocale(Locale.ENGLISH);
+		try {
+			assertThat(service.calendar(COORDINATOR_ID, null, MONDAY, MONDAY.plusDays(6)).items())
+					.singleElement()
+					.satisfies(item -> assertThat(item.topic()).isEqualTo("Careers and internships"));
+		} finally {
+			LocaleContextHolder.resetLocaleContext();
+		}
 	}
 
 	@Test

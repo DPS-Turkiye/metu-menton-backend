@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.AppLanguage;
 import com.dps.teknokent.domain.InstitutionDataSource;
 import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MeetingProposalStatus;
@@ -280,6 +281,19 @@ class CoordinatorPeerHandMatchIntegrationTest {
 	}
 
 	@Test
+	void eachStudentReadsTheCategoryInTheirOwnLanguage() throws Exception {
+		student.setPreferredLanguage(AppLanguage.EN);
+		userRepository.saveAndFlush(student);
+
+		match(coordinator, program, student, mentor, first, false, 201);
+
+		assertThat(bodies(student)).anySatisfy(body -> assertThat(body)
+				.contains("as your peer mentor for Careers and internships.")
+				.doesNotContain("Kariyer ve Staj"));
+		assertThat(bodies(mentor)).anySatisfy(body -> assertThat(body).contains("Kariyer ve Staj konusunda"));
+	}
+
+	@Test
 	void aFullMentorOrACategoryTheMentorDoesNotListNeedsTheCoordinatorsConfirmationToo() throws Exception {
 		programPeerCategoryRepository.saveAndFlush(new ProgramPeerCategory(program.getId(),
 				PeerTopicCategory.ACADEMIC_DEVELOPMENT, admin.getId(), Instant.now()));
@@ -422,6 +436,12 @@ class CoordinatorPeerHandMatchIntegrationTest {
 	private List<String> titles(AppUser reader) {
 		return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(reader.getId()).stream()
 				.map(Notification::getTitle)
+				.toList();
+	}
+
+	private List<String> bodies(AppUser reader) {
+		return notificationRepository.findByRecipientIdOrderByCreatedAtDesc(reader.getId()).stream()
+				.map(Notification::getBody)
 				.toList();
 	}
 
