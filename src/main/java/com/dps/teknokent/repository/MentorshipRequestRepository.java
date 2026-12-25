@@ -82,6 +82,12 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	@EntityGraph(attributePaths = { "requester", "mentor", "organization" })
 	List<MentorshipRequest> findByProgramId(UUID programId);
 
+	/** The teams with a request made inside the program, students' personal teams included. */
+	@Query("""
+			select distinct request.organization.id from MentorshipRequest request
+			where request.program.id = :programId""")
+	List<UUID> findTeamIdsWithRequestIn(@Param("programId") UUID programId);
+
 	/** The requests of these programs in these statuses, with what a coordinator's peer-match row names. */
 	@EntityGraph(attributePaths = { "requester", "mentor", "program" })
 	List<MentorshipRequest> findByProgramIdInAndStatusIn(Collection<UUID> programIds,
@@ -125,4 +131,12 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	@Query("select new com.dps.teknokent.repository.UserMoment(r.requester.id, max(r.createdAt)) from MentorshipRequest r "
 			+ "where r.requester.id in :userIds group by r.requester.id")
 	List<UserMoment> lastRequestOf(@Param("userIds") Collection<UUID> userIds);
+
+	/** Who sent a request in the program in [from, until); a coordinator's hand match was not sent by the student. */
+	@Query("""
+			select distinct request.requester.id from MentorshipRequest request
+			where request.program.id = :programId and request.matchedBy is null
+			and request.createdAt >= :from and request.createdAt < :until""")
+	List<UUID> findRequesterIdsWhoAskedIn(@Param("programId") UUID programId, @Param("from") Instant from,
+			@Param("until") Instant until);
 }

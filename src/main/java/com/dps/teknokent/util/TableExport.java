@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.jspecify.annotations.Nullable;
+
 /** Writes a table as CSV or as a minimal XLSX, without a spreadsheet library. Shared by the report exports. */
 public final class TableExport {
 
@@ -43,14 +45,29 @@ public final class TableExport {
 		return safe;
 	}
 
+	/** One sheet of a workbook; {@code note} is a line above the column names, for what a reader must know first. */
+	public record Sheet(String name, @Nullable String note, List<String> headers, List<List<Object>> rows) {
+	}
+
 	/** A one-sheet workbook; numbers stay numbers, everything else is inline text. */
 	public static byte[] xlsx(String sheetName, List<String> headers, List<List<Object>> rows) {
-		StringBuilder sheet = new StringBuilder(
-				"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-						+ "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
-		appendXlsxRow(sheet, headers);
-		rows.forEach(row -> appendXlsxRow(sheet, row));
-		sheet.append("</sheetData></worksheet>");
+		return xlsx(List.of(new Sheet(sheetName, null, headers, rows)));
+	}
+
+	/** A workbook of these sheets, in this order. */
+	public static byte[] xlsx(List<Sheet> sheets) {
+		StringBuilder types = new StringBuilder();
+		StringBuilder names = new StringBuilder();
+		StringBuilder links = new StringBuilder();
+		for (int number = 1; number <= sheets.size(); number++) {
+			types.append("<Override PartName=\"/xl/worksheets/sheet").append(number)
+					.append(".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+			names.append("<sheet name=\"").append(xml(sheets.get(number - 1).name())).append("\" sheetId=\"")
+					.append(number).append("\" r:id=\"rId").append(number).append("\"/>");
+			links.append("<Relationship Id=\"rId").append(number)
+					.append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet")
+					.append(number).append(".xml\"/>");
+		}
 
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
@@ -60,8 +77,7 @@ public final class TableExport {
 							+ "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
 							+ "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
 							+ "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
-							+ "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
-							+ "</Types>");
+							+ types + "</Types>");
 			entry(zip, "_rels/.rels",
 					"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
 							+ "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
@@ -71,18 +87,30 @@ public final class TableExport {
 					"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
 							+ "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
 							+ "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
-							+ "<sheets><sheet name=\"" + xml(sheetName)
-							+ "\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+							+ "<sheets>" + names + "</sheets></workbook>");
 			entry(zip, "xl/_rels/workbook.xml.rels",
 					"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
 							+ "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-							+ "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
-							+ "</Relationships>");
-			entry(zip, "xl/worksheets/sheet1.xml", sheet.toString());
+							+ links + "</Relationships>");
+			for (int number = 1; number <= sheets.size(); number++) {
+				entry(zip, "xl/worksheets/sheet" + number + ".xml", worksheet(sheets.get(number - 1)));
+			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
 		return bytes.toByteArray();
+	}
+
+	private static String worksheet(Sheet sheet) {
+		StringBuilder out = new StringBuilder(
+				"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+						+ "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+		if (sheet.note() != null) {
+			appendXlsxRow(out, List.of(sheet.note()));
+		}
+		appendXlsxRow(out, sheet.headers());
+		sheet.rows().forEach(row -> appendXlsxRow(out, row));
+		return out.append("</sheetData></worksheet>").toString();
 	}
 
 	private static void appendXlsxRow(StringBuilder sheet, List<?> cells) {
