@@ -49,6 +49,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
@@ -74,6 +75,7 @@ public class ProgramReportService {
 	private final MeetingRepository meetingRepository;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
 	private final MentorshipRepository mentorshipRepository;
+	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final SessionMinutes sessionMinutes;
 
 	@Transactional(readOnly = true)
@@ -83,6 +85,7 @@ public class ProgramReportService {
 
 	/**
 	 * The mentees' post-meeting ratings for the program's meetings held since {@code from} (all of them when null).
+	 * Held is what the session list counts: the mentor marked it, so an unmarked meeting is not among them.
 	 * Numbers only: the free-text note a mentee may leave is never read here.
 	 */
 	@Transactional(readOnly = true)
@@ -128,33 +131,50 @@ public class ProgramReportService {
 		}
 	}
 
-	/** The program's meetings that took place: not cancelled, already started, and on or after {@code from}. */
+	/** The program's meetings marked as held, on or after {@code from}. */
 	private List<UUID> heldMeetingIds(Program program, LocalDate from) {
+		Instant since = from == null ? Instant.EPOCH : from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
+		return heldSessions(program, since, Instant.now()).stream().map(Meeting::getId).toList();
+	}
+
+	/**
+	 * The program's meetings the mentor confirmed as held that started in [first, last] (days in the app's time zone),
+	 * one row per team of a group session: what every report counts as held.
+	 */
+	List<Meeting> heldSessionsIn(Program program, LocalDate first, LocalDate last) {
+		return heldSessions(program, first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
+				last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant());
+	}
+
+	private List<Meeting> heldSessions(Program program, Instant from, Instant until) {
 		Set<UUID> teams = teamsOf(program);
 		Set<UUID> everTeams = withFormerTeams(program, teams);
 		if (everTeams.isEmpty()) {
 			return List.of();
 		}
-		Instant since = from == null ? Instant.EPOCH : from.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant();
-		Instant now = Instant.now();
-		List<Meeting> started = meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(everTeams).stream()
-				// A no-show did not take place: it is neither rated nor counted, as in the program's session list.
-				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED && meeting.getNoShowAt() == null
-						&& meeting.getScheduledAt() != null
-						&& !meeting.getScheduledAt().isBefore(since)
-						&& !meeting.getScheduledAt().isAfter(now))
-				.toList();
-		return heldHere(program, teams, everTeams, started).stream().map(Meeting::getId).toList();
+		return heldHere(program, teams, everTeams, meetingRepository
+				.findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
+						everTeams, from, until)
+				.stream()
+				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED)
+				.toList());
+	}
+
+	/** What makes meetings one session across a program: the same mentor at the same start. */
+	static Object sessionKey(Meeting meeting) {
+		return ProgramStatisticsService.slotKey(meeting, true);
 	}
 
 	/**
-	 * The program's teams plus the ones that made a mentorship in it and have since left: an admin moved them to
-	 * another program, or a coordinator removed them. Their meetings from this program still count here.
+	 * The program's teams plus the ones that made a mentorship or a request in it and have since left: an admin moved
+	 * them to another program, a coordinator removed them, or the next semester was launched. Their meetings from this
+	 * program still count here. The requests bring in the students' personal teams, which the mentorships leave out.
 	 */
 	Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
 		Set<UUID> all = new HashSet<>(teams);
 		mentorshipRepository.findTeamsWithMentorshipIn(List.of(program.getId()))
 				.forEach(team -> all.add(team.getOrganizationId()));
+		all.addAll(mentorshipRequestRepository.findTeamIdsWithRequestIn(program.getId()));
 		return all;
 	}
 
@@ -181,18 +201,7 @@ public class ProgramReportService {
 		Program program = peerProgram(actorId, programId);
 		LocalDate first = firstDay(from);
 		LocalDate last = lastDay(first, to);
-		Set<UUID> teams = teamsOf(program);
-		Set<UUID> everTeams = withFormerTeams(program, teams);
-		List<Meeting> held = everTeams.isEmpty()
-				? List.of()
-				: heldHere(program, teams, everTeams, meetingRepository
-						.findByOrganizationIdInAndHeldConfirmedAtIsNotNullAndScheduledAtGreaterThanEqualAndScheduledAtLessThan(
-								everTeams,
-								first.atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant(),
-								last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant())
-						.stream()
-						.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED)
-						.toList());
+		List<Meeting> held = heldSessionsIn(program, first, last);
 		Set<UUID> heldTeams = new HashSet<>();
 		held.forEach(meeting -> heldTeams.add(meeting.getOrganization().getId()));
 		Map<UUID, String> teamEmails = heldTeams.isEmpty()

@@ -49,4 +49,6 @@ public interface IskurTaskRepository extends JpaRepository<IskurTask, UUID> {
 	/** Open tasks of the programs that were due before {@code day}. */
 	long countByProgramIdInAndStatusAndDueDateBefore(Collection<UUID> programIds, IskurTaskStatus status,
 			LocalDate day);
+
+	List<IskurTask> findByProgramId(UUID programId);
 }

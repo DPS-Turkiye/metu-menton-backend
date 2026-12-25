@@ -233,7 +233,7 @@ public class IskurWeekTrackingService {
 	}
 
 	/** A week from before the intern's placement week is not theirs to send. */
-	private boolean expected(IskurPlacement placement, LocalDate monday) {
+	boolean expected(IskurPlacement placement, LocalDate monday) {
 		return !monday.isBefore(calendar.weekStartOf(calendar.dateOf(placement.getPlacedAt())));
 	}
 

@@ -1,5 +1,6 @@
 package com.dps.teknokent.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -36,4 +37,19 @@ public interface UserBadgeRepository extends JpaRepository<UserBadge, UUID> {
 			group by award.programId""")
 	List<ProgramTally> countByProgramIdInAndBadgeCodeAndStatus(@Param("programIds") Collection<UUID> programIds,
 			@Param("badgeCode") BadgeCode badgeCode, @Param("status") BadgeStatus status);
+
+	List<UserBadge> findByAwardedAtGreaterThanEqualAndAwardedAtLessThan(Instant from, Instant until);
+
+	/**
+	 * People whose first ever award of the badge was in the program in [from, until). A semester's launch awards its
+	 * mentors' badges again in the next one, and those are not new.
+	 */
+	@Query("""
+			select count(distinct award.userId) from UserBadge award
+			where award.programId = :programId and award.badgeCode = :badgeCode
+			and award.awardedAt >= :from and award.awardedAt < :until
+			and not exists (select 1 from UserBadge earlier where earlier.userId = award.userId
+			and earlier.badgeCode = award.badgeCode and earlier.awardedAt < award.awardedAt)""")
+	int countFirstAwards(@Param("programId") UUID programId, @Param("badgeCode") BadgeCode badgeCode,
+			@Param("from") Instant from, @Param("until") Instant until);
 }
