@@ -131,13 +131,17 @@ public class AppUserService {
 		return UserProfileResponse.fromEntity(appUserRepository.save(user));
 	}
 
-	/** The team list, with e-mails: same audience as the startup's profile. */
+	/** The team list: same audience as the startup's profile. Only the team and its staff get the e-mails. */
 	@Transactional(readOnly = true)
 	public List<OrganizationMemberResponse> findByOrganization(UUID actorId, UUID organizationId) {
 		Organization organization = domainLookupService.requireOrganization(organizationId);
-		startupAccessService.requireTeamStaffOrMentor(actorId, organizationId);
+		AppUser actor = startupAccessService.requireTeamStaffOrMentor(actorId, organizationId);
+		boolean withEmails = startupAccessService.isTeamOrStaff(actor, organizationId);
 		return appUserRepository.findByOrganizationIdOrderByFullNameAsc(organizationId).stream()
-				.map(member -> OrganizationMemberResponse.fromEntity(member, organization))
+				.map(member -> {
+					OrganizationMemberResponse row = OrganizationMemberResponse.fromEntity(member, organization);
+					return withEmails ? row : row.withoutEmail();
+				})
 				.toList();
 	}
 
