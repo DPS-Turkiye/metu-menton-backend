@@ -47,6 +47,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -66,6 +67,8 @@ class ProgramReportServiceTest {
 	private MeetingFeedbackRepository meetingFeedbackRepository;
 	@Mock
 	private MentorshipRepository mentorshipRepository;
+	@Mock
+	private MentorshipRequestRepository mentorshipRequestRepository;
 	@Mock
 	private AppUserRepository appUserRepository;
 

@@ -114,8 +114,8 @@ class ProgramStatisticsServiceTest {
 		assertThat(response.programId()).isEqualTo(program.getId());
 		assertThat(response.participants()).isEmpty();
 		assertThat(response.summary().totalParticipants()).isZero();
+		assertThat(response.summary().requestsSent()).isZero();
 		assertThat(response.summary().sessionsHeld()).isZero();
-		verifyNoInteractions(mentorshipRequestRepository, meetingRepository);
 	}
 
 	@Test

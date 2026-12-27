@@ -82,6 +82,12 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	@EntityGraph(attributePaths = { "requester", "mentor", "organization" })
 	List<MentorshipRequest> findByProgramId(UUID programId);
 
+	/** The teams with a request made inside the program, students' personal teams included. */
+	@Query("""
+			select distinct request.organization.id from MentorshipRequest request
+			where request.program.id = :programId""")
+	List<UUID> findTeamIdsWithRequestIn(@Param("programId") UUID programId);
+
 	/** The requests of these programs in these statuses, with what a coordinator's peer-match row names. */
 	@EntityGraph(attributePaths = { "requester", "mentor", "program" })
 	List<MentorshipRequest> findByProgramIdInAndStatusIn(Collection<UUID> programIds,

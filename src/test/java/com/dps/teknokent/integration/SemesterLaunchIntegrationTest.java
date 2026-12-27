@@ -7,7 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -27,6 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.BadgeCode;
 import com.dps.teknokent.domain.BadgeSource;
 import com.dps.teknokent.domain.BadgeStatus;
+import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestFormat;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PrismDecision;
 import com.dps.teknokent.domain.ProgramFeature;
@@ -37,7 +44,10 @@ import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MentorProfile;
+import com.dps.teknokent.entity.MentorshipRequest;
+import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.PrismTrainingLink;
 import com.dps.teknokent.entity.PrismTrainingReview;
 import com.dps.teknokent.entity.Program;
@@ -50,7 +60,10 @@ import com.dps.teknokent.entity.TrainingProgress;
 import com.dps.teknokent.entity.TrainingQuestion;
 import com.dps.teknokent.entity.UserBadge;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
+import com.dps.teknokent.repository.OrganizationRepository;
 import com.dps.teknokent.repository.PrismTrainingLinkRepository;
 import com.dps.teknokent.repository.PrismTrainingReviewRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
@@ -63,6 +76,7 @@ import com.dps.teknokent.repository.TrainingProgressRepository;
 import com.dps.teknokent.repository.TrainingQuestionRepository;
 import com.dps.teknokent.repository.UserBadgeRepository;
 import com.dps.teknokent.service.ProgramPeerCategoryService;
+import com.dps.teknokent.util.MeetingSlotTimes;
 
 /**
  * Launching a semester rolls the running one over (Hocam): it is completed, its accounts move, its Akran mentors keep
@@ -103,6 +117,12 @@ class SemesterLaunchIntegrationTest {
 	private TrainingProgressRepository trainingProgress;
 	@Autowired
 	private TrainingAttemptRepository trainingAttempts;
+	@Autowired
+	private OrganizationRepository organizations;
+	@Autowired
+	private MentorshipRequestRepository mentorshipRequests;
+	@Autowired
+	private MeetingRepository meetings;
 
 	private AppUser admin;
 	private AppUser coordinator;
@@ -305,6 +325,41 @@ class SemesterLaunchIntegrationTest {
 	}
 
 	@Test
+	void aFinishedSemesterKeepsItsSessionsAndTheNewOneStartsWithNone() throws Exception {
+		AppUser student = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
+		AppUser mentor = account(UserRole.MENTEE, "Deniz Ak", UserAccountStatus.APPROVED, fall);
+		gate(mentor, fall);
+		Meeting fallSession = heldSession(student, mentor, fall, Duration.ofDays(2));
+		expectOnlySession(fall, fallSession);
+
+		call(post("/api/coordinator/programs/{id}/launch", spring.getId()), admin).andExpect(status().isOk());
+
+		expectOnlySession(fall, fallSession);
+		expectNoSession(spring);
+
+		// The same student and mentor go on in the new semester: each semester lists its own session only.
+		Meeting springSession = heldSession(student, mentor, spring, Duration.ofDays(1));
+		expectOnlySession(fall, fallSession);
+		expectOnlySession(spring, springSession);
+	}
+
+	@Test
+	void aFinishedSemesterWithNobodyLeftInItStillShowsItsSessionTotals() throws Exception {
+		AppUser student = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
+		AppUser mentor = account(UserRole.MENTEE, "Deniz Ak", UserAccountStatus.APPROVED, fall);
+		Meeting session = heldSession(student, mentor, fall, Duration.ofDays(2));
+
+		call(post("/api/coordinator/programs/{id}/launch", spring.getId()), admin).andExpect(status().isOk());
+
+		statistics(fall)
+				.andExpect(jsonPath("$.participants").isEmpty())
+				.andExpect(jsonPath("$.summary.totalParticipants").value(0))
+				.andExpect(jsonPath("$.summary.requestsAccepted").value(1))
+				.andExpect(jsonPath("$.summary.totalMinutes").value(45));
+		expectOnlySession(fall, session);
+	}
+
+	@Test
 	void onlyTheAdminLaunches() throws Exception {
 		AppUser student = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
 
@@ -313,6 +368,72 @@ class SemesterLaunchIntegrationTest {
 
 		assertThat(programs.findById(spring.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.DRAFT);
 		assertThat(appUsers.findById(student.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
+	}
+
+	private void expectOnlySession(Program program, Meeting session) throws Exception {
+		sessionList("/sessions", program)
+				.andExpect(jsonPath("$.mentors.length()").value(1))
+				.andExpect(jsonPath("$.mentors[0].sessions").value(1))
+				.andExpect(jsonPath("$.students.length()").value(1));
+		sessionList("/peer-sessions", program)
+				.andExpect(jsonPath("$.sessions.totalElements").value(1))
+				.andExpect(jsonPath("$.sessions.content[0].meetingId").value(session.getId().toString()));
+		statistics(program).andExpect(jsonPath("$.summary.sessionsHeld").value(1));
+	}
+
+	private void expectNoSession(Program program) throws Exception {
+		sessionList("/sessions", program)
+				.andExpect(jsonPath("$.mentors").isEmpty())
+				.andExpect(jsonPath("$.students").isEmpty());
+		sessionList("/peer-sessions", program).andExpect(jsonPath("$.sessions.totalElements").value(0));
+		statistics(program).andExpect(jsonPath("$.summary.sessionsHeld").value(0));
+	}
+
+	private ResultActions sessionList(String path, Program program) throws Exception {
+		LocalDate today = LocalDate.now(MeetingSlotTimes.APP_ZONE);
+		return call(get("/api/coordinator/programs/{id}" + path, program.getId())
+				.param("from", today.minusDays(7).toString())
+				.param("to", today.toString()), admin)
+				.andExpect(status().isOk());
+	}
+
+	private ResultActions statistics(Program program) throws Exception {
+		return call(get("/api/coordinator/programs/{id}/statistics", program.getId()), admin)
+				.andExpect(status().isOk());
+	}
+
+	/** A session the mentor marked as held, booked on the student's request and filed under their personal team. */
+	private Meeting heldSession(AppUser student, AppUser mentor, Program program, Duration ago) {
+		if (student.getOrganization() == null) {
+			Organization personal = new Organization();
+			personal.setName(student.getFullName());
+			personal.setPersonal(true);
+			student.setOrganization(organizations.saveAndFlush(personal));
+			appUsers.saveAndFlush(student);
+		}
+		Instant startedAt = Instant.now().minus(ago);
+		MentorshipRequest request = new MentorshipRequest();
+		request.setRequester(student);
+		request.setMentor(mentor);
+		request.setOrganization(student.getOrganization());
+		request.setProgram(program);
+		request.setRequestedForName(student.getFullName());
+		request.setSupportArea(PeerTopicCategory.CAREER_INTERNSHIP.name());
+		request.setSummary("Staj başvurusu");
+		request.setUrgency(MentorshipRequestUrgency.NOT_URGENT);
+		request.setMentorshipFormat(MentorshipRequestFormat.SINGLE_MEETING);
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		request.setStatus(MentorshipRequestStatus.ACCEPTED);
+		request.setAcceptedAt(startedAt);
+		Meeting session = new Meeting();
+		session.setOrganization(student.getOrganization());
+		session.setMentor(mentor);
+		session.setMentorshipRequest(mentorshipRequests.saveAndFlush(request));
+		session.setScheduledAt(startedAt);
+		session.setDurationMinutes(45);
+		session.setStatus(MeetingStatus.SCHEDULED);
+		session.setHeldConfirmedAt(startedAt);
+		return meetings.saveAndFlush(session);
 	}
 
 	private ResultActions call(MockHttpServletRequestBuilder builder, AppUser actor) throws Exception {

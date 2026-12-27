@@ -49,6 +49,7 @@ import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
@@ -74,6 +75,7 @@ public class ProgramReportService {
 	private final MeetingRepository meetingRepository;
 	private final MeetingFeedbackRepository meetingFeedbackRepository;
 	private final MentorshipRepository mentorshipRepository;
+	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final SessionMinutes sessionMinutes;
 
 	@Transactional(readOnly = true)
@@ -148,13 +150,15 @@ public class ProgramReportService {
 	}
 
 	/**
-	 * The program's teams plus the ones that made a mentorship in it and have since left: an admin moved them to
-	 * another program, or a coordinator removed them. Their meetings from this program still count here.
+	 * The program's teams plus the ones that made a mentorship or a request in it and have since left: an admin moved
+	 * them to another program, a coordinator removed them, or the next semester was launched. Their meetings from this
+	 * program still count here. The requests bring in the students' personal teams, which the mentorships leave out.
 	 */
 	Set<UUID> withFormerTeams(Program program, Set<UUID> teams) {
 		Set<UUID> all = new HashSet<>(teams);
 		mentorshipRepository.findTeamsWithMentorshipIn(List.of(program.getId()))
 				.forEach(team -> all.add(team.getOrganizationId()));
+		all.addAll(mentorshipRequestRepository.findTeamIdsWithRequestIn(program.getId()));
 		return all;
 	}
 
