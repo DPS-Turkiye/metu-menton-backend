@@ -1,6 +1,7 @@
 package com.dps.teknokent.entity;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 import org.springframework.data.domain.Persistable;
@@ -45,6 +46,10 @@ public class IskurWeekEvent implements Persistable<UUID> {
 	@Column(nullable = false, updatable = false)
 	private int step;
 
+	/** The day the step is about; null when it is about the whole week. */
+	@Column(name = "work_date", updatable = false)
+	private LocalDate workDate;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, updatable = false, length = 16)
 	private IskurWeekEventKind kind;
@@ -67,11 +72,12 @@ public class IskurWeekEvent implements Persistable<UUID> {
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
-	public IskurWeekEvent(UUID weekId, int step, IskurWeekEventKind kind, UUID actorId, String note,
+	public IskurWeekEvent(UUID weekId, int step, LocalDate workDate, IskurWeekEventKind kind, UUID actorId, String note,
 			Instant now) {
 		this.id = UUID.randomUUID();
 		this.weekId = weekId;
 		this.step = step;
+		this.workDate = workDate;
 		this.kind = kind;
 		this.actorId = actorId;
 		this.note = note;

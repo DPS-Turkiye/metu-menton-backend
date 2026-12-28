@@ -22,22 +22,29 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWeekReviewerKind;
 import com.dps.teknokent.domain.IskurWeekStatus;
 import com.dps.teknokent.domain.IskurWeekTrackingState;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
+import com.dps.teknokent.dto.responses.IskurDayCounts;
 import com.dps.teknokent.dto.responses.IskurWeekSummaryResponse;
 import com.dps.teknokent.dto.responses.IskurWeekTrackingResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurTeam;
+import com.dps.teknokent.entity.IskurWorkDay;
+import com.dps.teknokent.entity.IskurWorkEntry;
 import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
+import com.dps.teknokent.repository.IskurReportFrequencyRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
+import com.dps.teknokent.repository.IskurWorkDayRepository;
+import com.dps.teknokent.repository.IskurWorkEntryRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -63,6 +70,9 @@ public class IskurWeekTrackingService {
 	private final PeerReportCalendar calendar;
 	private final IskurWeekReminderSettings settings;
 	private final IskurUnitScope unitScope;
+	private final IskurReportFrequencyRepository frequencies;
+	private final IskurWorkDayRepository workDays;
+	private final IskurWorkEntryRepository entries;
 
 	/** The İŞKUR tab's table for one program the caller coordinates with İŞKUR: the units they oversee. */
 	@Transactional(readOnly = true)
@@ -86,10 +96,8 @@ public class IskurWeekTrackingService {
 			Set<UUID> reviewerIds = snapshot.reviewersOf(placement);
 			rows.add(new IskurWeekTrackingResponse.Row(person.getId(), person.getFullName(), placement.getTeamId(),
 					placement.getTeamRole(), kindOf(reviewerIds), persons(reviewerIds, people, collator),
-					week(placement, snapshot.weekOf(person.getId(), snapshot.thisWeek()), snapshot.thisWeek(), people,
-							now),
-					week(placement, snapshot.weekOf(person.getId(), snapshot.lastWeek()), snapshot.lastWeek(), people,
-							now)));
+					week(placement, snapshot, snapshot.thisWeek(), now),
+					week(placement, snapshot, snapshot.lastWeek(), now)));
 		}
 		Map<UUID, Integer> teamOrder = new HashMap<>();
 		snapshot.teamList().forEach(team -> teamOrder.put(team.getId(), teamOrder.size()));
@@ -99,16 +107,16 @@ public class IskurWeekTrackingService {
 				.thenComparing(IskurWeekTrackingResponse.Row::fullName, collator));
 
 		List<IskurWeekTrackingResponse.OlderWeek> older = new ArrayList<>();
-		for (IskurWorkWeek week : snapshot.olderWaiting()) {
+		for (Waiting waiting : snapshot.olderWaiting()) {
+			IskurWorkWeek week = waiting.week();
 			AppUser person = people.get(week.getUserId());
 			IskurPlacement placement = snapshot.placementOf(week.getUserId());
-			Instant submittedAt = week.getSubmittedAt();
-			if (person == null || placement == null || submittedAt == null) {
+			if (person == null || placement == null) {
 				continue;
 			}
 			Set<UUID> reviewerIds = snapshot.reviewersOf(placement);
 			older.add(new IskurWeekTrackingResponse.OlderWeek(week.getId(), person.getId(), person.getFullName(),
-					week.getWeekStart(), submittedAt, waitedDays(submittedAt, now), kindOf(reviewerIds),
+					week.getWeekStart(), waiting.since(), waitedDays(waiting.since(), now), kindOf(reviewerIds),
 					persons(reviewerIds, people, collator)));
 		}
 		older.sort(Comparator.comparing(IskurWeekTrackingResponse.OlderWeek::submittedAt));
@@ -148,23 +156,28 @@ public class IskurWeekTrackingService {
 		return lines;
 	}
 
-	/** The placed interns who owe {@code monday}'s week: nothing sent yet, and placed by then. */
+	/**
+	 * The placed interns who owe {@code monday}'s log, and were placed by then: the week is not sent yet, or in a
+	 * "daily" program a day with logged work is not.
+	 */
 	List<IskurPlacement> notSent(Snapshot snapshot, LocalDate monday) {
 		return snapshot.placed().stream()
 				.filter(placement -> expected(placement, monday))
 				.filter(placement -> {
 					IskurWorkWeek week = snapshot.weekOf(placement.getUserId(), monday);
+					if (snapshot.timeline().on(monday) == IskurReportFrequency.DAILY) {
+						return week != null && snapshot.missedOf(week) > 0;
+					}
 					return week == null || week.getStatus() == IskurWeekStatus.DRAFT;
 				})
 				.toList();
 	}
 
-	/** Every sent week of the program still waiting for a decision after the allowed days. */
-	List<IskurWorkWeek> waitingLong(Snapshot snapshot, Instant now) {
+	/** Every sent week, or week with a sent day, still waiting for a decision after the allowed days. */
+	List<Waiting> waitingLong(Snapshot snapshot, Instant now) {
 		return snapshot.waiting().stream()
-				.filter(week -> week.getSubmittedAt() != null
-						&& waitedDays(week.getSubmittedAt(), now) >= settings.waitDays())
-				.filter(week -> snapshot.placementOf(week.getUserId()) != null)
+				.filter(waiting -> waitedDays(waiting.since(), now) >= settings.waitDays())
+				.filter(waiting -> snapshot.placementOf(waiting.week().getUserId()) != null)
 				.toList();
 	}
 
@@ -189,9 +202,23 @@ public class IskurWeekTrackingService {
 		weeks.findByProgramIdAndWeekStartIn(programId, List.of(thisWeek, lastWeek)).stream()
 				.filter(week -> placedIds.contains(week.getUserId()))
 				.forEach(week -> recent.put(key(week.getUserId(), week.getWeekStart()), week));
-		List<IskurWorkWeek> waiting = weeks.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED).stream()
-				.filter(week -> placedIds.contains(week.getUserId()))
+		IskurReportTimeline timeline = IskurReportTimeline.of(frequencies, programId);
+		List<Waiting> waiting = new ArrayList<>();
+		weeks.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED)
+				.forEach(week -> waiting.add(new Waiting(week, Objects.requireNonNull(week.getSubmittedAt()))));
+		waiting.addAll(waitingDays(programId, timeline));
+		waiting.removeIf(found -> !placedIds.contains(found.week().getUserId()));
+		Map<UUID, List<IskurWorkDay>> sentDays = new HashMap<>();
+		Map<UUID, Integer> missed = new HashMap<>();
+		List<IskurWorkWeek> byDay = recent.values().stream()
+				.filter(week -> timeline.on(week.getWeekStart()).sendsDays())
 				.toList();
+		if (!byDay.isEmpty()) {
+			List<UUID> weekIds = byDay.stream().map(IskurWorkWeek::getId).toList();
+			workDays.findByWeekIdInOrderByWorkDateAsc(weekIds)
+					.forEach(day -> sentDays.computeIfAbsent(day.getWeekId(), id -> new ArrayList<>()).add(day));
+			missed.putAll(missedDays(weekIds, sentDays));
+		}
 		Set<UUID> ids = new HashSet<>();
 		placed.forEach(placement -> ids.add(placement.getUserId()));
 		recent.values().forEach(week -> {
@@ -199,41 +226,114 @@ public class IskurWeekTrackingService {
 				ids.add(week.getDecidedBy());
 			}
 		});
+		sentDays.values().stream().flatMap(List::stream).map(IskurWorkDay::getDecidedBy).filter(Objects::nonNull)
+				.forEach(ids::add);
 		Map<UUID, AppUser> people = ids.isEmpty() ? Map.of()
 				: users.findAllById(ids).stream().collect(Collectors.toMap(AppUser::getId, Function.identity()));
 		Map<UUID, IskurPlacement> byUser = placed.stream()
 				.collect(Collectors.toMap(IskurPlacement::getUserId, Function.identity(), (first, second) -> first));
-		return new Snapshot(thisWeek, lastWeek, placed, byUser, byTeam, teamList, recent, waiting, people);
+		return new Snapshot(thisWeek, lastWeek, placed, byUser, byTeam, teamList, recent, waiting, people,
+				timeline, sentDays, missed);
 	}
 
-	private IskurWeekTrackingResponse.Week week(IskurPlacement placement, @Nullable IskurWorkWeek week,
-			LocalDate monday, Map<UUID, AppUser> people, Instant now) {
+	/** The weeks of "daily" programs with a day waiting for a decision, each since its longest waiting day. */
+	private List<Waiting> waitingDays(UUID programId, IskurReportTimeline timeline) {
+		Map<UUID, Instant> since = workDays.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED).stream()
+				.collect(Collectors.toMap(IskurWorkDay::getWeekId, IskurWorkDay::getSubmittedAt,
+						(first, second) -> first.isBefore(second) ? first : second));
+		return since.isEmpty() ? List.of()
+				: weeks.findAllById(since.keySet()).stream()
+						// In "both" a sent day waits for nobody.
+						.filter(week -> timeline.on(week.getWeekStart()) == IskurReportFrequency.DAILY)
+						.map(week -> new Waiting(week, Objects.requireNonNull(since.get(week.getId()))))
+						.toList();
+	}
+
+	/**
+	 * How many days of each week are over, have saved lines and were not sent. shortcut: a day with only peer meetings
+	 * is
+	 * not counted here (the reviewer's page and the reminders do), add a batched tally if the coordinators need it.
+	 */
+	private Map<UUID, Integer> missedDays(List<UUID> weekIds, Map<UUID, List<IskurWorkDay>> sentDays) {
+		LocalDate today = calendar.today();
+		Map<UUID, Set<LocalDate>> logged = entries.findByWeekIdIn(weekIds).stream()
+				.filter(line -> line.getEntryDate().isBefore(today))
+				.collect(Collectors.groupingBy(IskurWorkEntry::getWeekId,
+						Collectors.mapping(IskurWorkEntry::getEntryDate, Collectors.toSet())));
+		Map<UUID, Integer> missed = new HashMap<>();
+		logged.forEach((weekId, dates) -> {
+			sentDays.getOrDefault(weekId, List.of()).forEach(day -> dates.remove(day.getWorkDate()));
+			missed.put(weekId, dates.size());
+		});
+		return missed;
+	}
+
+	private IskurWeekTrackingResponse.Week week(IskurPlacement placement, Snapshot snapshot, LocalDate monday,
+			Instant now) {
+		Map<UUID, AppUser> people = snapshot.people();
+		IskurWorkWeek week = snapshot.weekOf(placement.getUserId(), monday);
 		if (!expected(placement, monday)) {
 			return new IskurWeekTrackingResponse.Week(IskurWeekTrackingState.NOT_EXPECTED, null, null, 0, null, null,
-					false);
+					false, null);
+		}
+		IskurReportFrequency frequency = snapshot.timeline().on(monday);
+		List<IskurWorkDay> sentDays = week == null ? List.of() : snapshot.sentDaysOf(week);
+		IskurDayCounts days = !frequency.sendsDays() ? null
+				: IskurDayLog.counts(sentDays, frequency == IskurReportFrequency.DAILY,
+						week == null ? 0 : snapshot.missedOf(week));
+		if (week != null && frequency == IskurReportFrequency.DAILY && !sentDays.isEmpty()) {
+			return dailyWeek(week, sentDays, days, people, now);
 		}
 		if (week == null || week.getStatus() == IskurWeekStatus.DRAFT) {
-			return new IskurWeekTrackingResponse.Week(IskurWeekTrackingState.NOT_SENT, null, null, 0, null, null,
-					false);
+			// In "both" the sent days can be read before the week is.
+			return new IskurWeekTrackingResponse.Week(IskurWeekTrackingState.NOT_SENT,
+					week == null || sentDays.isEmpty() ? null : week.getId(), null, 0, null, null, false, days);
 		}
 		Instant submittedAt = week.getSubmittedAt();
 		UUID decidedById = week.getDecidedBy();
 		AppUser decider = decidedById == null ? null : people.get(decidedById);
-		IskurWeekTrackingState state = switch (week.getStatus()) {
+		IskurWeekTrackingState state = stateOf(week.getStatus());
+		int waited = state == IskurWeekTrackingState.WAITING && submittedAt != null ? waitedDays(submittedAt, now) : 0;
+		return new IskurWeekTrackingResponse.Week(state, week.getId(), submittedAt, waited,
+				decider == null ? null : new IskurWeekTrackingResponse.Person(decider.getId(), decider.getFullName()),
+				week.getDecidedAt(), week.getObjection() != null, days);
+	}
+
+	/** A "daily" week, told by its sent days. */
+	private static IskurWeekTrackingResponse.Week dailyWeek(IskurWorkWeek week, List<IskurWorkDay> sentDays,
+			@Nullable IskurDayCounts counts, Map<UUID, AppUser> people, Instant now) {
+		IskurWeekTrackingState state = stateOf(Objects.requireNonNull(IskurDayLog.standing(sentDays)));
+		Instant waitingSince = sentDays.stream()
+				.filter(day -> day.getStatus() == IskurWeekStatus.SUBMITTED)
+				.map(IskurWorkDay::getSubmittedAt)
+				.min(Comparator.naturalOrder())
+				.orElse(null);
+		IskurWorkDay lastDecided = sentDays.stream()
+				.filter(day -> day.getDecidedAt() != null)
+				.max(Comparator.comparing(IskurWorkDay::getDecidedAt))
+				.orElse(null);
+		UUID decidedById = lastDecided == null ? null : lastDecided.getDecidedBy();
+		AppUser decider = decidedById == null ? null : people.get(decidedById);
+		return new IskurWeekTrackingResponse.Week(state, week.getId(),
+				waitingSince != null ? waitingSince : IskurDayLog.lastSent(sentDays),
+				waitingSince == null ? 0 : waitedDays(waitingSince, now),
+				decider == null ? null : new IskurWeekTrackingResponse.Person(decider.getId(), decider.getFullName()),
+				lastDecided == null ? null : lastDecided.getDecidedAt(),
+				sentDays.stream().anyMatch(day -> day.getObjection() != null), counts);
+	}
+
+	private static IskurWeekTrackingState stateOf(IskurWeekStatus status) {
+		return switch (status) {
 		case SUBMITTED -> IskurWeekTrackingState.WAITING;
 		case APPROVED -> IskurWeekTrackingState.APPROVED;
 		case REVISION_REQUESTED -> IskurWeekTrackingState.REVISION_REQUESTED;
 		case REJECTED -> IskurWeekTrackingState.REJECTED;
 		case DRAFT -> IskurWeekTrackingState.NOT_SENT;
 		};
-		int waited = state == IskurWeekTrackingState.WAITING && submittedAt != null ? waitedDays(submittedAt, now) : 0;
-		return new IskurWeekTrackingResponse.Week(state, week.getId(), submittedAt, waited,
-				decider == null ? null : new IskurWeekTrackingResponse.Person(decider.getId(), decider.getFullName()),
-				week.getDecidedAt(), week.getObjection() != null);
 	}
 
 	/** A week from before the intern's placement week is not theirs to send. */
-	private boolean expected(IskurPlacement placement, LocalDate monday) {
+	boolean expected(IskurPlacement placement, LocalDate monday) {
 		return !monday.isBefore(calendar.weekStartOf(calendar.dateOf(placement.getPlacedAt())));
 	}
 
@@ -259,11 +359,24 @@ public class IskurWeekTrackingService {
 		return userId + "/" + monday;
 	}
 
-	/** One program's placements, teams and weeks, read once. */
+	/** A week with something its reviewer has not decided on, and since when. */
+	record Waiting(IskurWorkWeek week, Instant since) {
+	}
+
+	/** One program's placements, teams and weeks, read once. {@code sentDays} and {@code missed} go by week id. */
 	record Snapshot(LocalDate thisWeek, LocalDate lastWeek, List<IskurPlacement> placed,
 			Map<UUID, IskurPlacement> byUser, Map<UUID, List<IskurPlacement>> byTeam, List<IskurTeam> teamList,
 			Map<String, IskurWorkWeek> recent,
-			List<IskurWorkWeek> waiting, Map<UUID, AppUser> people) {
+			List<Waiting> waiting, Map<UUID, AppUser> people, IskurReportTimeline timeline,
+			Map<UUID, List<IskurWorkDay>> sentDays, Map<UUID, Integer> missed) {
+
+		List<IskurWorkDay> sentDaysOf(IskurWorkWeek week) {
+			return sentDays.getOrDefault(week.getId(), List.of());
+		}
+
+		int missedOf(IskurWorkWeek week) {
+			return missed.getOrDefault(week.getId(), 0);
+		}
 
 		@Nullable
 		IskurWorkWeek weekOf(UUID userId, LocalDate monday) {
@@ -281,8 +394,8 @@ public class IskurWeekTrackingService {
 		}
 
 		/** The sent weeks still waiting from before last week, oldest first. */
-		List<IskurWorkWeek> olderWaiting() {
-			return waiting.stream().filter(week -> week.getWeekStart().isBefore(lastWeek)).toList();
+		List<Waiting> olderWaiting() {
+			return waiting.stream().filter(found -> found.week().getWeekStart().isBefore(lastWeek)).toList();
 		}
 	}
 }

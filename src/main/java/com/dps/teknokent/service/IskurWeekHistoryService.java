@@ -1,6 +1,7 @@
 package com.dps.teknokent.service;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,31 +38,34 @@ public class IskurWeekHistoryService {
 	private final IskurWeekEventRepository events;
 	private final AppUserRepository users;
 
-	/** Written in the caller's transaction, so a change that rolls back leaves no history row. */
+	/**
+	 * {@code day}: the day the step is about; null for the whole week. Written in the caller's transaction, so a
+	 * change that rolls back leaves no history row.
+	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	public void submitted(IskurWorkWeek week, Instant now) {
-		events.save(next(week, IskurWeekEventKind.SUBMITTED, week.getUserId(), null, now));
+	public void submitted(IskurWorkWeek week, @Nullable LocalDate day, Instant now) {
+		events.save(next(week, day, IskurWeekEventKind.SUBMITTED, week.getUserId(), null, now));
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	public void decided(IskurWorkWeek week, UUID reviewerId, IskurWeekDecisionRequest request,
+	public void decided(IskurWorkWeek week, @Nullable LocalDate day, UUID reviewerId, IskurWeekDecisionRequest request,
 			@Nullable String reason, Instant now) {
-		events.save(next(week, IskurWeekEventKind.of(request.decision()), reviewerId, reason, now)
+		events.save(next(week, day, IskurWeekEventKind.of(request.decision()), reviewerId, reason, now)
 				.withChecks(request.timeMatchesWork(), request.effortDocumented(), request.outputsSufficient()));
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
-	public void objected(IskurWorkWeek week, String objection, Instant now) {
-		events.save(next(week, IskurWeekEventKind.OBJECTION, week.getUserId(), objection, now));
+	public void objected(IskurWorkWeek week, @Nullable LocalDate day, String objection, Instant now) {
+		events.save(next(week, day, IskurWeekEventKind.OBJECTION, week.getUserId(), objection, now));
 	}
 
 	/**
 	 * The week's next step. Every caller has just saved the week under its version check, so two changes to one
 	 * week cannot both get here; the unique (week, step) key is the backstop.
 	 */
-	private IskurWeekEvent next(IskurWorkWeek week, IskurWeekEventKind kind, UUID actorId, @Nullable String note,
-			Instant now) {
-		return new IskurWeekEvent(week.getId(), events.countByWeekId(week.getId()), kind, actorId, note, now);
+	private IskurWeekEvent next(IskurWorkWeek week, @Nullable LocalDate day, IskurWeekEventKind kind, UUID actorId,
+			@Nullable String note, Instant now) {
+		return new IskurWeekEvent(week.getId(), events.countByWeekId(week.getId()), day, kind, actorId, note, now);
 	}
 
 	/** Oldest first; empty for a week never sent. */
@@ -79,7 +83,8 @@ public class IskurWeekHistoryService {
 		return rows.stream().map(row -> {
 			UUID actorId = row.getActorId();
 			AppUser actor = actorId == null ? null : people.get(actorId);
-			return new IskurWeekResponse.HistoryEvent(row.getStep(), row.getKind(), row.getCreatedAt(),
+			return new IskurWeekResponse.HistoryEvent(row.getStep(), row.getWorkDate(), row.getKind(),
+					row.getCreatedAt(),
 					actor == null ? null : new IskurWeekResponse.Person(actor.getId(), actor.getFullName()),
 					row.getNote(), row.getCheckTimeMatchesWork(), row.getCheckEffortDocumented(),
 					row.getCheckOutputsSufficient());

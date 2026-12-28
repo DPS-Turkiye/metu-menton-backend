@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurTaskStatus;
 import com.dps.teknokent.domain.IskurWeekStatus;
 
@@ -15,6 +16,9 @@ import com.dps.teknokent.domain.IskurWeekStatus;
  * numbers only, per day, with the titles of the support activities from the coordinators' pool. The shape has no
  * field that could carry a mentee, a meeting note or a report body ("Mentee adı, görüşme notu, rapor içeriği:
  * Görmez").
+ * <p>
+ * Until the week itself is sent only its sent days are here. {@code days} is empty in a "weekly" program; in a "daily"
+ * one the decision is on each day and {@code totals} are the approved ones.
  */
 public record IskurLeaderWeekResponse(
 		UUID weekId,
@@ -30,7 +34,9 @@ public record IskurLeaderWeekResponse(
 		IskurWeekResponse.@Nullable Objection objection,
 		boolean canDecide,
 		List<IskurLeaderQueueResponse.Row> queue,
-		List<IskurWeekResponse.HistoryEvent> history) {
+		List<IskurWeekResponse.HistoryEvent> history,
+		IskurReportFrequency frequency,
+		List<WorkDay> days) {
 
 	public record Person(UUID userId, String fullName, @Nullable Integer weeklyDays) {
 	}
@@ -46,5 +52,13 @@ public record IskurLeaderWeekResponse(
 	/** One day of mentoring: counts and minutes, and the pool titles of its support activities. */
 	public record Day(LocalDate date, int meetingCount, int reportsSubmitted, int reportsDue, int minutes,
 			List<String> supportActivityTitles) {
+	}
+
+	/**
+	 * A day with logged work. One not sent yet has no status and shows no time: {@code missed} once the day is over.
+	 */
+	public record WorkDay(LocalDate date, @Nullable IskurWeekStatus status, boolean missed, boolean canDecide,
+			@Nullable Instant submittedAt, IskurWeekResponse.Totals totals,
+			IskurWeekResponse.@Nullable Decision decision, IskurWeekResponse.@Nullable Objection objection) {
 	}
 }

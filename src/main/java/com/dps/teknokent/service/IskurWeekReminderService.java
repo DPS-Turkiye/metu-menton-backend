@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
@@ -34,7 +35,10 @@ import lombok.extern.slf4j.Slf4j;
 /**
  * The weekly-log reminders (18 Dec): a "send your week" note to the interns who have not sent it (on Friday about
  * this week, on Monday again about last week), and one nudge to the reviewer of a week that has waited
- * the configured number of days ({@link IskurWeekReminderSettings}). Each is a bell (and push) plus an e-mail. Nothing
+ * the configured number of days ({@link IskurWeekReminderSettings}). In a "daily" program the same two reminders name
+ * the
+ * days with logged work that were not sent (Arya, 28 Dec), and the nudge is about the longest waiting day. Each is a
+ * bell (and push) plus an e-mail. Nothing
  * new is stored: the notifications already sent are the record, so a second run on the same day, or a second instance,
  * tells no one twice. Each program runs in its own short transaction, so one program's failure does not stop the
  * others; only approved accounts are told.
@@ -68,14 +72,14 @@ public class IskurWeekReminderService {
 		return remindToSend(calendar.weekStartOf(calendar.today()).minusDays(7));
 	}
 
-	/** Every day: one nudge per sent week that has waited too long, to whoever reviews it now. */
+	/** Every day: one nudge per week with something that has waited too long, to whoever reviews it now. */
 	public int nudgeReviewers() {
 		Instant now = calendar.now();
 		int nudged = eachRunningProgram("reviewer nudge", program -> {
 			IskurWeekTrackingService.Snapshot snapshot = tracking.snapshot(program.getId());
 			int sent = 0;
-			for (IskurWorkWeek week : tracking.waitingLong(snapshot, now)) {
-				sent += nudge(program, snapshot, week, now);
+			for (IskurWeekTrackingService.Waiting waiting : tracking.waitingLong(snapshot, now)) {
+				sent += nudge(program, snapshot, waiting, now);
 			}
 			return sent;
 		});
@@ -95,13 +99,14 @@ public class IskurWeekReminderService {
 				return 0;
 			}
 			IskurWeekTrackingService.Snapshot snapshot = tracking.snapshot(program.getId());
+			if (snapshot.timeline().on(monday) == IskurReportFrequency.DAILY) {
+				return remindOfDays(program, snapshot, monday, since);
+			}
 			Map<UUID, AppUser> people = snapshot.people();
 			int sent = 0;
 			for (IskurPlacement placement : tracking.notSent(snapshot, monday)) {
 				AppUser intern = people.get(placement.getUserId());
-				if (intern == null || intern.getStatus() != UserAccountStatus.APPROVED
-						|| notificationRepository.existsByRecipientIdAndHrefAndCreatedAtAfter(intern.getId(), href,
-								since)) {
+				if (intern == null || !remindable(intern, href, since)) {
 					continue;
 				}
 				notifications.create(intern, NotificationCategory.GENERAL,
@@ -118,11 +123,41 @@ public class IskurWeekReminderService {
 		return reminded;
 	}
 
-	private int nudge(Program program, IskurWeekTrackingService.Snapshot snapshot, IskurWorkWeek week, Instant now) {
+	private boolean remindable(AppUser intern, String href, Instant since) {
+		return intern.getStatus() == UserAccountStatus.APPROVED && !notificationRepository
+				.existsByRecipientIdAndHrefAndCreatedAtAfter(intern.getId(), href, since);
+	}
+
+	private int remindOfDays(Program program, IskurWeekTrackingService.Snapshot snapshot, LocalDate monday,
+			Instant since) {
+		String href = "/student/work-log?view=daily&week=" + monday;
+		int sent = 0;
+		for (IskurPlacement placement : snapshot.placed()) {
+			AppUser intern = snapshot.people().get(placement.getUserId());
+			if (intern == null || !tracking.expected(placement, monday) || !remindable(intern, href, since)) {
+				continue;
+			}
+			List<LocalDate> missed = workWeeks.missedDays(intern, program.getId(), monday);
+			if (missed.isEmpty()) {
+				continue;
+			}
+			String days = IskurWorkWeekService.dayList(missed);
+			notifications.create(intern, NotificationCategory.GENERAL,
+					Texts.get(intern, "notification.iskurDayReminder.title"),
+					Texts.get(intern, "notification.iskurDayReminder.body", days), href);
+			mail(intern, "mail.iskurDayReminder", href, days);
+			sent++;
+		}
+		return sent;
+	}
+
+	private int nudge(Program program, IskurWeekTrackingService.Snapshot snapshot,
+			IskurWeekTrackingService.Waiting waiting, Instant now) {
+		IskurWorkWeek week = waiting.week();
 		IskurPlacement placement = snapshot.placementOf(week.getUserId());
 		AppUser intern = snapshot.people().get(week.getUserId());
-		Instant submittedAt = week.getSubmittedAt();
-		if (placement == null || intern == null || submittedAt == null) {
+		Instant submittedAt = waiting.since();
+		if (placement == null || intern == null) {
 			return 0;
 		}
 		Set<UUID> reviewers = snapshot.reviewersOf(placement);
@@ -133,6 +168,8 @@ public class IskurWeekReminderService {
 		}
 		String link = href + NUDGE_MARK;
 		String days = Integer.toString(IskurWeekTrackingService.waitedDays(submittedAt, now));
+		String key = snapshot.timeline().on(week.getWeekStart()) == IskurReportFrequency.DAILY ? "iskurDayWaiting"
+				: "iskurWeekWaiting";
 		int sent = 0;
 		for (AppUser reviewer : users.findAllById(reviewers)) {
 			// Once per sending: a resend moves submittedAt, so the next wait gets its own nudge.
@@ -142,10 +179,10 @@ public class IskurWeekReminderService {
 				continue;
 			}
 			notifications.create(reviewer, NotificationCategory.GENERAL,
-					Texts.get(reviewer, "notification.iskurWeekWaiting.title"),
-					Texts.get(reviewer, "notification.iskurWeekWaiting.body", intern.getFullName(), days), link);
+					Texts.get(reviewer, "notification." + key + ".title"),
+					Texts.get(reviewer, "notification." + key + ".body", intern.getFullName(), days), link);
 			// The mail leaves the intern's name out: a display name is free text, and the link says the rest.
-			mail(reviewer, "mail.iskurWeekWaiting", link, days);
+			mail(reviewer, "mail." + key, link, days);
 			sent++;
 		}
 		return sent;

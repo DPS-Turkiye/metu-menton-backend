@@ -12,8 +12,14 @@ import com.dps.teknokent.domain.IskurWeekStatus;
 /** "Haftalık kayıtlar" / "Sıradaki kayıtlar" (4.1): the people whose week the leader reviews, for one week. */
 public record IskurLeaderQueueResponse(LocalDate weekStart, List<Row> people) {
 
-	/** {@code weekId} and {@code status} are null for someone who has saved nothing this week. */
+	/**
+	 * {@code weekId} and {@code status} are null for someone who has saved nothing this week. In a "daily" program the
+	 * status and the minutes come from the days: the most pressing state, and the approved time. {@code days} is null
+	 * in
+	 * a "weekly" program.
+	 */
 	public record Row(UUID userId, String fullName, @Nullable UUID weekId, @Nullable IskurWeekStatus status,
-			@Nullable Instant submittedAt, int teamMinutes, int mentoringMinutes) {
+			@Nullable Instant submittedAt, int teamMinutes, int mentoringMinutes,
+			@Nullable IskurDayCounts days) {
 	}
 }

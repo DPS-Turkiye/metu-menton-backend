@@ -54,6 +54,7 @@ import com.dps.teknokent.repository.IskurChannelRepository;
 import com.dps.teknokent.repository.IskurMessageRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
+import com.dps.teknokent.repository.IskurWorkDayRepository;
 import com.dps.teknokent.repository.IskurWorkEntryRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
 import com.dps.teknokent.repository.MeetingRepository;
@@ -99,6 +100,7 @@ public class CoordinatorWarningService {
 	private final PeerWeeklyReportRepository weeklyReports;
 	private final PeerMeetingReportRepository meetingReports;
 	private final IskurWorkWeekRepository weeks;
+	private final IskurWorkDayRepository workDays;
 	private final IskurWorkEntryRepository entries;
 	private final IskurMessageRepository messages;
 	private final IskurChannelRepository channels;
@@ -423,6 +425,7 @@ public class CoordinatorWarningService {
 				weeklyReports.lastReportOf(ids),
 				meetingReports.lastReportOf(ids),
 				weeks.lastWeekActivityOf(ids),
+				workDays.lastDaySentOf(ids),
 				entries.lastEntryOf(ids),
 				messages.lastMessageOf(ids),
 				coordinatorMessages.lastMessageOf(ids));

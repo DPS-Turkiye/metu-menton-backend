@@ -46,6 +46,8 @@ public record IskurWeekTrackingResponse(
 	/**
 	 * One week of one intern. {@code weekId} is set once the week was sent, so it can be opened read-only;
 	 * {@code waitingDays} counts whole days since it was sent while it waits; {@code decidedBy} is who decided it.
+	 * In a "daily" program all of it comes from the days: the most pressing state, the longest wait, the latest
+	 * decision. {@code days} is null in a "weekly" program.
 	 */
 	public record Week(
 			IskurWeekTrackingState state,
@@ -54,7 +56,8 @@ public record IskurWeekTrackingResponse(
 			int waitingDays,
 			@Nullable Person decidedBy,
 			@Nullable Instant decidedAt,
-			boolean objected) {
+			boolean objected,
+			@Nullable IskurDayCounts days) {
 	}
 
 	public record OlderWeek(UUID weekId, UUID userId, String fullName, LocalDate weekStart, Instant submittedAt,

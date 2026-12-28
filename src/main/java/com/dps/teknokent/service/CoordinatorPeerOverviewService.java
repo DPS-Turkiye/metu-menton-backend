@@ -40,6 +40,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamChangeRequestRepository;
+import com.dps.teknokent.repository.IskurWorkDayRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
@@ -86,6 +87,7 @@ public class CoordinatorPeerOverviewService {
 	private final IskurTaskRepository taskRepository;
 	private final IskurTeamChangeRequestRepository teamChangeRepository;
 	private final IskurWorkWeekRepository workWeekRepository;
+	private final IskurWorkDayRepository workDayRepository;
 	private final AppUserRepository userRepository;
 	private final PeerReportStatuses statuses;
 	private final PeerReportCalendar calendar;
@@ -173,11 +175,12 @@ public class CoordinatorPeerOverviewService {
 				: (int) taskRepository.countByProgramIdInAndStatusAndDueDateBefore(iskurIds, IskurTaskStatus.OPEN,
 						calendar.dateOf(now)));
 		int flagged = flaggedReports(peerIds);
+		Instant objectedSince = now.minus(OBJECTION_DAYS, ChronoUnit.DAYS);
 		int needsCoordinator = flagged + (iskurIds.isEmpty()
 				? 0
 				: (int) (teamChangeRepository.countByProgramIdInAndStatus(iskurIds, IskurTeamChangeStatus.PENDING)
-						+ workWeekRepository.countByProgramIdInAndObjectedAtAfter(iskurIds,
-								now.minus(OBJECTION_DAYS, ChronoUnit.DAYS))));
+						+ workWeekRepository.countByProgramIdInAndObjectedAtAfter(iskurIds, objectedSince)
+						+ workDayRepository.countObjectedAfter(iskurIds, objectedSince)));
 		Instant slowBefore = now.minus(SLOW_REPLY_DAYS, ChronoUnit.DAYS);
 		List<MentorshipRequest> waiting = requests.stream()
 				.filter(request -> request.getStatus() == MentorshipRequestStatus.PENDING
