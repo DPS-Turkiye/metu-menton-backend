@@ -221,6 +221,18 @@ class ManagementSummaryIntegrationTest {
 	}
 
 	@Test
+	void enrolledStudentsAreUnknownOnceTheNextSemesterIsLaunched() throws Exception {
+		// The fall ended on 15 January and its students are in the spring already, in the month it ended in.
+		doReturn(Instant.parse("2027-01-20T09:00:00Z")).when(calendar).now();
+		held(match(ayse, mentor, fall, TOPIC, "2027-01-04T09:00:00Z"), "2027-01-05T09:00:00Z", 60);
+
+		summary(coordinator, fall, "2027-01-01", "2027-01-31")
+				.andExpect(jsonPath("$.period.running").value(true))
+				.andExpect(jsonPath("$.period.peer.people.activeStudents").value(2))
+				.andExpect(jsonPath("$.period.peer.people.enrolledStudents").value(nullValue()));
+	}
+
+	@Test
 	void attendanceCountsTheProgramWeeksThatBeganInThePeriodAndAreOver() throws Exception {
 		for (AppUser student : List.of(mentor, ayse, mert)) {
 			personalTeam(student);
@@ -284,6 +296,30 @@ class ManagementSummaryIntegrationTest {
 				.andExpect(jsonPath("$.previous.iskur.hours.countedTo").value("2027-02-14"))
 				.andExpect(jsonPath("$.previous.iskur.hours.targetMinutes").value(660))
 				.andExpect(jsonPath("$.previous.iskur.logs.expected").value(2));
+	}
+
+	@Test
+	void weeklyNumbersOfARunningMonthAreComparedWithAsManyFinishedWeeks() throws Exception {
+		// 1 February is a Monday and 1 January a Friday: the first 17 days hold two finished weeks and only one.
+		doReturn(Instant.parse("2027-02-17T09:00:00Z")).when(calendar).now();
+		spring.setStartDate(LocalDate.of(2027, 1, 4));
+		place(ayse, media, (short) 2, "2027-01-04T09:00:00Z");
+		for (String monday : List.of("2027-01-04", "2027-01-11", "2027-02-01", "2027-02-08")) {
+			log(ayse, monday, IskurWeekStatus.APPROVED, 600);
+		}
+		for (AppUser student : List.of(mentor, ayse, mert)) {
+			personalTeam(student);
+		}
+
+		ResultActions february = summary(coordinator, spring, "2027-02-01", "2027-02-28")
+				.andExpect(jsonPath("$.previous.to").value("2027-01-17"));
+		for (String side : List.of("period", "previous")) {
+			february.andExpect(jsonPath("$.%s.iskur.hours.minutes", side).value(1200))
+					.andExpect(jsonPath("$.%s.iskur.hours.targetMinutes", side).value(1320))
+					.andExpect(jsonPath("$.%s.iskur.logs.expected", side).value(2))
+					.andExpect(jsonPath("$.%s.iskur.logs.approved", side).value(2))
+					.andExpect(jsonPath("$.%s.peer.attendance.expected", side).value(6));
+		}
 	}
 
 	@Test
