@@ -29,7 +29,7 @@ public final class ManagementDetailExport {
 	public static byte[] write(ManagementDetailResponse detail, AppLanguage language) {
 		List<TableExport.Sheet> sheets = new ArrayList<>();
 		sheets.add(new TableExport.Sheet(text(language, "mentorships"), null,
-				headers(language, "mentor", "topic", "sessions", "hours"),
+				headers(language, "mentor", "topic", "sessions", "minutes", "hours"),
 				detail.mentorships().stream().map(row -> line(row, language)).toList()));
 		if (detail.tasks() != null) {
 			sheets.add(new TableExport.Sheet(text(language, "tasks"),
@@ -48,12 +48,14 @@ public final class ManagementDetailExport {
 		return headers;
 	}
 
+	/** Hours are rounded row by row; the minutes are there because they add up to the summary's total exactly. */
 	private static List<Object> line(MentorTopic row, AppLanguage language) {
 		PeerTopicCategory category = row.category();
 		String topic = category == null
 				? Texts.get(language, "managementSummary.noTopic")
 				: Texts.get(language, "peerTopic." + category.name());
-		return List.of(orEmpty(row.mentor()), topic, row.sessions(), ManagementSummaryLines.hours(row.minutes()));
+		return List.of(orEmpty(row.mentor()), topic, row.sessions(), row.minutes(),
+				ManagementSummaryLines.hours(row.minutes()));
 	}
 
 	private static List<Object> line(Task row, AppLanguage language) {

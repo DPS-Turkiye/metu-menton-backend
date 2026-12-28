@@ -34,7 +34,7 @@ class ManagementDetailExportTest {
 		String file = text(new ManagementDetailResponse(FROM, TO, List.of(new MentorTopic(null, null, 2, 50)), null),
 				AppLanguage.EN);
 
-		assertThat(file).contains("<t></t>", "<t>No topic</t>", "<v>2</v>", "<v>0.83</v>")
+		assertThat(file).contains("<t></t>", "<t>No topic</t>", "<v>2</v>", "<v>50</v>", "<v>0.83</v>")
 				.contains("name=\"Mentoring\"")
 				.doesNotContain("name=\"Tasks\"");
 	}
@@ -52,6 +52,16 @@ class ManagementDetailExportTest {
 		assertThat(some).contains("name=\"Mentoring\" sheetId=\"1\"", "name=\"Tasks\" sheetId=\"2\"", "Afiş &lt;1&gt;")
 				.contains("<sheetData><row><c t=\"inlineStr\"><is><t>This sheet has only the teams you oversee");
 		assertThat(all).doesNotContain("only the teams you oversee");
+	}
+
+	@Test
+	void aTitleWithCharactersXmlForbidsDoesNotBreakTheFile() throws IOException {
+		String title = "Afiş" + (char) 0x01 + (char) 0xFFFE + (char) 0xFFFF + " 😀";
+		Task task = new Task("Ayşe Yıldız", "Medya", title, IskurTaskKind.EVENT, FROM, IskurTaskState.OPEN, null,
+				null);
+
+		assertThat(text(new ManagementDetailResponse(FROM, TO, List.of(), new Tasks(true, List.of(task))),
+				AppLanguage.EN)).contains("<t>Afiş 😀</t>");
 	}
 
 	@ParameterizedTest

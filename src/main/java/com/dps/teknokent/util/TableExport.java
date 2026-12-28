@@ -136,13 +136,18 @@ public final class TableExport {
 			case '>' -> out.append("&gt;");
 			case '"' -> out.append("&quot;");
 			default -> {
-				if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r') {
+				if (allowedInXml(c)) {
 					out.append(c);
 				}
 			}
 			}
 		}
 		return out.toString();
+	}
+
+	/** Excel does not open a file with a character XML forbids, and people type these texts. */
+	private static boolean allowedInXml(char c) {
+		return (c >= 0x20 && c < 0xFFFE) || c == '\t' || c == '\n' || c == '\r';
 	}
 
 	private static void entry(ZipOutputStream zip, String name, String content) throws IOException {

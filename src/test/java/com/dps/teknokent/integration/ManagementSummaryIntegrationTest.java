@@ -445,9 +445,9 @@ class ManagementSummaryIntegrationTest {
 
 		assertThat(sheets).hasSize(2);
 		assertThat(sheets.getFirst()).containsExactly(
-				List.of("Mentor", "Konu", "Yapılan görüşme", "Saat"),
-				List.of("Deniz Ak", "Kariyer ve Staj", "2", "1.75"),
-				List.of("Deniz Ak", "Üniversite ve Kampüs Yaşamı", "1", "0.5"));
+				List.of("Mentor", "Konu", "Yapılan görüşme", "Dakika", "Saat"),
+				List.of("Deniz Ak", "Kariyer ve Staj", "2", "105", "1.75"),
+				List.of("Deniz Ak", "Üniversite ve Kampüs Yaşamı", "1", "30", "0.5"));
 		// 22:30 UTC is the next day in Istanbul.
 		assertThat(sheets.getLast()).containsExactly(
 				List.of("Öğrenci", "Ekip", "Görev", "Tür", "Son tarih", "Durum", "Tamamlanma tarihi", "Saat"),
