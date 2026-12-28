@@ -130,7 +130,8 @@ public class IskurWeekReminderService {
 
 	private int remindOfDays(Program program, IskurWeekTrackingService.Snapshot snapshot, LocalDate monday,
 			Instant since) {
-		String href = "/student/work-log?view=daily&week=" + monday;
+		// Marked, so a decision on a day (the same link) does not pass for today's reminder.
+		String href = "/student/work-log?view=daily&week=" + monday + "&from=reminder";
 		int sent = 0;
 		for (IskurPlacement placement : snapshot.placed()) {
 			AppUser intern = snapshot.people().get(placement.getUserId());
@@ -166,10 +167,10 @@ public class IskurWeekReminderService {
 			reviewers = workWeeks.fallbackReviewers(placement);
 			href = "/coordinator/programs/" + program.getId() + "/iskur/weeks/" + week.getId();
 		}
-		String link = href + NUDGE_MARK;
+		// Per day in a "daily" program: once the longest waiting day is decided, the next one gets its own nudge.
+		String link = href + NUDGE_MARK + (waiting.day() == null ? "" : "&day=" + waiting.day());
 		String days = Integer.toString(IskurWeekTrackingService.waitedDays(submittedAt, now));
-		String key = snapshot.timeline().on(week.getWeekStart()) == IskurReportFrequency.DAILY ? "iskurDayWaiting"
-				: "iskurWeekWaiting";
+		String key = waiting.day() == null ? "iskurWeekWaiting" : "iskurDayWaiting";
 		int sent = 0;
 		for (AppUser reviewer : users.findAllById(reviewers)) {
 			// Once per sending: a resend moves submittedAt, so the next wait gets its own nudge.

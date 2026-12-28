@@ -59,9 +59,12 @@ record IskurDayLog(LocalDate date, @Nullable IskurWorkDay sent, IskurWeekRespons
 		return sent == null && minutes() > 0 && date.isBefore(today);
 	}
 
-	/** Not sent yet, or sent back; a day to come cannot be sent. */
+	/**
+	 * Not sent yet and with logged work, or sent back. A day sent back can go again even when its work moved to another
+	 * day: otherwise it would wait for a revision for good.
+	 */
 	boolean sendable(LocalDate today) {
-		return minutes() > 0 && !date.isAfter(today) && (sent == null || sent.getStatus().editable());
+		return !date.isAfter(today) && (sent == null ? minutes() > 0 : sent.getStatus().editable());
 	}
 
 	static IskurWeekResponse.Totals sum(Collection<IskurDayLog> days) {

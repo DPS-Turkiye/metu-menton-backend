@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -205,7 +206,7 @@ public class IskurWeekTrackingService {
 		IskurReportTimeline timeline = IskurReportTimeline.of(frequencies, programId);
 		List<Waiting> waiting = new ArrayList<>();
 		weeks.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED)
-				.forEach(week -> waiting.add(new Waiting(week, Objects.requireNonNull(week.getSubmittedAt()))));
+				.forEach(week -> waiting.add(new Waiting(week, null, Objects.requireNonNull(week.getSubmittedAt()))));
 		waiting.addAll(waitingDays(programId, timeline));
 		waiting.removeIf(found -> !placedIds.contains(found.week().getUserId()));
 		Map<UUID, List<IskurWorkDay>> sentDays = new HashMap<>();
@@ -238,14 +239,19 @@ public class IskurWeekTrackingService {
 
 	/** The weeks of "daily" programs with a day waiting for a decision, each since its longest waiting day. */
 	private List<Waiting> waitingDays(UUID programId, IskurReportTimeline timeline) {
-		Map<UUID, Instant> since = workDays.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED).stream()
-				.collect(Collectors.toMap(IskurWorkDay::getWeekId, IskurWorkDay::getSubmittedAt,
-						(first, second) -> first.isBefore(second) ? first : second));
-		return since.isEmpty() ? List.of()
-				: weeks.findAllById(since.keySet()).stream()
+		Map<UUID, IskurWorkDay> longest = workDays.findByProgramIdAndStatus(programId, IskurWeekStatus.SUBMITTED)
+				.stream()
+				.collect(Collectors.toMap(IskurWorkDay::getWeekId, Function.identity(),
+						BinaryOperator.minBy(Comparator.comparing(IskurWorkDay::getSubmittedAt)
+								.thenComparing(IskurWorkDay::getWorkDate))));
+		return longest.isEmpty() ? List.of()
+				: weeks.findAllById(longest.keySet()).stream()
 						// In "both" a sent day waits for nobody.
 						.filter(week -> timeline.on(week.getWeekStart()) == IskurReportFrequency.DAILY)
-						.map(week -> new Waiting(week, Objects.requireNonNull(since.get(week.getId()))))
+						.map(week -> {
+							IskurWorkDay day = Objects.requireNonNull(longest.get(week.getId()));
+							return new Waiting(week, day.getWorkDate(), day.getSubmittedAt());
+						})
 						.toList();
 	}
 
@@ -359,8 +365,8 @@ public class IskurWeekTrackingService {
 		return userId + "/" + monday;
 	}
 
-	/** A week with something its reviewer has not decided on, and since when. */
-	record Waiting(IskurWorkWeek week, Instant since) {
+	/** A week with something its reviewer has not decided on, and since when; {@code day} in a "daily" program. */
+	record Waiting(IskurWorkWeek week, @Nullable LocalDate day, Instant since) {
 	}
 
 	/** One program's placements, teams and weeks, read once. {@code sentDays} and {@code missed} go by week id. */

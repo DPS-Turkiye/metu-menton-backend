@@ -66,7 +66,7 @@ public class IskurWorkDayService {
 				.filter(found -> found.date().equals(date))
 				.findFirst()
 				.orElse(null);
-		if (day == null || day.minutes() == 0) {
+		if (day == null) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurDayEmpty"));
 		}
 		if (!day.sendable(calendar.today())) {

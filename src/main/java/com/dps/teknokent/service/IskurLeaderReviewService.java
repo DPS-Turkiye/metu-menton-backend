@@ -328,6 +328,7 @@ public class IskurLeaderReviewService {
 				workWeeks.decision(week), IskurWorkWeekService.objection(week),
 				reviewer && week.getStatus() == IskurWeekStatus.SUBMITTED, queue, history.of(week),
 				frequency, dayLogs.stream()
+						.filter(day -> shown.test(day.date()) || day.missed(today))
 						.map(day -> workDay(day, shown.test(day.date()), reviewer && daily, today))
 						.toList());
 	}

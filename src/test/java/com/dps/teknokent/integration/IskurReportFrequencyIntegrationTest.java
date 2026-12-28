@@ -231,7 +231,7 @@ class IskurReportFrequencyIntegrationTest {
 		assertThat(notificationsOf(zeynep)).hasSize(2);
 
 		UUID weekId = weekOf(mert).getId();
-		// Only the sent days open: Monday shows as missed, without its time or its line.
+		// Only the sent days open: Monday shows as missed, without its time or its line, and today's draft not at all.
 		leaderWeek(zeynep, weekId).andExpect(status().isOk())
 				.andExpect(jsonPath("$.frequency").value("DAILY"))
 				.andExpect(jsonPath("$.canDecide").value(false))
@@ -239,7 +239,7 @@ class IskurReportFrequencyIntegrationTest {
 				.andExpect(jsonPath("$.days[0].missed").value(true))
 				.andExpect(jsonPath("$.days[0].status").doesNotExist())
 				.andExpect(jsonPath("$.days[0].totals.teamMinutes").value(0))
-				.andExpect(jsonPath("$.days[*].canDecide").value(Matchers.contains(false, true, true, false)))
+				.andExpect(jsonPath("$.days[*].canDecide").value(Matchers.contains(false, true, true)))
 				.andExpect(jsonPath("$.queue[0].status").value("SUBMITTED"))
 				.andExpect(jsonPath("$.queue[0].days.waiting").value(2))
 				.andExpect(jsonPath("$.queue[0].days.missed").value(1))
@@ -425,10 +425,41 @@ class IskurReportFrequencyIntegrationTest {
 				.satisfies(notification -> assertThat(notification.getBody()).contains("16.11, 18.11"));
 
 		assertThat(reminders.nudgeReviewers()).isZero();
-		at(Instant.parse("2026-11-22T13:00:00Z"));
+		at(Instant.parse("2026-11-20T12:00:00Z"));
+		submitDay(mert, MONDAY, "2026-11-16");
+		notificationRepository.deleteAll();
+		at(Instant.parse("2026-11-23T13:00:00Z"));
 		assertThat(reminders.nudgeReviewers()).isEqualTo(1);
+		assertThat(reminders.nudgeReviewers()).isZero();
 		assertThat(notificationsOf(zeynep)).singleElement()
-				.satisfies(notification -> assertThat(notification.getBody()).contains("Mert Demir", "3"));
+				.satisfies(notification -> assertThat(notification.getBody()).contains("Mert Demir", "4"));
+		// Tuesday, the longest wait, is decided: Monday, sent before that nudge, gets its own.
+		decideDays(zeynep, weekOf(mert).getId(), "APPROVE", null, TUESDAY);
+		assertThat(reminders.nudgeReviewers()).isEqualTo(1);
+	}
+
+	@Test
+	void aDecisionDoesNotSilenceTheReminderAboutAnotherDay() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		save(mert, MONDAY, line(TUESDAY, "Afiş", 120), line(WEDNESDAY, "Video", 60));
+		submitDay(mert, MONDAY, TUESDAY);
+		decideDays(zeynep, weekOf(mert).getId(), "APPROVE", null, TUESDAY).andExpect(status().isOk());
+		assertThat(reminders.remindThisWeek()).isEqualTo(1);
+	}
+
+	@Test
+	void aDaySentBackWhoseWorkMovedElsewhereCanStillBeClosed() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		save(mert, MONDAY, line(TUESDAY, "Afiş", 120));
+		submitDay(mert, MONDAY, TUESDAY);
+		UUID weekId = weekOf(mert).getId();
+		decideDays(zeynep, weekId, "REVISION", "Çarşamba yapıldı", TUESDAY);
+		save(mert, MONDAY, line(WEDNESDAY, "Afiş", 120)).andExpect(jsonPath("$.days[0].canSubmit").value(true));
+		submitDay(mert, MONDAY, TUESDAY).andExpect(status().isOk());
+		submitDay(mert, MONDAY, WEDNESDAY).andExpect(status().isOk());
+		decideDays(zeynep, weekId, "APPROVE", null, TUESDAY, WEDNESDAY).andExpect(status().isOk())
+				.andExpect(jsonPath("$.queue[0].status").value("APPROVED"))
+				.andExpect(jsonPath("$.totals.teamMinutes").value(120));
 	}
 
 	@Test
