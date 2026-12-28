@@ -143,6 +143,8 @@ class MentorshipRequestServiceTest {
 
 	@Mock
 	private PeerBusyTimes peerBusyTimes;
+	@Mock
+	private IskurDayLock iskurDayLock;
 
 	@InjectMocks
 	private MentorshipRequestService mentorshipRequestService;

@@ -6,16 +6,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import org.hamcrest.Matchers;
@@ -31,25 +34,38 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.IdentityKind;
+import com.dps.teknokent.domain.InstitutionDataSource;
 import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurTeamRole;
+import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MeetingStatus;
+import com.dps.teknokent.domain.MentorshipRequestFormat;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PeerActivityType;
+import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
+import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.IskurInternEmail;
 import com.dps.teknokent.entity.IskurPlacement;
 import com.dps.teknokent.entity.IskurReportFrequencyChange;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
 import com.dps.teknokent.entity.IskurWorkWeek;
+import com.dps.teknokent.entity.Meeting;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Notification;
+import com.dps.teknokent.entity.Organization;
 import com.dps.teknokent.entity.PeerActivity;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.repository.AppUserRepository;
+import com.dps.teknokent.repository.InstitutionPersonRepository;
 import com.dps.teknokent.repository.IskurInternEmailRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
 import com.dps.teknokent.repository.IskurReportFrequencyRepository;
@@ -57,7 +73,10 @@ import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
 import com.dps.teknokent.repository.IskurWorkDayRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
+import com.dps.teknokent.repository.MeetingRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.NotificationRepository;
+import com.dps.teknokent.repository.OrganizationRepository;
 import com.dps.teknokent.repository.PeerActivityRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
@@ -106,6 +125,14 @@ class IskurReportFrequencyIntegrationTest {
 	private IskurWorkDayRepository dayRepository;
 	@Autowired
 	private PeerActivityRepository activityRepository;
+	@Autowired
+	private OrganizationRepository organizationRepository;
+	@Autowired
+	private MentorshipRequestRepository mentorshipRequestRepository;
+	@Autowired
+	private MeetingRepository meetingRepository;
+	@Autowired
+	private InstitutionPersonRepository institutionPersonRepository;
 	@Autowired
 	private NotificationRepository notificationRepository;
 	@Autowired
@@ -318,6 +345,112 @@ class IskurReportFrequencyIntegrationTest {
 		decideDays(zeynep, weekOf(mert).getId(), "APPROVE", null, TUESDAY).andExpect(status().isOk())
 				.andExpect(jsonPath("$.totals.mentoringMinutes").value(25))
 				.andExpect(jsonPath("$.mentoring.days.length()").value(1));
+	}
+
+	@Test
+	void inDailyASentDaysMentoringTimeIsFixedUntilTheDayIsSentBack() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		becomePeerMentor(mert);
+		Meeting session = session(mert, Instant.parse("2026-11-17T09:00:00Z"));
+		mentoring(mert, LocalDate.parse(TUESDAY), 25);
+		mentoring(mert, LocalDate.parse(WEDNESDAY), 10);
+		UUID tuesdays = activityOn(TUESDAY);
+		UUID wednesdays = activityOn(WEDNESDAY);
+		submitDay(mert, MONDAY, TUESDAY).andExpect(status().isOk())
+				.andExpect(jsonPath("$.days[0].totals.mentoringMinutes").value(55));
+		UUID weekId = weekOf(mert).getId();
+
+		// Waiting for the leader, then approved: closed either way, and no other day's activity can move in or out.
+		for (String decision : new String[] { null, "APPROVE" }) {
+			if (decision != null) {
+				decideDays(zeynep, weekId, decision, null, TUESDAY).andExpect(status().isOk());
+			}
+			addActivity(mert, TUESDAY, 40).andExpect(status().isConflict())
+					.andExpect(jsonPath("$.message").value(Matchers.containsString("İŞKUR")));
+			changeActivity(mert, tuesdays, TUESDAY, 40).andExpect(status().isConflict());
+			changeActivity(mert, tuesdays, WEDNESDAY, 25).andExpect(status().isConflict());
+			changeActivity(mert, wednesdays, TUESDAY, 10).andExpect(status().isConflict());
+			removeActivity(mert, tuesdays).andExpect(status().isConflict());
+			saveReport(mert, session, 90).andExpect(status().isConflict());
+			send(mert, post("/api/meetings/{id}/no-show", session.getId()), null).andExpect(status().isConflict());
+			logSession(mert, session, "2026-11-17T09:00:00Z", 90).andExpect(status().isConflict());
+			logSession(mert, session, "2026-11-18T09:00:00Z", 30).andExpect(status().isConflict());
+			send(mert, delete("/api/meetings/{id}", session.getId()), null).andExpect(status().isConflict());
+			createSession(mert, session, "2026-11-17T13:00:00Z").andExpect(status().isConflict());
+		}
+		session.setStatus(MeetingStatus.SCHEDULED);
+		meetingRepository.saveAndFlush(session);
+		send(mert, post("/api/meetings/{id}/reschedule-proposals", session.getId()),
+				"{\"scheduledAt\":\"%s\"}".formatted(Instant.now().plus(Duration.ofDays(7))))
+				.andExpect(status().isConflict());
+
+		// What does not change the day's time still goes: the session's report, the daily report, another day.
+		saveReport(mert, session, 30).andExpect(status().isOk());
+		send(mert, put("/api/peer-mentoring/reports/days/{date}", TUESDAY), "{\"didToday\":\"Görüşme\"}")
+				.andExpect(status().isOk());
+		changeActivity(mert, wednesdays, WEDNESDAY, 15).andExpect(status().isOk());
+	}
+
+	@Test
+	void inDailyNoSessionComesIntoASentDayAndAnAdminCanStillDeleteOne() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		becomePeerMentor(mert);
+		Meeting missed = session(mert, Instant.parse("2026-11-17T09:00:00Z"));
+		missed.setNoShowAt(NOW);
+		meetingRepository.saveAndFlush(missed);
+		Meeting held = session(mert, Instant.parse("2026-11-18T09:00:00Z"));
+		mentoring(mert, LocalDate.parse(TUESDAY), 25);
+		submitDay(mert, MONDAY, TUESDAY).andExpect(status().isOk());
+
+		send(mert, delete("/api/meetings/{id}/no-show", missed.getId()), null).andExpect(status().isConflict());
+		logSession(mert, held, "2026-11-17T09:00:00Z", 30).andExpect(status().isConflict());
+		// Wednesday is still open, so its session can move within it.
+		logSession(mert, held, "2026-11-18T10:00:00Z", 45).andExpect(status().is2xxSuccessful());
+
+		submitDay(mert, MONDAY, WEDNESDAY).andExpect(status().isOk());
+		send(user("Yönetici", UserRole.ADMIN), delete("/api/meetings/{id}", held.getId()), null)
+				.andExpect(status().isNoContent());
+	}
+
+	@Test
+	void aWeeklyProgramsMentoringTimeIsNotHeldByASentWeek() throws Exception {
+		becomePeerMentor(mert);
+		save(mert, MONDAY, line(TUESDAY, "Afiş", 60));
+		submitWeek(mert, MONDAY).andExpect(status().isOk());
+		addActivity(mert, TUESDAY, 40).andExpect(status().isCreated());
+	}
+
+	@Test
+	void theMentoringTimeOfADaySentBackOpensAgain() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		becomePeerMentor(mert);
+		mentoring(mert, LocalDate.parse(TUESDAY), 25);
+		submitDay(mert, MONDAY, TUESDAY).andExpect(status().isOk());
+		decideDays(zeynep, weekOf(mert).getId(), "REVISION", "Süre eksik", TUESDAY).andExpect(status().isOk());
+		addActivity(mert, TUESDAY, 40).andExpect(status().isCreated());
+		removeActivity(mert, activityRepository.findAll().getFirst().getId()).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void inBothASentDaysMentoringTimeStaysOpen() throws Exception {
+		runs(IskurReportFrequency.BOTH);
+		becomePeerMentor(mert);
+		mentoring(mert, LocalDate.parse(TUESDAY), 25);
+		submitDay(mert, MONDAY, TUESDAY).andExpect(status().isOk());
+		addActivity(mert, TUESDAY, 40).andExpect(status().isCreated());
+	}
+
+	@Test
+	void theQueueNamesTheMissedDaysOfAWeekWithNothingSent() throws Exception {
+		runs(IskurReportFrequency.DAILY);
+		save(mert, MONDAY, line("2026-11-16", "Toplantı", 30), line(THURSDAY, "Metin", 45));
+		mentoring(mert, LocalDate.parse(WEDNESDAY), 25);
+		send(zeynep, get("/api/iskur/leader/weeks").param("weekStart", MONDAY.toString()), null)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.people[0].weekId").doesNotExist())
+				.andExpect(jsonPath("$.people[0].days.missed").value(2))
+				.andExpect(jsonPath("$.people[0].missedDays").value(Matchers.contains("2026-11-16", WEDNESDAY)))
+				.andExpect(jsonPath("$.people[0].teamMinutes").value(0));
 	}
 
 	@Test
@@ -570,6 +703,92 @@ class IskurReportFrequencyIntegrationTest {
 		activity.setDurationMinutes(minutes);
 		activity.setCreatedAt(NOW);
 		activityRepository.saveAndFlush(activity);
+	}
+
+	/** A student of the institution with the peer mentor badge. */
+	private void becomePeerMentor(AppUser user) {
+		InstitutionPerson person = new InstitutionPerson("odtu-test", "student-" + user.getId());
+		person.setFullName(user.getFullName());
+		person.setEmail(user.getEmail());
+		person.setSource(InstitutionDataSource.IMPORT);
+		person.setSyncedAt(NOW);
+		person.setKinds(Set.of(IdentityKind.STUDENT));
+		person.setUser(user);
+		institutionPersonRepository.saveAndFlush(person);
+		user.grant(UserRole.MENTOR, PermissionSource.BADGE, NOW.minus(Duration.ofDays(30)));
+		userRepository.saveAndFlush(user);
+	}
+
+	private UUID activityOn(String date) {
+		return activityRepository.findAll().stream()
+				.filter(activity -> activity.getActivityDate().equals(LocalDate.parse(date)))
+				.findFirst().orElseThrow().getId();
+	}
+
+	private static String activity(String date, int minutes) {
+		return "{\"activityDate\":\"%s\",\"type\":\"EVENT\",\"title\":\"Etkinlik\",\"durationMinutes\":%d}"
+				.formatted(date, minutes);
+	}
+
+	private ResultActions addActivity(AppUser actor, String date, int minutes) throws Exception {
+		return send(actor, post("/api/peer-mentoring/reports/activities"), activity(date, minutes));
+	}
+
+	private ResultActions changeActivity(AppUser actor, UUID id, String date, int minutes) throws Exception {
+		return send(actor, put("/api/peer-mentoring/reports/activities/{id}", id), activity(date, minutes));
+	}
+
+	private ResultActions removeActivity(AppUser actor, UUID id) throws Exception {
+		return send(actor, delete("/api/peer-mentoring/reports/activities/{id}", id), null);
+	}
+
+	private ResultActions saveReport(AppUser actor, Meeting meeting, int minutes) throws Exception {
+		return send(actor, put("/api/peer-mentoring/reports/meetings/{id}", meeting.getId()),
+				"{\"actualDurationMinutes\":%d,\"followUpNeeded\":false}".formatted(minutes));
+	}
+
+	private ResultActions logSession(AppUser actor, Meeting meeting, String at, int minutes) throws Exception {
+		return send(actor, post("/api/mentorship-requests/{id}/meetings", meeting.getMentorshipRequest().getId()),
+				"{\"scheduledAt\":\"%s\",\"durationMinutes\":%d,\"status\":\"COMPLETED\"}".formatted(at, minutes));
+	}
+
+	private ResultActions createSession(AppUser actor, Meeting like, String at) throws Exception {
+		return send(actor, post("/api/meetings"), """
+				{"mentorId":"%s","mentorshipRequestId":"%s","scheduledAt":"%s","durationMinutes":30,
+				"agenda":"CAREER_INTERNSHIP","status":"COMPLETED"}
+				""".formatted(actor.getId(), like.getMentorshipRequest().getId(), at));
+	}
+
+	/** A held 30-minute peer session of {@code mentor} with another student. */
+	private Meeting session(AppUser mentor, Instant at) {
+		AppUser mentee = intern("Ece Ak");
+		Organization team = new Organization();
+		team.setName(mentee.getFullName());
+		team = organizationRepository.saveAndFlush(team);
+		mentee.setOrganization(team);
+		userRepository.saveAndFlush(mentee);
+		MentorshipRequest request = new MentorshipRequest();
+		request.setRequester(mentee);
+		request.setMentor(mentor);
+		request.setOrganization(team);
+		request.setProgram(program);
+		request.setRequestedForName(mentee.getFullName());
+		request.setSupportArea("CAREER_INTERNSHIP");
+		request.setSummary("Staj başvurusu");
+		request.setUrgency(MentorshipRequestUrgency.NOT_URGENT);
+		request.setMentorshipFormat(MentorshipRequestFormat.SINGLE_MEETING);
+		request.setMeetingMode(MeetingMode.IN_PERSON);
+		request.setStatus(MentorshipRequestStatus.ACCEPTED);
+		request.setAcceptedAt(NOW.minus(Duration.ofDays(7)));
+		request = mentorshipRequestRepository.saveAndFlush(request);
+		Meeting meeting = new Meeting();
+		meeting.setOrganization(team);
+		meeting.setMentor(mentor);
+		meeting.setMentorshipRequest(request);
+		meeting.setScheduledAt(at);
+		meeting.setDurationMinutes(30);
+		meeting.setStatus(MeetingStatus.COMPLETED);
+		return meetingRepository.saveAndFlush(meeting);
 	}
 
 	private void place(AppUser who, IskurTeam into, IskurTeamRole role, AppUser leader) {

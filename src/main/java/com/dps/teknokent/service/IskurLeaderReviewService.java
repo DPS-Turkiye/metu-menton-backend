@@ -416,7 +416,7 @@ public class IskurLeaderReviewService {
 			rows.add(new IskurLeaderQueueResponse.Row(person.getId(), person.getFullName(),
 					week == null ? null : week.getId(), found == null ? null : found.getStatus(),
 					week == null ? null : week.getSubmittedAt(), totals.teamMinutes(), totals.mentoringMinutes(),
-					null));
+					null, List.of()));
 		}
 		rows.sort(Comparator.comparing(IskurLeaderQueueResponse.Row::fullName, collator));
 		return rows;
@@ -434,11 +434,13 @@ public class IskurLeaderReviewService {
 		IskurWeekStatus standing = daily ? IskurDayLog.standing(sentDays) : null;
 		IskurWeekStatus status = standing != null || week == null ? standing : week.getStatus();
 		LocalDate today = calendar.today();
+		List<LocalDate> missed = days.stream().filter(day -> day.missed(today)).map(IskurDayLog::date).toList();
 		return new IskurLeaderQueueResponse.Row(person.getId(), person.getFullName(),
 				week != null && (weekSent || !sentDays.isEmpty()) ? week.getId() : null, status,
 				week == null ? null : daily ? IskurDayLog.lastSent(sentDays) : week.getSubmittedAt(),
 				totals.teamMinutes(), totals.mentoringMinutes(), IskurDayLog.counts(sentDays, daily,
-						(int) days.stream().filter(day -> day.missed(today)).count()));
+						missed.size()),
+				missed);
 	}
 
 	/** Sent, or with at least one sent day; anything else is the intern's own draft. */

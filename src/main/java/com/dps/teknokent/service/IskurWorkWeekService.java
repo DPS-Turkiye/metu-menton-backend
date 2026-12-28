@@ -80,6 +80,7 @@ public class IskurWorkWeekService {
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd.MM", Locale.ROOT);
 
 	private final IskurInternService interns;
+	private final IskurDayLock dayLock;
 	private final IskurWorkWeekRepository weeks;
 	private final IskurWorkEntryRepository entries;
 	private final IskurTaskRepository tasks;
@@ -120,7 +121,7 @@ public class IskurWorkWeekService {
 		Map<UUID, IskurTask> ownTasks = new HashMap<>();
 		List<IskurWorkEntry> saved = entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId());
 		Map<UUID, IskurSupportActivity> pool = poolOf(me.getProgramId(), saved);
-		Set<LocalDate> locked = lockedDays(week);
+		Set<LocalDate> locked = dayLock.lockedDays(week);
 		List<IskurWorkEntry> replaced = saved.stream().filter(line -> !locked.contains(line.getEntryDate())).toList();
 		List<IskurWorkEntry> lines = new ArrayList<>();
 		Instant now = calendar.now();
@@ -151,7 +152,7 @@ public class IskurWorkWeekService {
 		LocalDate monday = requireReachable(me, weekStart);
 		requireOpenProgram(me.getProgramId());
 		IskurWorkWeek week = editableWeek(me, monday);
-		requireUnlocked(lockedDays(week), request.date());
+		requireUnlocked(dayLock.lockedDays(week), request.date());
 		List<IskurWorkEntry> lines = new ArrayList<>(
 				entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId()));
 		IskurWorkEntriesRequest.Entry added = new IskurWorkEntriesRequest.Entry(request.date(),
@@ -325,20 +326,6 @@ public class IskurWorkWeekService {
 
 	IskurReportFrequency frequencyOf(UUID programId, LocalDate monday) {
 		return IskurReportTimeline.of(frequencies, programId).on(monday);
-	}
-
-	/**
-	 * The days whose lines cannot change: in a "daily" program the ones sent and not sent back. In "both" a sent day
-	 * stays open until the week goes (Arya, 28 Dec).
-	 */
-	private Set<LocalDate> lockedDays(IskurWorkWeek week) {
-		if (frequencyOf(week.getProgramId(), week.getWeekStart()) != IskurReportFrequency.DAILY) {
-			return Set.of();
-		}
-		return workDays.findByWeekIdOrderByWorkDateAsc(week.getId()).stream()
-				.filter(day -> !day.getStatus().editable())
-				.map(IskurWorkDay::getWorkDate)
-				.collect(Collectors.toSet());
 	}
 
 	private static void requireUnlocked(Set<LocalDate> locked, LocalDate date) {

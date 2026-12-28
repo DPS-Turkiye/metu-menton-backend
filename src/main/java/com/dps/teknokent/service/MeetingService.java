@@ -67,6 +67,7 @@ public class MeetingService {
 	private final StartupAccessService startupAccessService;
 	private final MeetingAssistantShareService shareService;
 	private final PeerMeetingReportRepository peerMeetingReportRepository;
+	private final IskurDayLock iskurDayLock;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -81,7 +82,8 @@ public class MeetingService {
 			MentorMeetingTargets mentorMeetingTargets,
 			StartupAccessService startupAccessService,
 			MeetingAssistantShareService shareService,
-			PeerMeetingReportRepository peerMeetingReportRepository) {
+			PeerMeetingReportRepository peerMeetingReportRepository,
+			IskurDayLock iskurDayLock) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -95,6 +97,7 @@ public class MeetingService {
 		this.startupAccessService = startupAccessService;
 		this.shareService = shareService;
 		this.peerMeetingReportRepository = peerMeetingReportRepository;
+		this.iskurDayLock = iskurDayLock;
 	}
 
 	/**
@@ -192,6 +195,7 @@ public class MeetingService {
 		Meeting meeting = Meeting.fromRequest(request, organization, mentor);
 		if (mentor != null) {
 			meeting.setMentorshipRequest(resolveAcceptedMentorship(organization, mentor, request.agenda()));
+			requireLoggedDayOpen(meeting.getMentorshipRequest(), meeting.getScheduledAt());
 		}
 		copyBotDispatchIfSameLink(meeting);
 		transcriptBotCapacity.requireSlot(meeting);
@@ -325,6 +329,12 @@ public class MeetingService {
 		Meeting meeting = requireMeeting(meetingId);
 		requireMentorOrAdmin(meeting, actorId);
 		List<Meeting> room = roommates(meeting);
+		// The mentor's own delete takes logged time away; an admin's clean-up is not held back by it.
+		if (isMeetingMentor(meeting, actorId)) {
+			room.stream()
+					.filter(mate -> mate.getStatus() != MeetingStatus.CANCELLED && mate.getNoShowAt() == null)
+					.forEach(mate -> requireLoggedDayOpen(mate.getMentorshipRequest(), mate.getScheduledAt()));
+		}
 		// Locked in id order, as a delete of a peer recording does: a transcript arriving meanwhile waits and then
 		// finds no meeting to store it for.
 		room.stream().map(Meeting::getId).sorted().forEach(meetingRepository::findForUpdate);
@@ -380,6 +390,7 @@ public class MeetingService {
 		if (meeting != null && moves(meeting, request, logRequest)) {
 			RecordingConsentGate.refuseMoveWhileRecording(meeting);
 		}
+		requireLoggedDaysOpen(request, meeting, logRequest);
 		BotSlot before = meeting == null ? null : BotSlot.of(meeting);
 		if (meeting == null) {
 			meeting = Meeting.forLoggedEntry(
@@ -436,6 +447,24 @@ public class MeetingService {
 		List<Meeting> sessions = meetingRepository.findNotCancelledByMentorshipRequestId(request.getId());
 		return Meeting.upcomingAmong(sessions, Instant.now())
 				.orElse(sessions.isEmpty() ? null : sessions.getLast());
+	}
+
+	/** A logged entry that changes the mentor's time: both the day the session leaves and the one it comes to. */
+	private void requireLoggedDaysOpen(MentorshipRequest request, @Nullable Meeting meeting,
+			LogMeetingRequest logRequest) {
+		Instant start = logRequest.scheduledAt();
+		Integer minutes = logRequest.durationMinutes();
+		if (meeting != null) {
+			boolean newTime = start != null && !start.equals(meeting.getScheduledAt());
+			boolean newLength = minutes != null && !minutes.equals(meeting.getDurationMinutes());
+			if (!newTime && !newLength) {
+				return;
+			}
+			requireLoggedDayOpen(request, meeting.getScheduledAt());
+		}
+		if (start != null) {
+			requireLoggedDayOpen(request, start);
+		}
 	}
 
 	/** A logged entry that gives the meeting another time, length or link. */
@@ -699,6 +728,10 @@ public class MeetingService {
 		if (!isPeerSession(meeting.getMentorshipRequest())) {
 			throw new InvalidRequestException(Texts.forRequest("error.meetingNoShowPeerOnly"));
 		}
+		// Either way the session's time joins or leaves the mentor's day.
+		if (noShow != (meeting.getNoShowAt() != null)) {
+			requireLoggedDayOpen(meeting.getMentorshipRequest(), meeting.getScheduledAt());
+		}
 		if (!noShow) {
 			meeting.setNoShowAt(null);
 			return MeetingResponse.fromEntity(meetingRepository.save(meeting));
@@ -725,6 +758,20 @@ public class MeetingService {
 			meeting.setNoShowAt(now);
 		}
 		return MeetingResponse.fromEntity(meetingRepository.save(meeting));
+	}
+
+	/** A peer session's time counts in its mentor's İŞKUR day at {@code at}, which may already be sent. */
+	private void requireLoggedDayOpen(@Nullable MentorshipRequest request, Instant at) {
+		if (request != null && isPeerSession(request)) {
+			iskurDayLock.requireMentoringOpen(request.getMentor().getId(), at);
+		}
+	}
+
+	/** Whether the session's time counts in a day its mentor already sent, so it cannot move away from it. */
+	boolean isLoggedDayLocked(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return request != null && isPeerSession(request)
+				&& iskurDayLock.mentoringLocked(request.getMentor().getId(), meeting.getScheduledAt());
 	}
 
 	/** A peer session whose report was sent and not sent back: in review or approved. */
