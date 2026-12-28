@@ -162,11 +162,18 @@ public class ManagementSummaryService {
 				attendance(period, now));
 	}
 
-	/** Who was enrolled when is not stored, so only a period with today in it has this number. */
+	/**
+	 * Who was enrolled when is not stored, so only a period with today in it has this number. A finished program has
+	 * none even then: the launch of the next one moved its students there.
+	 */
 	private @Nullable Integer enrolled(SummaryPeriod period, Instant now) {
+		LocalDate today = calendar.dateOf(now);
+		if (!period.last().equals(today) || finished(period.program(), today)) {
+			return null;
+		}
 		ProgramCountsResponse.Peer counts = participantCounts.of(List.of(period.program()))
 				.getOrDefault(period.program().getId(), ProgramCountsResponse.NONE).peer();
-		return counts == null || !period.last().equals(calendar.dateOf(now)) ? null : counts.students();
+		return counts == null ? null : counts.students();
 	}
 
 	/**
@@ -297,8 +304,7 @@ public class ManagementSummaryService {
 	/** Who should have checked in is known only for the people here now, so a finished semester has no rate. */
 	private Attendance attendance(SummaryPeriod period, Instant now) {
 		LocalDate today = calendar.dateOf(now);
-		ProgramAttendanceService.CheckIns weeks = attendance.checkInsOf(period.program(), period.from(), period.last(),
-				period.weeksOverBefore(today));
+		ProgramAttendanceService.CheckIns weeks = attendance.checkInsOf(period, today);
 		if (weeks.expected() == 0 || finished(period.program(), today)) {
 			return new Attendance(weeks.count(), null, null);
 		}

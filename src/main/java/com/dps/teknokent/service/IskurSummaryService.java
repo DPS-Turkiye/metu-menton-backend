@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
@@ -78,13 +79,25 @@ class IskurSummaryService {
 
 	/**
 	 * Team work by the day it was done, against the weekly target spread over the weekdays. In a running period both
-	 * stop at the last finished week: this week's logs are still drafts, so its target alone would look like a gap.
+	 * cover its finished weeks only: this week's logs are still drafts, so its target alone would look like a gap.
 	 */
 	private @Nullable TeamHours hours(SummaryPeriod period, List<IskurPlacement> placed) {
-		LocalDate until = period.running() ? calendar.weekStartOf(period.last()).minusDays(1) : period.last();
-		if (until.isBefore(period.from())) {
-			return null;
+		LocalDate from = period.from();
+		LocalDate until = period.last();
+		if (period.running()) {
+			List<SummaryPeriod.Week> finished = period.finishedWeeks(IskurSummaryService::weeksBeginningIn,
+					calendar.today());
+			if (finished.isEmpty()) {
+				return null;
+			}
+			from = finished.getFirst().first();
+			until = finished.getLast().last();
 		}
+		return hoursBetween(from, until, period, placed);
+	}
+
+	private TeamHours hoursBetween(LocalDate from, LocalDate until, SummaryPeriod period,
+			List<IskurPlacement> placed) {
 		List<IskurPlacement> placedByThen = placed.stream()
 				.filter(placement -> weekTracking.expected(placement, calendar.weekStartOf(until)))
 				.toList();
@@ -97,32 +110,38 @@ class IskurSummaryService {
 				withoutWorkDays++;
 			} else {
 				anyTarget = true;
-				minutesTimesDays += (long) split.teamMinutes() * targetDays(period, placement, until);
+				minutesTimesDays += (long) split.teamMinutes() * targetDays(period, placement, from, until);
 			}
 		}
 		long logged = entries.sumMinutes(period.program().getId(), IskurWorkEntryKind.TEAM, COUNTED_LOGS,
-				period.from(), until);
+				from, until);
 		Integer target = anyTarget ? Math.toIntExact(Math.round((double) minutesTimesDays / WEEKDAYS)) : null;
 		return new TeamHours(until, Math.toIntExact(logged), target, withoutWorkDays);
 	}
 
-	/** The weekdays from {@code period}'s first day to {@code until} on which the placed student owed team work. */
-	private long targetDays(SummaryPeriod period, IskurPlacement placement, LocalDate until) {
-		return period.from().datesUntil(until.plusDays(1))
+	/** The weekdays from {@code from} to {@code until} on which the placed student owed team work. */
+	private long targetDays(SummaryPeriod period, IskurPlacement placement, LocalDate from, LocalDate until) {
+		return from.datesUntil(until.plusDays(1))
 				.filter(PeerReportCalendar::isWorkingDay)
 				.filter(day -> period.overlapsProgram(day, day))
 				.filter(day -> weekTracking.expected(placement, calendar.weekStartOf(day)))
 				.count();
 	}
 
+	/** The weeks from Monday that begin in [first, last] and touch the program's dates. */
+	private static List<SummaryPeriod.Week> weeksBeginningIn(Program program, LocalDate first, LocalDate last) {
+		return Stream.iterate(first.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)),
+				monday -> !monday.isAfter(last), monday -> monday.plusWeeks(1))
+				.map(monday -> new SummaryPeriod.Week(monday, monday.plusDays(6)))
+				.filter(week -> SummaryPeriod.overlaps(program, week.first(), week.last()))
+				.toList();
+	}
+
 	/** Logs of the weeks that begin in the period, touch the program's dates and are over. */
 	private @Nullable WeeklyLogs logs(SummaryPeriod period, List<IskurPlacement> placed) {
-		LocalDate overBefore = period.weeksOverBefore(calendar.today());
-		List<LocalDate> mondays = period.from().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY))
-				.datesUntil(period.last().plusDays(7))
-				.filter(day -> day.getDayOfWeek() == DayOfWeek.MONDAY && !day.isAfter(period.last()))
-				.filter(monday -> monday.plusDays(6).isBefore(overBefore)
-						&& period.overlapsProgram(monday, monday.plusDays(6)))
+		List<LocalDate> mondays = period.finishedWeeks(IskurSummaryService::weeksBeginningIn, calendar.today())
+				.stream()
+				.map(SummaryPeriod.Week::first)
 				.toList();
 		if (mondays.isEmpty()) {
 			return null;

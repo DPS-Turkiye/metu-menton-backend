@@ -3,6 +3,7 @@ package com.dps.teknokent.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -63,12 +64,54 @@ class SummaryPeriodTest {
 	}
 
 	@Test
+	void aRunningMonthAndTheOneBeforeHaveTheSameNumberOfFinishedWeeks() {
+		// On Sunday 27 December the weeks from 7 and 14 December are over; 1–27 November had three weeks that were.
+		Program fall = program(LocalDate.of(2026, 9, 14), LocalDate.of(2027, 1, 15));
+		LocalDate today = LocalDate.of(2026, 12, 27);
+		SummaryPeriod december = SummaryPeriod.of(fall, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), today);
+		SummaryPeriod november = december.monthBefore();
+
+		assertThat(november).isNotNull();
+		assertThat(finishedWeeks(december, today)).containsExactly("2026-12-07", "2026-12-14");
+		assertThat(finishedWeeks(november, today)).containsExactly("2026-11-02", "2026-11-09");
+	}
+
+	@Test
+	void beforeAWeekIsOverBothSidesHaveNone() {
+		LocalDate today = LocalDate.of(2027, 3, 4);
+		SummaryPeriod march = SummaryPeriod.of(program, LocalDate.of(2027, 3, 1), LocalDate.of(2027, 3, 31), today);
+		SummaryPeriod february = march.monthBefore();
+
+		assertThat(february).isNotNull();
+		assertThat(finishedWeeks(march, today)).isEmpty();
+		assertThat(finishedWeeks(february, today)).isEmpty();
+	}
+
+	@Test
+	void aFinishedMonthHasAllItsWeeks() {
+		LocalDate today = LocalDate.of(2027, 5, 2);
+		SummaryPeriod march = SummaryPeriod.of(program, LocalDate.of(2027, 3, 1), LocalDate.of(2027, 3, 31), today);
+		SummaryPeriod february = march.monthBefore();
+
+		assertThat(february).isNotNull();
+		assertThat(finishedWeeks(march, today)).hasSize(5);
+		assertThat(finishedWeeks(february, today)).hasSize(4);
+	}
+
+	@Test
 	void aPeriodOutsideTheProgramsDatesOrStillToComeIsNotInsideIt() {
 		assertThat(period("2027-02-01", "2027-02-28").insideProgram()).isTrue();
 		assertThat(period("2027-01-01", "2027-01-31").insideProgram()).isFalse();
 		assertThat(period("2027-04-01", "2027-04-30").insideProgram()).isFalse();
 		assertThat(SummaryPeriod.of(program(null, null), LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31), TODAY)
 				.insideProgram()).isTrue();
+	}
+
+	/** The first days of its finished program weeks, which begin on Mondays here. */
+	private static List<String> finishedWeeks(SummaryPeriod period, LocalDate today) {
+		return period.finishedWeeks(ProgramAttendanceService::weeksBeginningIn, today).stream()
+				.map(week -> week.first().toString())
+				.toList();
 	}
 
 	private static void expectBefore(SummaryPeriod period, String first, String last) {
