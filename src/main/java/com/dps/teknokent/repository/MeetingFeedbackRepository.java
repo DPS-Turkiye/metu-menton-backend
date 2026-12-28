@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -16,31 +15,6 @@ import org.springframework.data.repository.query.Param;
 import com.dps.teknokent.entity.MeetingFeedback;
 
 public interface MeetingFeedbackRepository extends JpaRepository<MeetingFeedback, UUID> {
-
-	/** One mentorship's share of a mentor's rating: every 1–5 answer mentees gave on its meetings. */
-	interface MentorshipRating {
-		/** None for meetings planned without a mentorship request (meeting.mentorship_request_id is optional). */
-		@Nullable
-		UUID getRequestId();
-
-		/** The request's support area; a peer category's text marks a peer request. */
-		@Nullable
-		String getSupportArea();
-
-		Double getAverage();
-
-		Long getFeedbackCount();
-	}
-
-	@Query("""
-			select req.id as requestId, req.supportArea as supportArea, avg(r) as average,
-			       count(distinct f.id) as feedbackCount
-			from MeetingFeedback f join f.meeting m left join m.mentorshipRequest req join f.ratings r
-			where m.mentor.id = :mentorId
-			  and f.author.id <> m.mentor.id
-			group by req.id, req.supportArea
-			""")
-	List<MentorshipRating> ratingsByMentorship(@Param("mentorId") UUID mentorId);
 
 	Optional<MeetingFeedback> findByMeetingIdAndAuthorId(UUID meetingId, UUID authorId);
 

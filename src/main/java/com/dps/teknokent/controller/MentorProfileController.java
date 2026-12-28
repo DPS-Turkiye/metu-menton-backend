@@ -23,11 +23,9 @@ import com.dps.teknokent.dto.responses.MentorAvailabilityRuleResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilitySettingsResponse;
 import com.dps.teknokent.dto.responses.MentorAvailabilitySlotResponse;
 import com.dps.teknokent.dto.responses.MentorProfileResponse;
-import com.dps.teknokent.dto.responses.MentorRatingResponse;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.MentorProfileService;
-import com.dps.teknokent.service.MentorRatingService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -40,7 +38,6 @@ import lombok.RequiredArgsConstructor;
 public class MentorProfileController {
 
 	private final MentorProfileService mentorProfileService;
-	private final MentorRatingService mentorRatingService;
 
 	/** A mentee in a program sees only that program's accepted mentors; everyone else sees them all. */
 	@GetMapping
@@ -51,11 +48,6 @@ public class MentorProfileController {
 	@GetMapping("/{id}")
 	public MentorProfileResponse findById(@PathVariable UUID id, @RequestParam(required = false) UUID actorId) {
 		return mentorProfileService.findReadable(id, CurrentActor.resolve(actorId));
-	}
-
-	@GetMapping("/{id}/rating")
-	public MentorRatingResponse rating(@PathVariable UUID id) {
-		return mentorRatingService.rating(id);
 	}
 
 	@PutMapping("/{id}")
