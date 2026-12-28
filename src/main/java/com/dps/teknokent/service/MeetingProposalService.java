@@ -19,6 +19,7 @@ import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
@@ -295,6 +296,11 @@ public class MeetingProposalService {
 		}
 	}
 
+	private static boolean isPeerSession(Meeting meeting) {
+		MentorshipRequest request = meeting.getMentorshipRequest();
+		return request != null && PeerTopicCategory.fromText(request.getSupportArea()) != null;
+	}
+
 	/** "Hatırlat": nudges whoever has not answered yet. */
 	@Transactional
 	public void remind(UUID actorId, UUID proposalId) {
@@ -324,11 +330,14 @@ public class MeetingProposalService {
 					.ifPresent(mentorshipRequestRepository::findForUpdate);
 			meetingRepository.findForUpdate(proposal.getReplacesMeetingId());
 		}
-		Meeting replaced = proposal.getReplacesMeetingId() == null
+		Meeting original = proposal.getReplacesMeetingId() == null
 				? null
-				: meetingRepository.findById(proposal.getReplacesMeetingId())
-						.filter(meeting -> meeting.getStatus() == MeetingStatus.SCHEDULED)
-						.orElse(null);
+				: meetingRepository.findById(proposal.getReplacesMeetingId()).orElse(null);
+		// A late yes would put a peer session into a day already over, which its mentor may have sent as İŞKUR work.
+		if (original != null && isPeerSession(original) && !proposal.getScheduledAt().isAfter(Instant.now())) {
+			throw new ConflictException(Texts.forRequest("error.meetingInPast"));
+		}
+		Meeting replaced = original != null && original.getStatus() == MeetingStatus.SCHEDULED ? original : null;
 		if (replaced != null) {
 			requireNotLogged(replaced);
 			// Checked again here: the bot may have gone in or the slot filled up while the proposal waited for answers.
