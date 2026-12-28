@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -199,16 +200,22 @@ public class ProgramAttendanceService {
 		}
 	}
 
-	/** All check-ins of the program weeks that begin in [first, last] and end before {@code overBefore}. */
-	CheckIns checkInsOf(Program program, LocalDate first, LocalDate last, LocalDate overBefore) {
+	/** The program weeks that begin in [first, last]. */
+	static List<SummaryPeriod.Week> weeksBeginningIn(Program program, LocalDate first, LocalDate last) {
 		LocalDate start = program.getStartDate();
 		LocalDate end = program.getEndDate();
-		List<Integer> weekNumbers = new ArrayList<>();
-		for (int week = 1; week <= lastBegunWeek(start, end, last); week++) {
-			if (!weekStart(start, week).isBefore(first) && weekEnd(start, end, week).isBefore(overBefore)) {
-				weekNumbers.add(week);
-			}
-		}
+		return IntStream.rangeClosed(1, lastBegunWeek(start, end, last))
+				.mapToObj(week -> new SummaryPeriod.Week(weekStart(start, week), weekEnd(start, end, week)))
+				.filter(week -> !week.first().isBefore(first))
+				.toList();
+	}
+
+	/** All check-ins of the period's finished program weeks. */
+	CheckIns checkInsOf(SummaryPeriod period, LocalDate today) {
+		Program program = period.program();
+		List<Integer> weekNumbers = period.finishedWeeks(ProgramAttendanceService::weeksBeginningIn, today).stream()
+				.map(week -> lastBegunWeek(program.getStartDate(), program.getEndDate(), week.first()))
+				.toList();
 		if (weekNumbers.isEmpty()) {
 			return new CheckIns(0, 0);
 		}
