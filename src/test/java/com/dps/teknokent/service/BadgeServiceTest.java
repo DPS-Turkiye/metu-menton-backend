@@ -755,6 +755,18 @@ class BadgeServiceTest {
 	}
 
 	@Test
+	void aPersonWithOnlyAchievementsSeesThemWithoutAProgramName() {
+		UserBadge achievement = active(student, iskur);
+		achievement.setBadgeCode(BadgeCode.ACTIVE_MENTEE);
+		achievement.setProgramId(null);
+		when(awards.findByUserIdOrderByAwardedAtDesc(student.getId())).thenReturn(List.of(achievement));
+
+		assertThat(service.mine(student.getId()))
+				.extracting(award -> award.code(), award -> award.programName())
+				.containsExactly(tuple(BadgeCode.ACTIVE_MENTEE, null));
+	}
+
+	@Test
 	void anAchievementIsListedWithoutAProgramNameNextToAProgramsBadge() {
 		UserBadge achievement = active(student, iskur);
 		achievement.setBadgeCode(BadgeCode.FIRST_SESSION);
