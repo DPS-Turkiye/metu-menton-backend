@@ -56,6 +56,7 @@ public class PeerMeetingReportService {
 	private final PeerMentoringService peerMentoringService;
 	private final PeerReportStatuses statuses;
 	private final ApplicationEventPublisher eventPublisher;
+	private final IskurDayLock dayLock;
 
 	/** The mentor's held peer meetings from {@code from} to {@code to} (both days included), oldest first. */
 	@Transactional(readOnly = true)
@@ -91,7 +92,12 @@ public class PeerMeetingReportService {
 			return created;
 		});
 		PeerReportAccess.requireEditable(report.getStatus());
+		int counted = durationOf(meeting, report);
 		apply(report, request);
+		// The report itself can still be written after the İŞKUR day was sent, only not with another length.
+		if (durationOf(meeting, report) != counted) {
+			dayLock.requireMentoringOpen(mentor.getId(), meeting.getScheduledAt());
+		}
 		report.setUpdatedAt(calendar.now());
 		return response(mentor, meeting,
 				PeerReportAccess.savedOrConflict(() -> reportRepository.saveAndFlush(report)));

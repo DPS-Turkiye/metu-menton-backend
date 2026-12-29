@@ -2,9 +2,12 @@ package com.dps.teknokent.service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +22,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurWeekStatus;
 import com.dps.teknokent.domain.IskurWeeklySplit;
 import com.dps.teknokent.domain.IskurWorkEntryKind;
@@ -29,12 +33,16 @@ import com.dps.teknokent.dto.requests.IskurSupportEntryRequest;
 import com.dps.teknokent.dto.requests.IskurWeekObjectionRequest;
 import com.dps.teknokent.dto.requests.IskurWorkEntriesRequest;
 import com.dps.teknokent.dto.responses.CoordinatorProgramResponse;
+import com.dps.teknokent.dto.responses.IskurReportFrequencyResponse;
 import com.dps.teknokent.dto.responses.IskurWeekResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurPlacement;
+import com.dps.teknokent.entity.IskurReportFrequencyChange;
+import com.dps.teknokent.entity.IskurReviewedLog;
 import com.dps.teknokent.entity.IskurSupportActivity;
 import com.dps.teknokent.entity.IskurTask;
 import com.dps.teknokent.entity.IskurUnit;
+import com.dps.teknokent.entity.IskurWorkDay;
 import com.dps.teknokent.entity.IskurWorkEntry;
 import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Program;
@@ -43,10 +51,12 @@ import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
+import com.dps.teknokent.repository.IskurReportFrequencyRepository;
 import com.dps.teknokent.repository.IskurSupportActivityRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurUnitRepository;
+import com.dps.teknokent.repository.IskurWorkDayRepository;
 import com.dps.teknokent.repository.IskurWorkEntryRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
 import com.dps.teknokent.repository.ProgramRepository;
@@ -67,8 +77,10 @@ public class IskurWorkWeekService {
 
 	/** A day's lines may fill one work day. */
 	static final int DAY_MAX_MINUTES = IskurWeeklySplit.MINUTES_PER_DAY;
+	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd.MM", Locale.ROOT);
 
 	private final IskurInternService interns;
+	private final IskurDayLock dayLock;
 	private final IskurWorkWeekRepository weeks;
 	private final IskurWorkEntryRepository entries;
 	private final IskurTaskRepository tasks;
@@ -83,6 +95,8 @@ public class IskurWorkWeekService {
 	private final IskurMentoringTally tally;
 	private final PeerReportCalendar calendar;
 	private final IskurWeekHistoryService history;
+	private final IskurReportFrequencyRepository frequencies;
+	private final IskurWorkDayRepository workDays;
 
 	/** The caller's week; {@code weekStart} null means this week. Reading never creates the week. */
 	@Transactional(readOnly = true)
@@ -94,7 +108,10 @@ public class IskurWorkWeekService {
 				weeks.findByProgramIdAndUserIdAndWeekStart(me.getProgramId(), actorId, monday).orElse(null));
 	}
 
-	/** Replaces the draft's lines. Only this week and earlier ones, only days up to today, a work day per day. */
+	/**
+	 * Replaces the draft's lines. Only this week and earlier ones, only days up to today, a work day per day. In a
+	 * "daily" program a sent day is locked: its lines stay as they are, and the request may not carry any for it.
+	 */
 	@Transactional
 	public IskurWeekResponse saveEntries(UUID actorId, LocalDate weekStart, IskurWorkEntriesRequest request) {
 		IskurPlacement me = placementOf(actorId);
@@ -104,10 +121,13 @@ public class IskurWorkWeekService {
 		Map<UUID, IskurTask> ownTasks = new HashMap<>();
 		List<IskurWorkEntry> saved = entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId());
 		Map<UUID, IskurSupportActivity> pool = poolOf(me.getProgramId(), saved);
+		Set<LocalDate> locked = dayLock.lockedDays(week);
+		List<IskurWorkEntry> replaced = saved.stream().filter(line -> !locked.contains(line.getEntryDate())).toList();
 		List<IskurWorkEntry> lines = new ArrayList<>();
 		Instant now = calendar.now();
 		int order = 0;
 		for (IskurWorkEntriesRequest.Entry line : request.entries()) {
+			requireUnlocked(locked, line.date());
 			lines.add(line(week, me, monday, line, order++, ownTasks, pool, now));
 		}
 		requireDaysFit(lines);
@@ -116,7 +136,7 @@ public class IskurWorkWeekService {
 		IskurWorkWeek stored = savedOrConflict(() -> {
 			week.setUpdatedAt(now);
 			IskurWorkWeek checked = weeks.saveAndFlush(week);
-			entries.deleteAll(saved);
+			entries.deleteAll(replaced);
 			entries.flush();
 			entries.saveAll(lines);
 			entries.flush();
@@ -132,6 +152,7 @@ public class IskurWorkWeekService {
 		LocalDate monday = requireReachable(me, weekStart);
 		requireOpenProgram(me.getProgramId());
 		IskurWorkWeek week = editableWeek(me, monday);
+		requireUnlocked(dayLock.lockedDays(week), request.date());
 		List<IskurWorkEntry> lines = new ArrayList<>(
 				entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId()));
 		IskurWorkEntriesRequest.Entry added = new IskurWorkEntriesRequest.Entry(request.date(),
@@ -157,6 +178,9 @@ public class IskurWorkWeekService {
 		IskurPlacement me = placementOf(actorId);
 		LocalDate monday = requireReachable(me, weekStart);
 		requireOpenProgram(me.getProgramId());
+		if (frequencyOf(me.getProgramId(), monday) == IskurReportFrequency.DAILY) {
+			throw new ConflictException(Texts.forRequest("error.iskurWeekSentByDay"));
+		}
 		IskurWorkWeek week = editableWeek(me, monday);
 		AppUser intern = requireUser(actorId);
 		List<IskurWorkEntry> lines = entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId());
@@ -166,19 +190,23 @@ public class IskurWorkWeekService {
 		Instant now = calendar.now();
 		week.submit(now);
 		IskurWorkWeek saved = savedOrConflict(() -> weeks.saveAndFlush(week));
-		history.submitted(saved, now);
+		history.submitted(saved, null, now);
+		notifyReviewers(me, saved, "notification.iskurWeekSubmitted", intern.getFullName());
+		return response(me, monday, saved);
+	}
+
+	/** Tells whoever reviews this person's log that something was sent; {@code details} fill the text's body. */
+	void notifyReviewers(IskurPlacement me, IskurWorkWeek week, String key, Object... details) {
 		Set<UUID> reviewers = IskurLeaderReviewService.reviewersOf(me, placements.findByTeamId(me.getTeamId()));
-		String href = "/student/team/weeks/" + saved.getId();
+		String href = "/student/team/weeks/" + week.getId();
 		if (reviewers.isEmpty()) {
 			// A leader's own week, or a member's in a team without a leader: the coordinators review it.
 			reviewers = fallbackReviewers(me);
-			href = "/coordinator/programs/" + me.getProgramId() + "/iskur/weeks/" + saved.getId();
+			href = "/coordinator/programs/" + me.getProgramId() + "/iskur/weeks/" + week.getId();
 		}
 		String link = href;
 		users.findAllById(reviewers).forEach(reviewer -> notifications.create(reviewer, NotificationCategory.GENERAL,
-				Texts.get(reviewer, "notification.iskurWeekSubmitted.title"),
-				Texts.get(reviewer, "notification.iskurWeekSubmitted.body", intern.getFullName()), link));
-		return response(me, monday, saved);
+				Texts.get(reviewer, key + ".title"), Texts.get(reviewer, key + ".body", details), link));
 	}
 
 	/** Answers a revision or a rejection once; the program's coordinators are told. */
@@ -189,21 +217,23 @@ public class IskurWorkWeekService {
 		requireOpenProgram(me.getProgramId());
 		IskurWorkWeek week = weeks.findByProgramIdAndUserIdAndWeekStart(me.getProgramId(), actorId, monday)
 				.orElseThrow(() -> new ConflictException(Texts.forRequest("error.iskurWeekNotDecided")));
-		if (week.getStatus() != IskurWeekStatus.REVISION_REQUESTED && week.getStatus() != IskurWeekStatus.REJECTED) {
-			throw new ConflictException(Texts.forRequest("error.iskurWeekNotDecided"));
+		requireObjectable(week, "error.iskurWeekNotDecided");
+		Instant now = calendar.now();
+		week.object(request.objection().strip(), now);
+		IskurWorkWeek saved = savedOrConflict(() -> weeks.saveAndFlush(week));
+		history.objected(saved, null, request.objection().strip(), now);
+		AppUser intern = requireUser(actorId);
+		notifyCoordinators(me, intern, "notification.iskurWeekObjection", monday);
+		return response(me, monday, saved);
+	}
+
+	static void requireObjectable(IskurReviewedLog log, String notDecidedKey) {
+		if (log.getStatus() != IskurWeekStatus.REVISION_REQUESTED && log.getStatus() != IskurWeekStatus.REJECTED) {
+			throw new ConflictException(Texts.forRequest(notDecidedKey));
 		}
-		if (week.getObjection() != null) {
+		if (log.getObjection() != null) {
 			throw new ConflictException(Texts.forRequest("error.iskurWeekObjected"));
 		}
-		Instant now = calendar.now();
-		week.setObjection(request.objection().strip());
-		week.setObjectedAt(now);
-		week.setUpdatedAt(now);
-		IskurWorkWeek saved = savedOrConflict(() -> weeks.saveAndFlush(week));
-		history.objected(saved, request.objection().strip(), now);
-		AppUser intern = requireUser(actorId);
-		notifyCoordinators(me, intern, monday);
-		return response(me, monday, saved);
 	}
 
 	IskurWeekResponse response(IskurPlacement me, LocalDate monday, @Nullable IskurWorkWeek week) {
@@ -239,8 +269,14 @@ public class IskurWorkWeekService {
 				: users.findById(reviewers.iterator().next())
 						.map(user -> new IskurWeekResponse.Person(user.getId(), user.getFullName()))
 						.orElse(null);
+		IskurReportTimeline timeline = IskurReportTimeline.of(frequencies, me.getProgramId());
+		IskurReportFrequency frequency = timeline.on(monday);
+		boolean daily = frequency == IskurReportFrequency.DAILY;
+		List<IskurDayLog> days = !frequency.sendsDays() ? List.of()
+				: IskurDayLog.of(lines, mentoring,
+						week == null ? List.of() : workDays.findByWeekIdOrderByWorkDateAsc(week.getId()));
 		return new IskurWeekResponse(monday, week == null ? null : week.getId(), status, editable,
-				editable && (!lines.isEmpty() || mentoring.minutes() > 0),
+				editable && !daily && (!lines.isEmpty() || mentoring.minutes() > 0),
 				week == null ? null : week.getSubmittedAt(), week == null ? null : decision(week),
 				week == null ? null : objection(week), reviewer, split,
 				totals(lines, mentoring), new IskurWeekResponse.Mentoring(mentoring.meetingCount(),
@@ -250,7 +286,52 @@ public class IskurWorkWeekService {
 								.map(day -> new IskurWeekResponse.MentoringDay(day.date(), day.minutes()))
 								.toList()),
 				needsSupport, lines.stream().map(IskurWorkWeekService::entry).toList(), weekTasks, options,
-				history.of(week));
+				history.of(week), frequency, upcoming(timeline, calendar.weekStartOf(calendar.today())),
+				days.stream().map(day -> workDay(day, daily, editable)).toList(),
+				daily ? IskurDayLog.approved(days) : null);
+	}
+
+	private IskurWeekResponse.WorkDay workDay(IskurDayLog day, boolean daily, boolean weekEditable) {
+		LocalDate today = calendar.today();
+		IskurWorkDay sent = day.sent();
+		boolean locked = daily && sent != null && !sent.getStatus().editable();
+		return new IskurWeekResponse.WorkDay(day.date(), day.status(), day.missed(today),
+				weekEditable && !locked && !day.date().isAfter(today), weekEditable && day.sendable(today),
+				sent == null ? null : sent.getSubmittedAt(), day.totals(), sent == null ? null : decision(sent),
+				sent == null ? null : objection(sent));
+	}
+
+	static IskurReportFrequencyResponse.@Nullable Upcoming upcoming(IskurReportTimeline timeline, LocalDate thisWeek) {
+		IskurReportFrequencyChange change = timeline.after(thisWeek);
+		return change == null ? null
+				: new IskurReportFrequencyResponse.Upcoming(change.getFrequency(), change.getEffectiveFrom());
+	}
+
+	/** The days of the week that are over, have logged work and were not sent, for a program that sends days. */
+	List<LocalDate> missedDays(AppUser intern, UUID programId, LocalDate monday) {
+		IskurWorkWeek week = weeks.findByProgramIdAndUserIdAndWeekStart(programId, intern.getId(), monday).orElse(null);
+		LocalDate today = calendar.today();
+		return IskurDayLog.of(week == null ? List.of()
+				: entries.findByWeekIdOrderByEntryDateAscSortOrderAsc(week.getId()), tally.of(intern, monday),
+				week == null ? List.of() : workDays.findByWeekIdOrderByWorkDateAsc(week.getId())).stream()
+				.filter(day -> day.missed(today))
+				.map(IskurDayLog::date)
+				.toList();
+	}
+
+	/** Days for a notification or a mail: "16.11, 17.11". */
+	static String dayList(Collection<LocalDate> dates) {
+		return dates.stream().sorted().map(DAY::format).collect(Collectors.joining(", "));
+	}
+
+	IskurReportFrequency frequencyOf(UUID programId, LocalDate monday) {
+		return IskurReportTimeline.of(frequencies, programId).on(monday);
+	}
+
+	private static void requireUnlocked(Set<LocalDate> locked, LocalDate date) {
+		if (locked.contains(date)) {
+			throw new ConflictException(Texts.forRequest("error.iskurDayLocked"));
+		}
 	}
 
 	static IskurWeekResponse.@Nullable Split split(IskurPlacement placement) {
@@ -277,7 +358,7 @@ public class IskurWorkWeekService {
 				.sum();
 	}
 
-	IskurWeekResponse.@Nullable Decision decision(IskurWorkWeek week) {
+	IskurWeekResponse.@Nullable Decision decision(IskurReviewedLog week) {
 		Instant decidedAt = week.getDecidedAt();
 		if (week.getDecision() == null || decidedAt == null) {
 			return null;
@@ -292,7 +373,7 @@ public class IskurWorkWeekService {
 				Boolean.TRUE.equals(week.getCheckOutputsSufficient()), decidedAt, decidedBy);
 	}
 
-	static IskurWeekResponse.@Nullable Objection objection(IskurWorkWeek week) {
+	static IskurWeekResponse.@Nullable Objection objection(IskurReviewedLog week) {
 		String text = week.getObjection();
 		Instant at = week.getObjectedAt();
 		return text == null || at == null ? null : new IskurWeekResponse.Objection(text, at);
@@ -372,7 +453,7 @@ public class IskurWorkWeekService {
 	}
 
 	/** The week to change, created on the first save; a sent or decided week is locked. */
-	private IskurWorkWeek editableWeek(IskurPlacement me, LocalDate monday) {
+	IskurWorkWeek editableWeek(IskurPlacement me, LocalDate monday) {
 		IskurWorkWeek week = weeks.findByProgramIdAndUserIdAndWeekStart(me.getProgramId(), me.getUserId(), monday)
 				.orElseGet(() -> savedOrConflict(() -> weeks.saveAndFlush(
 						new IskurWorkWeek(me.getProgramId(), me.getUserId(), monday, calendar.now()))));
@@ -383,7 +464,7 @@ public class IskurWorkWeekService {
 	}
 
 	/** A Monday no later than this week's (next week cannot be logged yet) and not before the placement's week. */
-	private LocalDate requireReachable(IskurPlacement me, LocalDate weekStart) {
+	LocalDate requireReachable(IskurPlacement me, LocalDate weekStart) {
 		LocalDate monday = IskurTaskService.requireMonday(PeerReportCalendar.requirePlausible(weekStart));
 		if (monday.isAfter(calendar.weekStartOf(calendar.today()))) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurWeekFuture"));
@@ -394,7 +475,7 @@ public class IskurWorkWeekService {
 		return monday;
 	}
 
-	private void requireOpenProgram(UUID programId) {
+	void requireOpenProgram(UUID programId) {
 		Optional<Program> program = programs.findById(programId);
 		if (program.isPresent() && program.get().getStatus() == ProgramStatus.COMPLETED) {
 			throw new InvalidRequestException(Texts.forRequest("error.iskurProgramArchived"));
@@ -427,21 +508,20 @@ public class IskurWorkWeekService {
 	}
 
 	/** The objection goes to the coordinators of the intern's unit (18 Dec: a coordinator sees only their units). */
-	private void notifyCoordinators(IskurPlacement me, AppUser intern, LocalDate monday) {
+	void notifyCoordinators(IskurPlacement me, AppUser intern, String key, LocalDate date) {
 		users.findAllById(fallbackReviewers(me))
 				.forEach(coordinator -> notifications.create(coordinator, NotificationCategory.GENERAL,
-						Texts.get(coordinator, "notification.iskurWeekObjection.title"),
-						Texts.get(coordinator, "notification.iskurWeekObjection.body", intern.getFullName(),
-								monday.toString()),
+						Texts.get(coordinator, key + ".title"),
+						Texts.get(coordinator, key + ".body", intern.getFullName(), date.toString()),
 						"/coordinator/programs/" + me.getProgramId() + "/iskur"));
 	}
 
-	private IskurPlacement placementOf(UUID actorId) {
+	IskurPlacement placementOf(UUID actorId) {
 		return interns.currentPlacement(actorId)
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurNotPlaced")));
 	}
 
-	private AppUser requireUser(UUID userId) {
+	AppUser requireUser(UUID userId) {
 		return users.findById(userId)
 				.orElseThrow(() -> new ResourceNotFoundException(Texts.forRequest("error.iskurNotPlaced")));
 	}

@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.BadgeKind;
 import com.dps.teknokent.domain.BadgeStatus;
 import com.dps.teknokent.domain.IskurSummaryAccess;
-import com.dps.teknokent.domain.IskurWeekStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.domain.PeerTopicCategory;
@@ -40,7 +39,6 @@ import com.dps.teknokent.dto.responses.ManagementSummaryResponse.Sessions;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse.Topic;
 import com.dps.teknokent.dto.responses.ProgramCountsResponse;
 import com.dps.teknokent.entity.AppUser;
-import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
@@ -193,10 +191,7 @@ public class ManagementSummaryService {
 		Instant end = period.end(now);
 		Set<UUID> people = new HashSet<>(requests.findRequesterIdsWhoAskedIn(programId, start, end));
 		people.addAll(checkIns.findUserIdsCheckedIn(programId, start, end));
-		workWeeks.findByProgramIdAndWeekStartBetween(programId, period.from(), period.last()).stream()
-				.filter(week -> week.getStatus() != IskurWeekStatus.DRAFT)
-				.map(IskurWorkWeek::getUserId)
-				.forEach(people::add);
+		people.addAll(workWeeks.findUserIdsWhoSentIn(programId, period.from(), period.last()));
 		for (Meeting meeting : held) {
 			if (meeting.getMentor() != null) {
 				people.add(meeting.getMentor().getId());

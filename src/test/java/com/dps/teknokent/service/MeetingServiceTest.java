@@ -85,6 +85,8 @@ class MeetingServiceTest {
 	private MeetingAssistantShareService shareService;
 	@Mock
 	private PeerMeetingReportRepository peerMeetingReportRepository;
+	@Mock
+	private IskurDayLock iskurDayLock;
 
 	private MeetingService meetingService;
 
@@ -108,7 +110,8 @@ class MeetingServiceTest {
 				mentorMeetingTargets,
 				startupAccessService,
 				shareService,
-				peerMeetingReportRepository);
+				peerMeetingReportRepository,
+				iskurDayLock);
 		lenient().when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(any()))
 				.thenReturn(List.of());
 	}

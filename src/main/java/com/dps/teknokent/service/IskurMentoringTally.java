@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import org.springframework.stereotype.Component;
 
@@ -39,6 +40,11 @@ class IskurMentoringTally {
 
 	/** Monday to Sunday, and whether a peer meeting of the week is still to come. */
 	record Week(List<Day> days, boolean meetingsAhead) {
+
+		/** The same week with only the days {@code date} keeps. */
+		Week on(Predicate<LocalDate> date) {
+			return new Week(days.stream().filter(day -> date.test(day.date())).toList(), meetingsAhead);
+		}
 
 		int meetingCount() {
 			return days.stream().mapToInt(Day::meetingCount).sum();

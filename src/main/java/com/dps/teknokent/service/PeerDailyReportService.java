@@ -64,6 +64,7 @@ public class PeerDailyReportService {
 	private final PeerWeeklyReportRepository weeklyRepository;
 	private final PeerReportStatuses statuses;
 	private final AppUserRepository userRepository;
+	private final IskurDayLock dayLock;
 
 	/** The five day cards of the week starting on {@code weekStart} (a Monday). */
 	@Transactional(readOnly = true)
@@ -308,12 +309,16 @@ public class PeerDailyReportService {
 				.orElseThrow(() -> new ResourceNotFoundException("Peer activity not found: " + activityId));
 	}
 
-	/** An activity belongs to its day: once the day is sent (or approved) its activities are fixed too. */
+	/**
+	 * An activity belongs to its day: once the day is sent (or approved) its activities are fixed too, whether as a
+	 * daily report or as an İŞKUR work day.
+	 */
 	private void requireDayEditable(AppUser mentor, LocalDate date) {
 		PeerReportAccess.requireEditable(dailyRepository.findByMentorIdAndReportDate(mentor.getId(), date)
 				.map(PeerDailyReport::getStatus)
 				.orElse(null));
 		requireWeekOpen(mentor, date);
+		dayLock.requireMentoringOpen(mentor.getId(), date);
 	}
 
 	/**

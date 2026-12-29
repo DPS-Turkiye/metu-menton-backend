@@ -48,6 +48,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamChangeRequestRepository;
+import com.dps.teknokent.repository.IskurWorkDayRepository;
 import com.dps.teknokent.repository.IskurWorkWeekRepository;
 import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
@@ -70,6 +71,7 @@ class CoordinatorPeerOverviewServiceTest {
 	private final IskurTaskRepository tasks = mock(IskurTaskRepository.class);
 	private final IskurTeamChangeRequestRepository teamChanges = mock(IskurTeamChangeRequestRepository.class);
 	private final IskurWorkWeekRepository workWeeks = mock(IskurWorkWeekRepository.class);
+	private final IskurWorkDayRepository workDays = mock(IskurWorkDayRepository.class);
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final AppUser actor = user("Koordinatör");
 	private final AppUser mentor = user("Ece Mentor");
@@ -83,7 +85,8 @@ class CoordinatorPeerOverviewServiceTest {
 	void setUp() {
 		PeerReportCalendar calendar = new PeerReportCalendar(ZONE, Clock.fixed(NOW, ZoneOffset.UTC));
 		service = new CoordinatorPeerOverviewService(featureAccess, requests, meetings, meetingReports, weeklyReports,
-				tasks, teamChanges, workWeeks, users, new PeerReportStatuses(weeklyReports, calendar), calendar);
+				tasks, teamChanges, workWeeks, workDays, users, new PeerReportStatuses(weeklyReports, calendar),
+				calendar);
 		program = semester(true, true);
 		when(featureAccess.of(any(), any())).thenAnswer(call -> call.<Program>getArgument(1).features());
 		when(requests.findByProgramIdInAndStatusIn(anyCollection(), anyCollection())).thenReturn(rows);
@@ -260,8 +263,9 @@ class CoordinatorPeerOverviewServiceTest {
 		when(teamChanges.countByProgramIdInAndStatus(anyCollection(), eq(IskurTeamChangeStatus.PENDING)))
 				.thenReturn(1L);
 		when(workWeeks.countByProgramIdInAndObjectedAtAfter(anyCollection(), eq(days(-14)))).thenReturn(2L);
+		when(workDays.countObjectedAfter(anyCollection(), eq(days(-14)))).thenReturn(3L);
 
-		assertThat(service.of(actor, List.of(program), NOW, FROM, TO).needsCoordinator()).isEqualTo(4);
+		assertThat(service.of(actor, List.of(program), NOW, FROM, TO).needsCoordinator()).isEqualTo(7);
 	}
 
 	@Test

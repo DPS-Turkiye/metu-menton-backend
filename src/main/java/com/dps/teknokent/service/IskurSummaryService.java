@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurSummaryAccess;
 import com.dps.teknokent.domain.IskurTaskState;
 import com.dps.teknokent.domain.IskurTaskStatus;
@@ -40,6 +41,7 @@ import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
+import com.dps.teknokent.repository.IskurReportFrequencyRepository;
 import com.dps.teknokent.repository.IskurTaskRepository;
 import com.dps.teknokent.repository.IskurTeamRepository;
 import com.dps.teknokent.repository.IskurWorkEntryRepository;
@@ -69,6 +71,7 @@ class IskurSummaryService {
 	private final IskurTaskRepository tasks;
 	private final IskurWorkEntryRepository entries;
 	private final IskurWorkWeekRepository weeks;
+	private final IskurReportFrequencyRepository frequencies;
 	private final AppUserRepository users;
 
 	/** Only someone who runs İŞKUR in all the program's units reads its totals. */
@@ -148,11 +151,16 @@ class IskurSummaryService {
 				.toList();
 	}
 
-	/** Logs of the weeks that begin in the period, touch the program's dates and are over. */
+	/**
+	 * Logs of the weeks that begin in the period, touch the program's dates and are over. A week sent only day by day
+	 * has no weekly log to send.
+	 */
 	private @Nullable WeeklyLogs logs(SummaryPeriod period, List<IskurPlacement> placed) {
+		IskurReportTimeline timeline = IskurReportTimeline.of(frequencies, period.program().getId());
 		List<LocalDate> mondays = period.finishedWeeks(IskurSummaryService::weeksBeginningIn, calendar.today())
 				.stream()
 				.map(SummaryPeriod.Week::first)
+				.filter(monday -> timeline.on(monday) != IskurReportFrequency.DAILY)
 				.toList();
 		if (mondays.isEmpty()) {
 			return null;

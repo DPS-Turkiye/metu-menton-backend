@@ -35,6 +35,7 @@ import com.dps.teknokent.domain.MeetingProposalStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.NotificationCategory;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.requests.CreateMeetingRequest;
@@ -288,6 +289,46 @@ class MeetingProposalServiceTest {
 		InOrder order = inOrder(mentorshipRequestRepository, meetingRepository);
 		order.verify(mentorshipRequestRepository).findForUpdate(requestId);
 		order.verify(meetingRepository).findForUpdate(existing.getId());
+	}
+
+	@Test
+	void aPeerSessionsNewTimeCannotBeAcceptedOnceItHasPassed() {
+		Meeting meeting = scheduledMeeting();
+		MentorshipRequest match = new MentorshipRequest();
+		match.setSupportArea(PeerTopicCategory.CAREER_INTERNSHIP.name());
+		meeting.setMentorshipRequest(match);
+		Instant original = meeting.getScheduledAt();
+		MeetingProposal proposal = lateProposal(meeting);
+
+		assertThatThrownBy(() -> service.accept(lead.getId(), proposal.getId())).isInstanceOf(ConflictException.class);
+		assertThat(meeting.getScheduledAt()).isEqualTo(original);
+
+		// Nor as a new session, when the old one was cancelled meanwhile.
+		meeting.setStatus(MeetingStatus.CANCELLED);
+		assertThatThrownBy(() -> service.accept(lead.getId(), proposal.getId())).isInstanceOf(ConflictException.class);
+		verify(meetingService, never()).createSettled(any());
+		assertThat(proposal.getStatus()).isEqualTo(MeetingProposalStatus.PENDING);
+	}
+
+	@Test
+	void aStartupMeetingsNewTimeCanStillBeAcceptedLate() {
+		Meeting meeting = scheduledMeeting();
+		MeetingProposal proposal = lateProposal(meeting);
+
+		service.accept(lead.getId(), proposal.getId());
+
+		assertThat(proposal.getStatus()).isEqualTo(MeetingProposalStatus.CONFIRMED);
+		assertThat(meeting.getScheduledAt()).isEqualTo(proposal.getScheduledAt());
+	}
+
+	/** The mentor said yes; the proposed time went by before the other side answered. */
+	private MeetingProposal lateProposal(Meeting meeting) {
+		MeetingProposal proposal = pending(meeting.getId());
+		proposal.setScheduledAt(Instant.now().minus(1, ChronoUnit.DAYS));
+		proposal.setMentorAcceptedAt(Instant.now().minus(2, ChronoUnit.DAYS));
+		when(proposalRepository.findById(proposal.getId())).thenReturn(Optional.of(proposal));
+		when(meetingRepository.findById(meeting.getId())).thenReturn(Optional.of(meeting));
+		return proposal;
 	}
 
 	@Test

@@ -38,6 +38,7 @@ import com.dps.teknokent.domain.BadgeCode;
 import com.dps.teknokent.domain.BadgeSource;
 import com.dps.teknokent.domain.BadgeStatus;
 import com.dps.teknokent.domain.IskurGroupTaskScope;
+import com.dps.teknokent.domain.IskurReportFrequency;
 import com.dps.teknokent.domain.IskurTaskKind;
 import com.dps.teknokent.domain.IskurTeamRole;
 import com.dps.teknokent.domain.IskurWeekStatus;
@@ -54,9 +55,11 @@ import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurGroupTask;
 import com.dps.teknokent.entity.IskurPlacement;
+import com.dps.teknokent.entity.IskurReportFrequencyChange;
 import com.dps.teknokent.entity.IskurTask;
 import com.dps.teknokent.entity.IskurTeam;
 import com.dps.teknokent.entity.IskurUnit;
+import com.dps.teknokent.entity.IskurWorkDay;
 import com.dps.teknokent.entity.IskurWorkEntry;
 import com.dps.teknokent.entity.IskurWorkWeek;
 import com.dps.teknokent.entity.Meeting;
@@ -296,6 +299,49 @@ class ManagementSummaryIntegrationTest {
 				.andExpect(jsonPath("$.previous.iskur.hours.countedTo").value("2027-02-14"))
 				.andExpect(jsonPath("$.previous.iskur.hours.targetMinutes").value(660))
 				.andExpect(jsonPath("$.previous.iskur.logs.expected").value(2));
+	}
+
+	@Test
+	void aDailyProgramCountsItsApprovedDaysAndHasNoWeeklyLogs() throws Exception {
+		place(ayse, media, (short) 2, "2027-02-10T09:00:00Z");
+		reportsFrom("2027-03-08", IskurReportFrequency.DAILY);
+		log(ayse, "2027-03-01", IskurWeekStatus.APPROVED, 600);
+		IskurWorkWeek daily = log(ayse, "2027-03-08", IskurWeekStatus.DRAFT, 300);
+		day(daily, "2027-03-08", IskurWeekStatus.APPROVED);
+		line(daily, "2027-03-09", IskurWorkEntryKind.TEAM, 120, 2);
+		day(daily, "2027-03-09", IskurWeekStatus.SUBMITTED);
+		line(daily, "2027-03-10", IskurWorkEntryKind.TEAM, 60, 3);
+		line(daily, "2027-03-11", IskurWorkEntryKind.TEAM, 40, 4);
+		day(daily, "2027-03-11", IskurWeekStatus.APPROVED);
+		// Mert only wrote his day down: Ayşe's approved day of the same date says nothing about it.
+		log(mert, "2027-03-08", IskurWeekStatus.DRAFT, 70);
+		// This week is not over, so its approved day waits like a weekly log does.
+		day(log(ayse, "2027-03-15", IskurWeekStatus.DRAFT, 90), "2027-03-15", IskurWeekStatus.APPROVED);
+
+		march(coordinator)
+				.andExpect(jsonPath("$.period.iskur.hours.countedTo").value("2027-03-14"))
+				.andExpect(jsonPath("$.period.iskur.hours.minutes").value(940))
+				.andExpect(jsonPath("$.period.iskur.hours.targetMinutes").value(1320))
+				// Only the week before the change was sent as a week.
+				.andExpect(jsonPath("$.period.iskur.logs.expected").value(1))
+				.andExpect(jsonPath("$.period.iskur.logs.sent").value(1));
+		summary(coordinator, spring, "2027-03-08", "2027-03-14")
+				.andExpect(jsonPath("$.period.iskur.hours.minutes").value(340))
+				.andExpect(jsonPath("$.period.iskur.logs").value(nullValue()))
+				.andExpect(jsonPath("$.period.peer.people.activeStudents").value(1));
+	}
+
+	@Test
+	void aDaySentForReadingCountsOnlyOnceItsWeekIsSent() throws Exception {
+		place(ayse, media, (short) 2, "2027-02-10T09:00:00Z");
+		reportsFrom("2027-03-01", IskurReportFrequency.BOTH);
+		day(log(ayse, "2027-03-01", IskurWeekStatus.SUBMITTED, 600), "2027-03-01", IskurWeekStatus.SUBMITTED);
+		day(log(ayse, "2027-03-08", IskurWeekStatus.DRAFT, 300), "2027-03-08", IskurWeekStatus.SUBMITTED);
+
+		march(coordinator)
+				.andExpect(jsonPath("$.period.iskur.hours.minutes").value(600))
+				.andExpect(jsonPath("$.period.iskur.logs.expected").value(2))
+				.andExpect(jsonPath("$.period.iskur.logs.sent").value(1));
 	}
 
 	@Test
@@ -654,18 +700,32 @@ class ManagementSummaryIntegrationTest {
 		entityManager.persist(placement);
 	}
 
-	private void log(AppUser student, String monday, IskurWeekStatus status, int teamMinutes) {
+	private IskurWorkWeek log(AppUser student, String monday, IskurWeekStatus status, int teamMinutes) {
 		IskurWorkWeek week = new IskurWorkWeek(spring.getId(), student.getId(), LocalDate.parse(monday), NOW);
 		week.setStatus(status);
 		entityManager.persist(week);
-		line(week, IskurWorkEntryKind.TEAM, teamMinutes, 0);
+		line(week, monday, IskurWorkEntryKind.TEAM, teamMinutes, 0);
 		// Support work is not team work.
-		line(week, IskurWorkEntryKind.SUPPORT_ACTIVITY, 45, 1);
+		line(week, monday, IskurWorkEntryKind.SUPPORT_ACTIVITY, 45, 1);
+		return week;
 	}
 
-	private void line(IskurWorkWeek week, IskurWorkEntryKind kind, int minutes, int order) {
+	private void day(IskurWorkWeek week, String date, IskurWeekStatus status) {
+		IskurWorkDay day = new IskurWorkDay(week.getId(), LocalDate.parse(date), NOW);
+		day.submit(NOW);
+		day.setStatus(status);
+		entityManager.persist(day);
+	}
+
+	private void reportsFrom(String monday, IskurReportFrequency frequency) {
+		IskurReportFrequencyChange change = new IskurReportFrequencyChange(spring.getId(), LocalDate.parse(monday));
+		change.choose(frequency, coordinator.getId(), NOW);
+		entityManager.persist(change);
+	}
+
+	private void line(IskurWorkWeek week, String date, IskurWorkEntryKind kind, int minutes, int order) {
 		IskurWorkEntry line = new IskurWorkEntry(week.getId(), kind, order, NOW);
-		line.setEntryDate(week.getWeekStart());
+		line.setEntryDate(LocalDate.parse(date));
 		line.setTitle("Afiş tasarımı");
 		line.setMinutes(minutes);
 		entityManager.persist(line);

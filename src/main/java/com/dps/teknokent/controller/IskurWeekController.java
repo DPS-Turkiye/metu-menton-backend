@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.dps.teknokent.dto.requests.ActorRequest;
+import com.dps.teknokent.dto.requests.IskurDayDecisionRequest;
 import com.dps.teknokent.dto.requests.IskurSupportEntryRequest;
 import com.dps.teknokent.dto.requests.IskurWeekDecisionRequest;
 import com.dps.teknokent.dto.requests.IskurWeekObjectionRequest;
@@ -24,6 +25,7 @@ import com.dps.teknokent.dto.responses.IskurLeaderWeekResponse;
 import com.dps.teknokent.dto.responses.IskurWeekResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.IskurLeaderReviewService;
+import com.dps.teknokent.service.IskurWorkDayService;
 import com.dps.teknokent.service.IskurWorkWeekService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +40,7 @@ import lombok.RequiredArgsConstructor;
 public class IskurWeekController {
 
 	private final IskurWorkWeekService iskurWorkWeekService;
+	private final IskurWorkDayService iskurWorkDayService;
 	private final IskurLeaderReviewService iskurLeaderReviewService;
 
 	@GetMapping("/week")
@@ -72,6 +75,22 @@ public class IskurWeekController {
 		return iskurWorkWeekService.object(CurrentActor.resolve(request.actorId()), weekStart, request);
 	}
 
+	@PostMapping("/week/{weekStart}/days/{date}/submit")
+	public IskurWeekResponse submitDay(@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart,
+			@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+			@RequestBody(required = false) @Nullable ActorRequest request) {
+		return iskurWorkDayService.submit(CurrentActor.resolve(request == null ? null : request.actorId()), weekStart,
+				date);
+	}
+
+	@PostMapping("/week/{weekStart}/days/{date}/objection")
+	public IskurWeekResponse objectToDay(
+			@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart,
+			@PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+			@Valid @RequestBody IskurWeekObjectionRequest request) {
+		return iskurWorkDayService.object(CurrentActor.resolve(request.actorId()), weekStart, date, request);
+	}
+
 	@GetMapping("/leader/weeks")
 	public IskurLeaderQueueResponse queue(@RequestParam(required = false) UUID actorId,
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate weekStart) {
@@ -88,5 +107,11 @@ public class IskurWeekController {
 	public IskurLeaderWeekResponse decide(@PathVariable UUID weekId,
 			@Valid @RequestBody IskurWeekDecisionRequest request) {
 		return iskurLeaderReviewService.decide(CurrentActor.resolve(request.actorId()), weekId, request);
+	}
+
+	@PostMapping("/leader/weeks/{weekId}/days/decision")
+	public IskurLeaderWeekResponse decideDays(@PathVariable UUID weekId,
+			@Valid @RequestBody IskurDayDecisionRequest request) {
+		return iskurLeaderReviewService.decideDays(CurrentActor.resolve(request.actorId()), weekId, request);
 	}
 }

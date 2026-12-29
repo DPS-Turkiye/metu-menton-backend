@@ -99,6 +99,7 @@ public class MentorshipRequestService {
 	private final MeetingProposalRepository meetingProposalRepository;
 	private final PeerBusyTimes peerBusyTimes;
 	private final MentorEmailAccess mentorEmailAccess;
+	private final IskurDayLock iskurDayLock;
 
 	/**
 	 * The caller names one of their own scopes; none named is their own team's, never "everyone".
@@ -743,6 +744,10 @@ public class MentorshipRequestService {
 		if (meeting == null) {
 			if (scheduledAt == null) {
 				return;
+			}
+			// A typed time may lie in the past, in an İŞKUR day the mentor already sent.
+			if (isPeer(request)) {
+				iskurDayLock.requireMentoringOpen(request.getMentor().getId(), scheduledAt);
 			}
 			int minutes = minutesAt(request, scheduledAt);
 			meeting = meetingRepository.saveAndFlush(withPlace(Meeting.forLoggedEntry(

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -143,6 +144,8 @@ class MentorshipRequestServiceTest {
 
 	@Mock
 	private PeerBusyTimes peerBusyTimes;
+	@Mock
+	private IskurDayLock iskurDayLock;
 
 	@InjectMocks
 	private MentorshipRequestService mentorshipRequestService;
@@ -467,6 +470,20 @@ class MentorshipRequestServiceTest {
 
 		assertThat(request.getStatus()).isEqualTo(MentorshipRequestStatus.ACCEPTED);
 		verify(meetingRepository, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void decide_acceptingAPeerRequestWithATimeInADayTheMentorAlreadySentIsRefused() {
+		MentorshipRequest request = stubRequestForItsMentor(MentorshipRequestStatus.PENDING);
+		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
+		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
+		doThrow(new ConflictException("sent")).when(iskurDayLock)
+				.requireMentoringOpen(MENTOR_ID, MeetingSlotTimes.parseMachineSlot("2026-01-05T10:00"));
+
+		assertThatThrownBy(() -> mentorshipRequestService.decide(REQUEST_ID, new DecideMentorshipRequest(MENTOR_ID,
+				MentorshipRequestStatus.ACCEPTED, "Görüşme saati: 2026-01-05T10:00", null)))
+				.isInstanceOf(ConflictException.class).hasMessage("sent");
+		verify(meetingRepository, never()).saveAndFlush(any(Meeting.class));
 	}
 
 	@Test
