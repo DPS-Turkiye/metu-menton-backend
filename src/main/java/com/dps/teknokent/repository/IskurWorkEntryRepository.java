@@ -32,10 +32,15 @@ public interface IskurWorkEntryRepository extends JpaRepository<IskurWorkEntry, 
 			+ "where w.id = e.weekId and w.userId in :userIds group by w.userId")
 	List<UserMoment> lastEntryOf(@Param("userIds") Collection<UUID> userIds);
 
-	/** Minutes of one kind worked from {@code first} to {@code last}, in the program's logs of these statuses. */
+	/**
+	 * Minutes of one kind worked from {@code first} to {@code last}, in the program's logs of these statuses and on its
+	 * approved days: a "daily" week is never sent, and only its days are approved, so no line counts twice.
+	 */
 	@Query("""
 			select coalesce(sum(entry.minutes), 0) from IskurWorkEntry entry, IskurWorkWeek week
-			where week.id = entry.weekId and week.programId = :programId and week.status in :statuses
+			where week.id = entry.weekId and week.programId = :programId and (week.status in :statuses
+			or exists (select day.id from IskurWorkDay day where day.weekId = week.id
+			and day.workDate = entry.entryDate and day.status = com.dps.teknokent.domain.IskurWeekStatus.APPROVED))
 			and entry.kind = :kind and entry.entryDate between :first and :last""")
 	long sumMinutes(@Param("programId") UUID programId, @Param("kind") IskurWorkEntryKind kind,
 			@Param("statuses") Collection<IskurWeekStatus> statuses, @Param("first") LocalDate first,

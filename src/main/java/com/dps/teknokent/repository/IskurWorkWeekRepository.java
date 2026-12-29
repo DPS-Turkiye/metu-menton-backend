@@ -33,5 +33,12 @@ public interface IskurWorkWeekRepository extends JpaRepository<IskurWorkWeek, UU
 			+ "where w.userId in :userIds group by w.userId")
 	List<UserMoment> lastWeekActivityOf(@Param("userIds") Collection<UUID> userIds);
 
-	List<IskurWorkWeek> findByProgramIdAndWeekStartBetween(UUID programId, LocalDate first, LocalDate last);
+	/** Who sent a log, or a day of one, for a week that begins from {@code first} to {@code last}. */
+	@Query("""
+			select distinct week.userId from IskurWorkWeek week
+			where week.programId = :programId and week.weekStart between :first and :last
+			and (week.status <> com.dps.teknokent.domain.IskurWeekStatus.DRAFT
+			or exists (select day.id from IskurWorkDay day where day.weekId = week.id))""")
+	List<UUID> findUserIdsWhoSentIn(@Param("programId") UUID programId, @Param("first") LocalDate first,
+			@Param("last") LocalDate last);
 }
