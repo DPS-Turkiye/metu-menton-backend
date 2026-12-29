@@ -102,6 +102,7 @@ public class AdminStudentProgramService {
 	 */
 	@Transactional
 	public StudentProgramChangeResponse correctKind(UUID actorId, UUID programId, UUID userId) {
+		coordinatorProgramService.requireCoordinatorOrAdmin(actorId);
 		lockSemesters();
 		Program current = coordinatorProgramService.requireManagedProgram(actorId, programId);
 		coordinatorProgramService.requireAssigned(actorId, current, ProgramFeature.PEER_MENTORING);
