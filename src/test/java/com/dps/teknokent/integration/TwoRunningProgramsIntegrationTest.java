@@ -24,6 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -209,6 +210,28 @@ class TwoRunningProgramsIntegrationTest {
 				.orElseThrow().getStatus()).isEqualTo(ProgramMentorStatus.REJECTED);
 		mockMvc.perform(get("/api/peer-mentoring/mentors").with(as(iskurStudent)))
 				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	// The badge they held keeps them on the old list, where there is no answer left to correct.
+	@Test
+	void aCorrectedMentorIsNoLongerAStudentOnTheOldProgramsList() throws Exception {
+		mockMvc.perform(post("/api/coordinator/programs/{id}/badges/awards", iskur.getId())
+				.with(as(iskurCoordinator)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"userId\":\"" + iskurMentor.getId() + "\"}")).andExpect(status().is2xxSuccessful());
+		roster(iskurCoordinator, iskur).andExpect(studentHere(iskurMentor, true));
+
+		correct(iskurCoordinator, iskur, iskurMentor).andExpect(status().isOk());
+
+		roster(iskurCoordinator, iskur).andExpect(studentHere(iskurMentor, false));
+	}
+
+	private ResultActions roster(AppUser actor, Program in) throws Exception {
+		return mockMvc.perform(get("/api/coordinator/programs/{id}/badges/roster", in.getId()).with(as(actor)))
+				.andExpect(status().isOk());
+	}
+
+	private static ResultMatcher studentHere(AppUser person, boolean expected) {
+		return jsonPath("$[?(@.userId == '" + person.getId() + "')].programStudent").value(expected);
 	}
 
 	@Test

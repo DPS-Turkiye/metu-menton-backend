@@ -35,7 +35,9 @@ public record GateBadgeRowResponse(
 		/* A student account, whose semester the admin can change; false for a gate holder who is not one. */
 		boolean student,
 		/* On the program's İŞKUR intern list: without the badge they still work in İŞKUR ("Rozet bekleniyor"). */
-		boolean iskurIntern) {
+		boolean iskurIntern,
+		/* A student of this program now; false for someone listed for its badge only, e.g. moved to another program. */
+		boolean programStudent) {
 
 	/**
 	 * The person's Prism training in the program, for its coordinators and admins only: when they said they finished
