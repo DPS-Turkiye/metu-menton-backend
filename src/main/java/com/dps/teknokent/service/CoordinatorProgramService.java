@@ -394,6 +394,15 @@ public class CoordinatorProgramService {
 		}
 	}
 
+	/**
+	 * A completed semester comes back only while no other of its kind runs; {@code semesters} were read under the lock.
+	 */
+	static void requireMayComeBack(List<Program> semesters, Program program) {
+		if (program.getStatus() == ProgramStatus.COMPLETED && program.getProgramType() == ProgramType.SEMESTER) {
+			requireNoneRunning(semesters, program.kind());
+		}
+	}
+
 	/** Taslak → Aktif. Only an admin launches, and only a program with an approved coordinator to run it. */
 	@Transactional
 	public CoordinatorProgramResponse.Detail launch(UUID actorId, UUID programId) {
@@ -427,9 +436,8 @@ public class CoordinatorProgramService {
 		if (program.getStatus() == ProgramStatus.DRAFT) {
 			throw new InvalidRequestException("A draft program is launched by an admin, not archived.");
 		}
-		if (!archived && program.getStatus() == ProgramStatus.COMPLETED
-				&& program.getProgramType() == ProgramType.SEMESTER) {
-			requireNoneRunning(semesters, program.kind());
+		if (!archived) {
+			requireMayComeBack(semesters, program);
 		}
 		program.setStatus(archived ? ProgramStatus.COMPLETED : ProgramStatus.ACTIVE);
 		programRepository.save(program);

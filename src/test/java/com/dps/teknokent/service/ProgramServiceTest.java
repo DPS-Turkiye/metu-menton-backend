@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.dps.teknokent.domain.Edition;
 import com.dps.teknokent.domain.PermissionSource;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
@@ -518,6 +520,37 @@ class ProgramServiceTest {
 				.isInstanceOf(InvalidRequestException.class)
 				.hasMessageContaining("admin");
 		assertThat(draft.getStatus()).isEqualTo(ProgramStatus.DRAFT);
+	}
+
+	@Test
+	void setStatusBringsNoSemesterBackBesideARunningOneOfItsKind() {
+		Program old = semester(PROGRAM_ID, ProgramStatus.COMPLETED, ProgramFeature.PEER_MENTORING,
+				ProgramFeature.ISKUR);
+		Program running = semester(OTHER_PROGRAM_ID, ProgramStatus.ACTIVE, ProgramFeature.PEER_MENTORING,
+				ProgramFeature.ISKUR, ProgramFeature.OFFICE_HOURS);
+		when(domainLookupService.requireUser(COORDINATOR_ID)).thenReturn(coordinator());
+		when(programRepository.lockAllOfType(ProgramType.SEMESTER)).thenReturn(List.of(old, running));
+		when(programRepository.findById(PROGRAM_ID)).thenReturn(Optional.of(old));
+
+		assertThatThrownBy(() -> programService.setStatus(COORDINATOR_ID, PROGRAM_ID, ProgramStatus.ACTIVE))
+				.isInstanceOfSatisfying(ConflictException.class, refused -> assertThat(refused.code())
+						.isEqualTo(CoordinatorProgramService.SEMESTER_OF_KIND_RUNNING));
+		assertThat(old.getStatus()).isEqualTo(ProgramStatus.COMPLETED);
+
+		running.setFeatures(Set.of(ProgramFeature.PEER_MENTORING));
+		when(programRepository.save(old)).thenReturn(old);
+		when(appUserRepository.findAllById(any())).thenReturn(List.of(coordinator()));
+		programService.setStatus(COORDINATOR_ID, PROGRAM_ID, ProgramStatus.ACTIVE);
+		assertThat(old.getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+	}
+
+	private static Program semester(UUID id, ProgramStatus status, ProgramFeature... features) {
+		Program semester = program();
+		semester.setId(id);
+		semester.setProgramType(ProgramType.SEMESTER);
+		semester.setFeatures(Set.of(features));
+		semester.setStatus(status);
+		return semester;
 	}
 
 	@Test
