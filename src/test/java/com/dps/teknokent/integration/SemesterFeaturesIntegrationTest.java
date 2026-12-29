@@ -173,6 +173,22 @@ class SemesterFeaturesIntegrationTest {
 	}
 
 	@Test
+	void aRunningSemesterDoesNotBecomeASecondOneOfARunningKind() throws Exception {
+		Program peer = semester(ProgramStatus.ACTIVE, EnumSet.of(ProgramFeature.PEER_MENTORING));
+
+		setFeatures(peer, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("SEMESTER_OF_KIND_RUNNING"));
+		assertThat(programs.findById(peer.getId()).orElseThrow().features())
+				.containsExactly(ProgramFeature.PEER_MENTORING);
+
+		setFeatures(peer, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.OFFICE_HOURS)
+				.andExpect(status().isOk());
+		Program draft = semester(ProgramStatus.DRAFT, EnumSet.of(ProgramFeature.PEER_MENTORING));
+		setFeatures(draft, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR).andExpect(status().isOk());
+	}
+
+	@Test
 	void anInvalidSetIsRefusedWithItsCode() throws Exception {
 		setFeatures(semester, admin, ProgramFeature.ISKUR)
 				.andExpect(status().isBadRequest())

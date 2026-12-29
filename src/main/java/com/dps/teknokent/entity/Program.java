@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 
@@ -134,6 +135,10 @@ public class Program {
 
 	public boolean has(ProgramFeature feature) {
 		return features().contains(feature);
+	}
+
+	public ProgramKind kind() {
+		return ProgramKind.of(features());
 	}
 
 	/** Sets a semester's switches; the caller has checked the set with {@link ProgramFeature#validSet}. */
