@@ -32,4 +32,6 @@ public interface IskurWorkWeekRepository extends JpaRepository<IskurWorkWeek, UU
 	@Query("select new com.dps.teknokent.repository.UserMoment(w.userId, max(coalesce(w.submittedAt, w.createdAt))) from IskurWorkWeek w "
 			+ "where w.userId in :userIds group by w.userId")
 	List<UserMoment> lastWeekActivityOf(@Param("userIds") Collection<UUID> userIds);
+
+	List<IskurWorkWeek> findByProgramIdAndWeekStartBetween(UUID programId, LocalDate first, LocalDate last);
 }

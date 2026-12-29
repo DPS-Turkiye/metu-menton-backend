@@ -307,13 +307,13 @@ public class PeerMentoringService {
 		return active.stream().sorted().toList();
 	}
 
-	/** Whether the student's program takes requests now; a student in no program has nobody to ask. */
+	/** Whether the student's program takes requests now; a student in no program has none that is closed. */
 	@Transactional(readOnly = true)
 	public PeerRequestWindowResponse requestWindow(UUID actorId) {
 		return new PeerRequestWindowResponse(menteeProgramService.programOf(requireStudent(actorId))
 				.flatMap(programRepository::findById)
-				.filter(Program::takesPeerRequests)
-				.isPresent());
+				.map(Program::takesPeerRequests)
+				.orElse(true));
 	}
 
 	/** The student's own requests ({@code MENTEE}), or the ones a peer mentor received ({@code MENTOR}). */

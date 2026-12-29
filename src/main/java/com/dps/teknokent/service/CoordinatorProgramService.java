@@ -343,10 +343,10 @@ public class CoordinatorProgramService {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programFeaturesDraftOnly"));
 		}
 		ProgramKind kind = ProgramKind.of(features);
-		if (program.getStatus() == ProgramStatus.ACTIVE && kind != program.kind() && semesters.stream()
-				.anyMatch(other -> other.getStatus() == ProgramStatus.ACTIVE && other.kind() == kind)) {
-			throw new ConflictException(Texts.forRequest("error.semesterOfKindRunning"), SEMESTER_OF_KIND_RUNNING);
+		if (program.getStatus() == ProgramStatus.ACTIVE && kind != program.kind()) {
+			requireNoneRunning(semesters, kind);
 		}
+		boolean becomesPeerProgram = kind == ProgramKind.PEER_MENTORING && kind != program.kind();
 		Set<ProgramFeature> before = program.features();
 		Set<ProgramFeature> switchedOff = EnumSet.noneOf(ProgramFeature.class);
 		switchedOff.addAll(before);
@@ -356,6 +356,10 @@ public class CoordinatorProgramService {
 			throw new ProgramWorkOpenException(Texts.forRequest("error.programFeatureWorkOpen"), blockers);
 		}
 		program.setFeatures(features);
+		if (becomesPeerProgram && program.getStatus() == ProgramStatus.ACTIVE) {
+			// As at a first launch: the coordinator opens the requests.
+			program.setPeerRequestsOpen(false);
+		}
 		if (program.has(ProgramFeature.PEER_MENTORING)) {
 			program.setIndividualMentees(true);
 		}
@@ -370,6 +374,9 @@ public class CoordinatorProgramService {
 	 */
 	@Transactional
 	public CoordinatorProgramResponse.Detail setPeerRequestsOpen(UUID actorId, UUID programId, boolean open) {
+		requireCoordinatorOrAdmin(actorId);
+		// A launch may be completing this semester: without the lock this save would bring it back.
+		programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireSettingsEditor(actorId, programId);
 		requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
 		if (program.kind() != ProgramKind.PEER_MENTORING || program.getStatus() != ProgramStatus.ACTIVE) {
@@ -379,6 +386,12 @@ public class CoordinatorProgramService {
 		programRepository.save(program);
 		log.info("Program {} mentee requests {} by {}", programId, open ? "opened" : "closed", actorId);
 		return detailOf(actorId, program);
+	}
+
+	private static void requireNoneRunning(List<Program> semesters, ProgramKind kind) {
+		if (semesters.stream().anyMatch(other -> other.getStatus() == ProgramStatus.ACTIVE && other.kind() == kind)) {
+			throw new ConflictException(Texts.forRequest("error.semesterOfKindRunning"), SEMESTER_OF_KIND_RUNNING);
+		}
 	}
 
 	/** Taslak → Aktif. Only an admin launches, and only a program with an approved coordinator to run it. */
@@ -403,13 +416,20 @@ public class CoordinatorProgramService {
 
 	/**
 	 * Archiving marks the program COMPLETED, which makes it read-only here. Mentorships are not closed:
-	 * they belong to the team and mentor, and may continue in another program.
+	 * they belong to the team and mentor, and may continue in another program. A completed semester does not come back
+	 * while another one of its kind runs.
 	 */
 	@Transactional
 	public CoordinatorProgramResponse.Detail setArchived(UUID actorId, UUID programId, boolean archived) {
+		requireCoordinatorOrAdmin(actorId);
+		List<Program> semesters = programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireManagedProgram(actorId, programId);
 		if (program.getStatus() == ProgramStatus.DRAFT) {
 			throw new InvalidRequestException("A draft program is launched by an admin, not archived.");
+		}
+		if (!archived && program.getStatus() == ProgramStatus.COMPLETED
+				&& program.getProgramType() == ProgramType.SEMESTER) {
+			requireNoneRunning(semesters, program.kind());
 		}
 		program.setStatus(archived ? ProgramStatus.COMPLETED : ProgramStatus.ACTIVE);
 		programRepository.save(program);

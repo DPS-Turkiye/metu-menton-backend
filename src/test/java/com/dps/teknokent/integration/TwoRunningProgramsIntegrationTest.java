@@ -281,6 +281,27 @@ class TwoRunningProgramsIntegrationTest {
 				.param("programId", in.getId().toString()).with(as(actor)));
 	}
 
+	@Test
+	void aStudentWithoutAProgramIsNotToldThatRequestsAreClosed() throws Exception {
+		AppUser student = user("Deniz Ak", UserRole.MENTEE, null);
+		directory(student);
+
+		window(student).andExpect(jsonPath("$.open").value(true));
+	}
+
+	@Test
+	void aRunningProgramThatTurnsIntoAPeerProgramWaitsForItsCoordinator() throws Exception {
+		peer.setStatus(ProgramStatus.COMPLETED);
+		programRepository.saveAndFlush(peer);
+		window(iskurStudent).andExpect(jsonPath("$.open").value(true));
+
+		mockMvc.perform(put("/api/coordinator/programs/{id}/features", iskur.getId()).with(as(admin))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"features\":[\"PEER_MENTORING\"]}"))
+				.andExpect(status().isOk());
+
+		window(iskurStudent).andExpect(jsonPath("$.open").value(false));
+	}
+
 	private ResultActions window(AppUser student) throws Exception {
 		return mockMvc.perform(get("/api/peer-mentoring/request-window").with(as(student)))
 				.andExpect(status().isOk());
