@@ -160,7 +160,7 @@ public class CoordinatorCalendarService {
 					mentor.getFullName(),
 					meeting.getOrganization().getId(),
 					session.match().getRequester().getFullName(),
-					category == null ? null : category.turkishLabel(),
+					category == null ? null : Texts.forRequest("peerTopic." + category.name()),
 					session.sequence(),
 					meeting.getMeetLink(),
 					null,

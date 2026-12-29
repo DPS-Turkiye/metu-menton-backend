@@ -32,9 +32,7 @@ import com.dps.teknokent.dto.requests.CreateMentorAvailabilityRuleRequest;
 import com.dps.teknokent.dto.requests.CreateMentorAvailabilitySlotRequest;
 import com.dps.teknokent.dto.requests.UpdateMentorProfileRequest;
 import com.dps.teknokent.dto.responses.MentorProfileResponse;
-import com.dps.teknokent.dto.responses.MentorRatingResponse;
 import com.dps.teknokent.service.MentorProfileService;
-import com.dps.teknokent.service.MentorRatingService;
 
 @WebMvcTest(MentorProfileController.class)
 @Import(SecurityConfig.class)
@@ -45,8 +43,6 @@ class MentorProfileControllerTest {
 
 	@MockitoBean
 	private MentorProfileService mentorProfileService;
-	@MockitoBean
-	private MentorRatingService mentorRatingService;
 
 	@Test
 	void requiresAuthentication() throws Exception {
@@ -102,15 +98,11 @@ class MentorProfileControllerTest {
 			""";
 
 	@Test
-	void anyoneSignedInCanReadAMentorsRating() throws Exception {
+	void hasNoRatingToReadEvenForTheMentor() throws Exception {
 		UUID mentor = UUID.fromString("00000000-0000-0000-0000-000000000701");
-		when(mentorRatingService.rating(mentor)).thenReturn(new MentorRatingResponse(4.8, 12, java.util.List.of()));
 
-		mockMvc.perform(get("/api/mentors/{id}/rating", mentor)
-				.with(signedInAs(UUID.fromString("00000000-0000-0000-0000-000000000801"), UserRole.MENTOR)))
-				.andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-				.andExpect(jsonPath("$.average").value(4.8))
-				.andExpect(jsonPath("$.feedbackCount").value(12));
+		mockMvc.perform(get("/api/mentors/{id}/rating", mentor).with(signedInAs(mentor, UserRole.MENTOR)))
+				.andExpect(status().isNotFound());
 	}
 
 	@Test

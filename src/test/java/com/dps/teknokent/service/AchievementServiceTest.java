@@ -254,11 +254,10 @@ class AchievementServiceTest {
 				BadgeCode.SESSIONS_10, BadgeCode.HOURS_25, BadgeCode.WELL_RATED, BadgeCode.ACTIVE_MENTEE);
 		assertThat(rows.get(0).earned()).isTrue();
 		assertThat(rows.get(0).awardedAt()).isEqualTo(MONDAY);
-		assertThat(rows.get(1)).isEqualTo(new AchievementProgressResponse(BadgeCode.SESSIONS_10, false, null, 4, 10,
-				null, null));
+		assertThat(rows.get(1)).isEqualTo(new AchievementProgressResponse(BadgeCode.SESSIONS_10, false, null, 4, 10));
 		assertThat(rows.get(2).current()).isEqualTo(360);
 		assertThat(rows.get(2).target()).isEqualTo(1500);
-		assertThat(rows.get(3).averageTarget()).isEqualTo(4.5);
+		assertThat(rows.get(3).target()).isEqualTo(5);
 	}
 
 	private Meeting held(Instant at, int minutes) {
