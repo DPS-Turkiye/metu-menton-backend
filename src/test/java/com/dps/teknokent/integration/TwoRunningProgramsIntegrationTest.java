@@ -108,7 +108,8 @@ class TwoRunningProgramsIntegrationTest {
 		admin = user("Admin Test", UserRole.ADMIN, null);
 		iskurCoordinator = user("İŞKUR Koordinatörü", UserRole.COORDINATOR, null);
 		peerCoordinator = user("Akran Koordinatörü", UserRole.COORDINATOR, null);
-		iskur = program("İŞKUR 2027", iskurCoordinator, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR);
+		iskur = program("İŞKUR 2027", iskurCoordinator, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR,
+				ProgramFeature.OFFICE_HOURS);
 		peer = program("Akran Mentörlüğü 2027", peerCoordinator, ProgramFeature.PEER_MENTORING);
 		peer.setPeerRequestsOpen(false);
 		programRepository.saveAndFlush(peer);
