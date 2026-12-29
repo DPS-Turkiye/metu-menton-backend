@@ -1,7 +1,6 @@
 package com.dps.teknokent.service;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
@@ -16,7 +15,6 @@ import com.dps.teknokent.dto.responses.UserResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.Program;
-import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
@@ -25,15 +23,14 @@ import com.dps.teknokent.util.EmailDomains;
 import com.dps.teknokent.util.Texts;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 
 /**
  * ODTÜ's e-mail sign-up for students, until ODTÜ's own login exists. The address that proves someone is a student
  * is the one in the Firebase token, verified and under metu.edu.tr; nothing in the request body can stand in for
- * it. The account is an approved mentee of the one running peer-mentoring program, and what the student typed about
+ * it. The account is an approved mentee of the running program their İŞKUR answer picks ({@link StudentProgramLookup}),
+ * and what the student typed about
  * their department and year sits in institution_person as a SIGNUP row, which ODTÜ's login later takes over.
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class StudentSignupService {
@@ -46,8 +43,6 @@ public class StudentSignupService {
 
 	public static final String EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
 	public static final String STUDENT_EMAIL_DOMAIN_REQUIRED = "STUDENT_EMAIL_DOMAIN_REQUIRED";
-	public static final String NO_STUDENT_PROGRAM = "NO_STUDENT_PROGRAM";
-	public static final String SEVERAL_STUDENT_PROGRAMS = "SEVERAL_STUDENT_PROGRAMS";
 
 	private final AppUserRepository users;
 	private final StudentProgramLookup studentPrograms;
@@ -65,7 +60,7 @@ public class StudentSignupService {
 			throw new InvalidRequestException(Texts.forRequest("error.emailAlreadyRegistered"),
 					RegistrationService.EMAIL_ALREADY_REGISTERED);
 		}
-		Program program = requireTheStudentProgram();
+		Program program = studentPrograms.require(request.iskurStudent());
 
 		AppUser student = new AppUser();
 		student.setEmail(email);
@@ -96,20 +91,6 @@ public class StudentSignupService {
 		}
 		emailDomainPolicy.requireAllowed(email);
 		return email;
-	}
-
-	/**
-	 * Students join the one running peer-mentoring program; with none, or more than one, there is no right guess. The
-	 * student only hears that sign-up is closed; the log says why, for whoever runs the deployment.
-	 */
-	private Program requireTheStudentProgram() {
-		List<Program> running = studentPrograms.running();
-		if (running.size() == 1) {
-			return running.getFirst();
-		}
-		log.warn("Student sign-up refused: {} active peer-mentoring programs, exactly one is needed", running.size());
-		throw new ConflictException(Texts.forRequest("error.studentSignupClosed"),
-				running.isEmpty() ? NO_STUDENT_PROGRAM : SEVERAL_STUDENT_PROGRAMS);
 	}
 
 	private static InstitutionPerson signupRecord(AppUser student, RegisterStudentRequest request) {

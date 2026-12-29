@@ -80,6 +80,10 @@ public class AppUser {
 	@Column(name = "program_id")
 	private UUID programId;
 
+	/** An ODTÜ login made this student's account and they have not said yet whether they are an İŞKUR student. */
+	@Column(name = "program_question_open", nullable = false)
+	private boolean programQuestionOpen;
+
 	@Column(name = "job_title")
 	private String jobTitle;
 

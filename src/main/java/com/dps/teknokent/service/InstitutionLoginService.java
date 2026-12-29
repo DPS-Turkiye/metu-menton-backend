@@ -292,8 +292,15 @@ public class InstitutionLoginService {
 		return user;
 	}
 
-	/** The same program an e-mail sign-up joins. With none or several the student still gets in, without one. */
+	/**
+	 * The same program an e-mail sign-up joins. While students are asked about İŞKUR they get in without one and
+	 * answer on their first page; with none or several running they get in without one too.
+	 */
 	private void joinTheStudentProgram(AppUser student) {
+		if (studentPrograms.asksAboutIskur()) {
+			student.setProgramQuestionOpen(true);
+			return;
+		}
 		List<Program> running = studentPrograms.running();
 		if (running.size() == 1) {
 			student.setProgramId(running.getFirst().getId());

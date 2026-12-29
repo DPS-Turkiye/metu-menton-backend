@@ -48,6 +48,8 @@ class EditionPathFilterTest {
 				"/api/coordinator/programs/" + ID + "/office-hours/students",
 				"/api/coordinator/programs/" + ID + "/peer-categories",
 				"/api/coordinator/programs/" + ID + "/peer-requests",
+				"/api/coordinator/programs/" + ID + "/students/" + ID + "/kind-correction",
+				"/api/programs/student-kinds",
 				"/api/coordinator/peer-matches",
 				"/api/coordinator/iskur/weeks/summary",
 				"/api/coordinator/programs/" + ID + "/iskur/workspace",

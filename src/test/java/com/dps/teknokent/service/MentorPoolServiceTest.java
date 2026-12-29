@@ -689,7 +689,7 @@ class MentorPoolServiceTest {
 		Program open = program();
 		when(programRepository.findAllById(List.of(PROGRAM_ID))).thenReturn(List.of(open));
 		doThrow(new InvalidRequestException("Bu program yalnızca ODTÜ e-postalarına açık."))
-				.when(programEligibilityService).requirePerson(open, mentor.getEmail());
+				.when(programEligibilityService).requireMentor(open, mentor);
 
 		assertThatThrownBy(() -> service.choosePrograms("uid-1", List.of(PROGRAM_ID)))
 				.isInstanceOf(InvalidRequestException.class)

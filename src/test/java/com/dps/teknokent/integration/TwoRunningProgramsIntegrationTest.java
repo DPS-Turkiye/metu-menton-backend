@@ -57,6 +57,7 @@ import com.dps.teknokent.repository.ProgramPeerCategoryRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.service.MentorshipRequestService;
+import com.dps.teknokent.service.StudentProgramLookup;
 
 /**
  * An İŞKUR semester and a peer mentoring semester outside İŞKUR running at once (Trello #127): their mentors and
@@ -180,6 +181,95 @@ class TwoRunningProgramsIntegrationTest {
 				.andExpect(jsonPath("$.mentors[*].id").value(Matchers.contains(iskurMentor.getId().toString())));
 		candidates(iskurCoordinator, peer).andExpect(status().isOk())
 				.andExpect(jsonPath("$.mentors[*].id").value(Matchers.contains(peerMentor.getId().toString())));
+	}
+
+	@Test
+	void theCoordinatorOfAStudentsProgramCorrectsAWrongAnswerAndNobodyElseDoes() throws Exception {
+		correct(peerCoordinator, iskur, iskurStudent).andExpect(status().isBadRequest());
+		correct(iskurCoordinator, iskur, peerStudent).andExpect(status().isNotFound());
+		correct(iskurStudent, iskur, iskurStudent).andExpect(status().is4xxClientError());
+		assertThat(programOf(iskurStudent)).isEqualTo(iskur.getId());
+		assertThat(programOf(peerStudent)).isEqualTo(peer.getId());
+
+		correct(iskurCoordinator, iskur, iskurStudent).andExpect(status().isOk())
+				.andExpect(jsonPath("$.toProgramId").value(peer.getId().toString()));
+		assertThat(programOf(iskurStudent)).isEqualTo(peer.getId());
+		correct(iskurCoordinator, peer, iskurStudent).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void aCorrectedMentorStaysApprovedInTheOtherProgramAndLeavesTheOldPool() throws Exception {
+		correct(iskurCoordinator, iskur, iskurMentor).andExpect(status().isOk())
+				.andExpect(jsonPath("$.movedMentorRow").value(true));
+
+		assertThat(programMentorRepository.findByProgramIdAndMentorId(peer.getId(), iskurMentor.getId())
+				.orElseThrow().getStatus()).isEqualTo(ProgramMentorStatus.ACCEPTED);
+		assertThat(programMentorRepository.findByProgramIdAndMentorId(iskur.getId(), iskurMentor.getId())
+				.orElseThrow().getStatus()).isEqualTo(ProgramMentorStatus.REJECTED);
+		mockMvc.perform(get("/api/peer-mentoring/mentors").with(as(iskurStudent)))
+				.andExpect(jsonPath("$").isEmpty());
+	}
+
+	@Test
+	void openWorkKeepsAStudentWhereTheyAre() throws Exception {
+		ask(iskurStudent, iskurMentor).andExpect(status().isCreated());
+
+		correct(iskurCoordinator, iskur, iskurStudent).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.blockers[0].kind").value("OPEN_REQUEST"));
+
+		assertThat(programOf(iskurStudent)).isEqualTo(iskur.getId());
+	}
+
+	@Test
+	void withoutTheOtherKindRunningThereIsNothingToCorrectTo() throws Exception {
+		peer.setStatus(ProgramStatus.COMPLETED);
+		programRepository.saveAndFlush(peer);
+
+		correct(iskurCoordinator, iskur, iskurStudent).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value(StudentProgramLookup.NO_STUDENT_PROGRAM));
+		mockMvc.perform(get("/api/programs/student-kinds")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.running").value(Matchers.contains("ISKUR")));
+	}
+
+	@Test
+	void aStudentFromTheOdtuLoginAnswersOnceAndJoinsThatProgram() throws Exception {
+		AppUser newcomer = user("Deniz Ak", UserRole.MENTEE, null);
+		newcomer.setProgramQuestionOpen(true);
+		userRepository.saveAndFlush(newcomer);
+		mockMvc.perform(get("/api/programs/student-kinds")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.running").value(Matchers.contains("ISKUR", "PEER_MENTORING")));
+
+		mockMvc.perform(get("/api/student/program-question").with(as(newcomer)))
+				.andExpect(jsonPath("$.open").value(true));
+		answer(newcomer, false).andExpect(status().isOk()).andExpect(jsonPath("$.open").value(false));
+		assertThat(programOf(newcomer)).isEqualTo(peer.getId());
+
+		answer(newcomer, true).andExpect(status().isConflict());
+		assertThat(programOf(newcomer)).isEqualTo(peer.getId());
+	}
+
+	@Test
+	void aStudentNobodyAskedCannotPutThemselvesIntoAProgram() throws Exception {
+		AppUser removed = user("Deniz Ak", UserRole.MENTEE, null);
+
+		mockMvc.perform(get("/api/student/program-question").with(as(removed)))
+				.andExpect(jsonPath("$.open").value(false));
+		answer(removed, true).andExpect(status().isConflict());
+		assertThat(programOf(removed)).isNull();
+	}
+
+	private ResultActions correct(AppUser actor, Program in, AppUser student) throws Exception {
+		return mockMvc.perform(post("/api/coordinator/programs/{id}/students/{user}/kind-correction", in.getId(),
+				student.getId()).with(as(actor)));
+	}
+
+	private ResultActions answer(AppUser student, boolean iskurStudent) throws Exception {
+		return mockMvc.perform(put("/api/student/program-question").with(as(student))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"iskurStudent\":" + iskurStudent + "}"));
+	}
+
+	private UUID programOf(AppUser student) {
+		return userRepository.findById(student.getId()).orElseThrow().getProgramId();
 	}
 
 	private ResultActions programs(AppUser actor) throws Exception {

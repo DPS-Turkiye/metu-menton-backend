@@ -29,11 +29,13 @@ import com.dps.teknokent.dto.responses.ProgramInvitationResponse;
 import com.dps.teknokent.dto.responses.ProgramNameResponse;
 import com.dps.teknokent.dto.responses.ProgramResponse;
 import com.dps.teknokent.dto.responses.ProgramWeekResponse;
+import com.dps.teknokent.dto.responses.StudentProgramKindsResponse;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.ProgramCalendarService;
 import com.dps.teknokent.service.ProgramService;
 import com.dps.teknokent.service.ProgramWeekService;
+import com.dps.teknokent.service.StudentProgramLookup;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -48,10 +50,17 @@ public class ProgramController {
 	private final ProgramService programService;
 	private final ProgramCalendarService programCalendarService;
 	private final ProgramWeekService programWeekService;
+	private final StudentProgramLookup studentProgramLookup;
 
 	@GetMapping
 	public List<ProgramResponse> list(@RequestParam(required = false) UUID actorId) {
 		return programService.list(CurrentActor.resolve(actorId));
+	}
+
+	/** Which kinds of student program run, read by ODTÜ's sign-up form before anyone is signed in. No names. */
+	@GetMapping("/student-kinds")
+	public StudentProgramKindsResponse studentKinds() {
+		return studentProgramLookup.runningKinds();
 	}
 
 	/**

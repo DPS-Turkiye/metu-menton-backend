@@ -47,6 +47,7 @@ import com.dps.teknokent.dto.responses.ProgramEligibleEmailResponse;
 import com.dps.teknokent.dto.responses.ProgramEventResponse;
 import com.dps.teknokent.dto.responses.SyllabusPhasesResponse;
 import com.dps.teknokent.security.AppUserPrincipal;
+import com.dps.teknokent.service.AdminStudentProgramService;
 import com.dps.teknokent.service.CoordinatorProgramService;
 import com.dps.teknokent.service.MentorPoolService;
 import com.dps.teknokent.service.ProgramApprovalService;
@@ -64,6 +65,8 @@ class CoordinatorProgramControllerTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	@MockitoBean
+	private AdminStudentProgramService adminStudentProgramService;
 	@MockitoBean
 	private CoordinatorProgramService coordinatorProgramService;
 	@MockitoBean

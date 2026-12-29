@@ -40,8 +40,10 @@ import com.dps.teknokent.dto.responses.ProgramEventResponse;
 import com.dps.teknokent.dto.responses.ProgramMatchingResponse;
 import com.dps.teknokent.dto.responses.ProgramTeamDetailResponse;
 import com.dps.teknokent.dto.responses.ProgramTeamResponse;
+import com.dps.teknokent.dto.responses.StudentProgramChangeResponse;
 import com.dps.teknokent.dto.responses.SyllabusPhasesResponse;
 import com.dps.teknokent.security.CurrentActor;
+import com.dps.teknokent.service.AdminStudentProgramService;
 import com.dps.teknokent.service.CoordinatorProgramService;
 import com.dps.teknokent.service.MentorPoolService;
 import com.dps.teknokent.service.ProgramApprovalService;
@@ -64,6 +66,7 @@ public class CoordinatorProgramController {
 
 	private final CoordinatorProgramService coordinatorProgramService;
 	private final SemesterLaunchService semesterLaunchService;
+	private final AdminStudentProgramService adminStudentProgramService;
 	private final ProgramCoordinatorService programCoordinatorService;
 	private final ProgramLaunchService programLaunchService;
 	private final MentorPoolService mentorPoolService;
@@ -157,6 +160,12 @@ public class CoordinatorProgramController {
 			@PathVariable UUID id,
 			@Valid @RequestBody SetProgramFeaturesRequest request) {
 		return coordinatorProgramService.setFeatures(CurrentActor.resolve(request.actorId()), id, request.features());
+	}
+
+	/** Moves a student who answered the İŞKUR question wrong to the running program of the other kind. */
+	@PostMapping("/{id}/students/{userId}/kind-correction")
+	public StudentProgramChangeResponse correctStudentKind(@PathVariable UUID id, @PathVariable UUID userId) {
+		return adminStudentProgramService.correctKind(CurrentActor.requireSignedIn(), id, userId);
 	}
 
 	/** Opens or closes mentee requests of a peer mentoring program outside İŞKUR. */
