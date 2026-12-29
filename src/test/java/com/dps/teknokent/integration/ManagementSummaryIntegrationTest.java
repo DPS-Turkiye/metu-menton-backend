@@ -309,6 +309,8 @@ class ManagementSummaryIntegrationTest {
 		line(daily, "2027-03-10", IskurWorkEntryKind.TEAM, 60, 3);
 		line(daily, "2027-03-11", IskurWorkEntryKind.TEAM, 40, 4);
 		day(daily, "2027-03-11", IskurWeekStatus.APPROVED);
+		// Mert only wrote his day down: Ayşe's approved day of the same date says nothing about it.
+		log(mert, "2027-03-08", IskurWeekStatus.DRAFT, 70);
 		// This week is not over, so its approved day waits like a weekly log does.
 		day(log(ayse, "2027-03-15", IskurWeekStatus.DRAFT, 90), "2027-03-15", IskurWeekStatus.APPROVED);
 
