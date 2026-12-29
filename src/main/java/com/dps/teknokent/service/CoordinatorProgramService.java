@@ -343,9 +343,8 @@ public class CoordinatorProgramService {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programFeaturesDraftOnly"));
 		}
 		ProgramKind kind = ProgramKind.of(features);
-		if (program.getStatus() == ProgramStatus.ACTIVE && kind != program.kind() && semesters.stream()
-				.anyMatch(other -> other.getStatus() == ProgramStatus.ACTIVE && other.kind() == kind)) {
-			throw new ConflictException(Texts.forRequest("error.semesterOfKindRunning"), SEMESTER_OF_KIND_RUNNING);
+		if (program.getStatus() == ProgramStatus.ACTIVE && kind != program.kind()) {
+			requireNoneRunning(semesters, kind);
 		}
 		Set<ProgramFeature> before = program.features();
 		Set<ProgramFeature> switchedOff = EnumSet.noneOf(ProgramFeature.class);
@@ -362,6 +361,12 @@ public class CoordinatorProgramService {
 		programRepository.save(program);
 		log.info("Program {} features changed from {} to {} by {}", programId, before, program.features(), actorId);
 		return detailOf(actorId, program);
+	}
+
+	private static void requireNoneRunning(List<Program> semesters, ProgramKind kind) {
+		if (semesters.stream().anyMatch(other -> other.getStatus() == ProgramStatus.ACTIVE && other.kind() == kind)) {
+			throw new ConflictException(Texts.forRequest("error.semesterOfKindRunning"), SEMESTER_OF_KIND_RUNNING);
+		}
 	}
 
 	/** Taslak → Aktif. Only an admin launches, and only a program with an approved coordinator to run it. */
@@ -386,13 +391,20 @@ public class CoordinatorProgramService {
 
 	/**
 	 * Archiving marks the program COMPLETED, which makes it read-only here. Mentorships are not closed:
-	 * they belong to the team and mentor, and may continue in another program.
+	 * they belong to the team and mentor, and may continue in another program. A completed semester does not come back
+	 * while another one of its kind runs.
 	 */
 	@Transactional
 	public CoordinatorProgramResponse.Detail setArchived(UUID actorId, UUID programId, boolean archived) {
+		requireCoordinatorOrAdmin(actorId);
+		List<Program> semesters = programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireManagedProgram(actorId, programId);
 		if (program.getStatus() == ProgramStatus.DRAFT) {
 			throw new InvalidRequestException("A draft program is launched by an admin, not archived.");
+		}
+		if (!archived && program.getStatus() == ProgramStatus.COMPLETED
+				&& program.getProgramType() == ProgramType.SEMESTER) {
+			requireNoneRunning(semesters, program.kind());
 		}
 		program.setStatus(archived ? ProgramStatus.COMPLETED : ProgramStatus.ACTIVE);
 		programRepository.save(program);
