@@ -98,6 +98,8 @@ Authorization lives in the services, checked against the resolved caller:
 - **Mentors** see a startup's files while they have a live request with it or an ongoing mentorship
   (`PersonAccessService` rules).
 - **Team members** see their own startup's data; a person's profile is visible to people related to them.
+  The member list answers the startup profile's audience (`StartupAccessService.requireTeamStaffOrMentor`);
+  only the team and its staff get the e-mails, a mentor gets the list without them.
 - **Meetings**: two meetings form one room only when they share the Meet code *and* the start time. A mentor's
   personal Meet room is therefore not shared across teams or dates. Only participants of the current session on a
   code may use its assistant (live transcript, stop, report). A team member may update notes and mark a meeting

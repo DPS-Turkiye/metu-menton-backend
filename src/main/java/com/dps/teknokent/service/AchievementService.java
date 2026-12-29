@@ -122,8 +122,7 @@ public class AchievementService {
 			case FIRST_SESSION -> row(code, earned, active, progress.sessions(), 1);
 			case SESSIONS_10 -> row(code, earned, active, progress.sessions(), SESSIONS_FOR_TEN);
 			case HOURS_25 -> row(code, earned, active, progress.minutes(), MINUTES_FOR_HOURS);
-			case WELL_RATED -> new AchievementProgressResponse(code, earned, active.get(code),
-					progress.ratedFeedback(), RATINGS_FOR_WELL_RATED, progress.average(), AVERAGE_FOR_WELL_RATED);
+			case WELL_RATED -> row(code, earned, active, progress.ratedFeedback(), RATINGS_FOR_WELL_RATED);
 			case ACTIVE_MENTEE -> row(code, earned, active, progress.menteeSessions(), SESSIONS_FOR_ACTIVE_MENTEE);
 			default -> throw new IllegalStateException("Unhandled achievement " + code);
 			});
@@ -133,7 +132,7 @@ public class AchievementService {
 
 	private static AchievementProgressResponse row(BadgeCode code, boolean earned, Map<BadgeCode, Instant> active,
 			int current, int target) {
-		return new AchievementProgressResponse(code, earned, active.get(code), current, target, null, null);
+		return new AchievementProgressResponse(code, earned, active.get(code), current, target);
 	}
 
 	Progress progressOf(UUID userId) {

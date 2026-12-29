@@ -278,7 +278,8 @@ public class CoordinatorPeerHandMatchService {
 			return;
 		}
 		String title = Texts.get(reader, "notification.peerHandMatch.title");
-		String body = Texts.get(reader, bodyKey, other.getFullName(), category.turkishLabel(),
+		String body = Texts.get(reader, bodyKey, other.getFullName(),
+				Texts.get(reader, "peerTopic." + category.name()),
 				MeetingSlotTimes.formatForPeople(proposal.getScheduledAt(), reader.getPreferredLanguage()));
 		String withNote = note == null ? body : body + " " + Texts.get(reader, "notification.peerHandMatch.note", note);
 		notifications.create(reader, NotificationCategory.MEETING_CHANGE, title,
