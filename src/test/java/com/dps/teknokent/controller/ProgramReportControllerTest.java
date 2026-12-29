@@ -33,10 +33,12 @@ import com.dps.teknokent.domain.PeerMeetingFormat;
 import com.dps.teknokent.domain.PeerSessionCancelCategory;
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.domain.PeerTopicCategory;
+import com.dps.teknokent.dto.responses.ManagementDetailResponse;
 import com.dps.teknokent.dto.responses.ManagementSummaryResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
+import com.dps.teknokent.service.ManagementDetailService;
 import com.dps.teknokent.service.ManagementSummaryService;
 import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
@@ -60,6 +62,9 @@ class ProgramReportControllerTest {
 
 	@MockitoBean
 	private ManagementSummaryService managementSummaryService;
+
+	@MockitoBean
+	private ManagementDetailService managementDetailService;
 
 	@Test
 	void theManagementSummaryGoesToTheSignedInCallerForTheDaysAsked() throws Exception {
@@ -103,6 +108,29 @@ class ProgramReportControllerTest {
 				.andExpect(header().string("Content-Type", "application/pdf"))
 				.andExpect(header().string("Content-Disposition",
 						containsString("management-summary-2026-12-01-2026-12-31.pdf")));
+	}
+
+	@Test
+	void theDetailListIsAFileOfItsOwnInTheLanguageAskedFor() throws Exception {
+		String path = "/api/coordinator/programs/" + PROGRAM + "/management-detail/export";
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		LocalDate to = LocalDate.of(2026, 12, 31);
+		when(managementDetailService.detail(ACTOR, PROGRAM, from, to))
+				.thenReturn(new ManagementDetailResponse(from, to, List.of(), null));
+
+		mockMvc.perform(get(path).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(managementDetailService);
+
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Content-Disposition",
+						containsString("detay-listesi-2026-12-01-2026-12-31.xlsx")));
+		mockMvc.perform(get(path).with(signedInAs(ACTOR)).param("from", "2026-12-01").param("to", "2026-12-31")
+				.param("language", "EN"))
+				.andExpect(header().string("Content-Disposition",
+						containsString("detail-list-2026-12-01-2026-12-31.xlsx")));
+		verifyNoInteractions(managementSummaryService);
 	}
 
 	@Test

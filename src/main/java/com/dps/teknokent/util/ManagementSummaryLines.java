@@ -74,6 +74,11 @@ record ManagementSummaryLines(
 		return DateTimeFormatter.ofPattern("d MMMM yyyy", language.locale()).format(day);
 	}
 
+	static BigDecimal hours(int minutes) {
+		return BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP)
+				.stripTrailingZeros();
+	}
+
 	private static String days(Period period, AppLanguage language) {
 		LocalDate last = period.countedTo() == null ? period.to() : period.countedTo();
 		return day(period.from(), language) + " – " + day(last, language);
@@ -216,10 +221,7 @@ record ManagementSummaryLines(
 		}
 
 		private static @Nullable BigDecimal hours(@Nullable Integer minutes) {
-			return minutes == null
-					? null
-					: BigDecimal.valueOf(minutes).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP)
-							.stripTrailingZeros();
+			return minutes == null ? null : ManagementSummaryLines.hours(minutes.intValue());
 		}
 	}
 }
