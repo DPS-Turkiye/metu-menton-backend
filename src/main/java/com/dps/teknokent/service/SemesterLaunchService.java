@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -100,6 +101,10 @@ public class SemesterLaunchService {
 		Optional<Program> previous = semester && next.getStatus() == ProgramStatus.DRAFT
 				? runningBefore(next, semesters)
 				: Optional.empty();
+		if (semester && next.getStatus() == ProgramStatus.DRAFT && next.kind() == ProgramKind.PEER_MENTORING) {
+			// The first one starts closed until its coordinator opens it; a later one goes on as the last one ran.
+			next.setPeerRequestsOpen(previous.map(Program::isPeerRequestsOpen).orElse(false));
+		}
 		CoordinatorProgramResponse.Detail launched = coordinatorProgramService.launch(actorId, programId);
 		if (previous.isEmpty()) {
 			return launched;

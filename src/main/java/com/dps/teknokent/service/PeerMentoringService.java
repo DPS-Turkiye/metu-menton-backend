@@ -50,6 +50,7 @@ import com.dps.teknokent.dto.responses.PeerMentorDetailResponse;
 import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
+import com.dps.teknokent.dto.responses.PeerRequestWindowResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
@@ -304,6 +305,15 @@ public class PeerMentoringService {
 				? activeForMentor(requirePeerMentor(actorId))
 				: activeForStudent(requireStudent(actorId));
 		return active.stream().sorted().toList();
+	}
+
+	/** Whether the student's program takes requests now; a student in no program has nobody to ask. */
+	@Transactional(readOnly = true)
+	public PeerRequestWindowResponse requestWindow(UUID actorId) {
+		return new PeerRequestWindowResponse(menteeProgramService.programOf(requireStudent(actorId))
+				.flatMap(programRepository::findById)
+				.filter(Program::takesPeerRequests)
+				.isPresent());
 	}
 
 	/** The student's own requests ({@code MENTEE}), or the ones a peer mentor received ({@code MENTOR}). */

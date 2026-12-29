@@ -364,6 +364,23 @@ public class CoordinatorProgramService {
 		return detailOf(actorId, program);
 	}
 
+	/**
+	 * Opens or closes mentee requests of a running peer mentoring program outside İŞKUR. Closing stops new requests
+	 * only: open ones and matches go on, and the coordinator may still match by hand.
+	 */
+	@Transactional
+	public CoordinatorProgramResponse.Detail setPeerRequestsOpen(UUID actorId, UUID programId, boolean open) {
+		Program program = requireSettingsEditor(actorId, programId);
+		requireAssigned(actorId, program, ProgramFeature.PEER_MENTORING);
+		if (program.kind() != ProgramKind.PEER_MENTORING || program.getStatus() != ProgramStatus.ACTIVE) {
+			throw new InvalidRequestException(Texts.forRequest("error.peerRequestsSwitchUnavailable"));
+		}
+		program.setPeerRequestsOpen(open);
+		programRepository.save(program);
+		log.info("Program {} mentee requests {} by {}", programId, open ? "opened" : "closed", actorId);
+		return detailOf(actorId, program);
+	}
+
 	/** Taslak → Aktif. Only an admin launches, and only a program with an approved coordinator to run it. */
 	@Transactional
 	public CoordinatorProgramResponse.Detail launch(UUID actorId, UUID programId) {
@@ -800,7 +817,8 @@ public class CoordinatorProgramService {
 				peer.reportsToReview().size(),
 				peer.unscheduledMatches().size(),
 				peer.waitingRequests().size(),
-				peerOverview.nextReportDue(now));
+				peerOverview.nextReportDue(now),
+				program.kind() == ProgramKind.PEER_MENTORING ? program.isPeerRequestsOpen() : null);
 	}
 
 	/**

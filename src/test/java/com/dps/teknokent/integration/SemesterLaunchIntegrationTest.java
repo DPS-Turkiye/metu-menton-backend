@@ -341,6 +341,9 @@ class SemesterLaunchIntegrationTest {
 
 		assertThat(programs.findById(peer.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
 		assertThat(programs.findById(fall.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+		assertThat(programs.findById(peer.getId()).orElseThrow().takesPeerRequests())
+				.as("mentors first: requests wait for the coordinator").isFalse();
+		assertThat(programs.findById(fall.getId()).orElseThrow().takesPeerRequests()).isTrue();
 		assertThat(appUsers.findById(student.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
 		assertThat(appUsers.findById(mentor.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
 		assertThat(programMentors.findByProgramIdOrderByCreatedAtAsc(peer.getId())).isEmpty();
@@ -366,6 +369,8 @@ class SemesterLaunchIntegrationTest {
 		assertThat(programs.findById(peer.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.COMPLETED);
 		assertThat(programs.findById(spring.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
 		assertThat(appUsers.findById(peerStudent.getId()).orElseThrow().getProgramId()).isEqualTo(nextPeer.getId());
+		assertThat(programs.findById(nextPeer.getId()).orElseThrow().takesPeerRequests())
+				.as("the last one was open, so the next one is").isTrue();
 	}
 
 	@Test

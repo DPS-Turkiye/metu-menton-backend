@@ -26,6 +26,7 @@ import com.dps.teknokent.dto.requests.DecideProgramMentorRequest;
 import com.dps.teknokent.dto.requests.ExtractSyllabusPhasesRequest;
 import com.dps.teknokent.dto.requests.InviteProgramMentorRequest;
 import com.dps.teknokent.dto.requests.ReplaceProgramPhasesRequest;
+import com.dps.teknokent.dto.requests.SetPeerRequestsOpenRequest;
 import com.dps.teknokent.dto.requests.SetProgramArchivedRequest;
 import com.dps.teknokent.dto.requests.SetProgramFeaturesRequest;
 import com.dps.teknokent.dto.requests.TeamInviteInput;
@@ -156,6 +157,14 @@ public class CoordinatorProgramController {
 			@PathVariable UUID id,
 			@Valid @RequestBody SetProgramFeaturesRequest request) {
 		return coordinatorProgramService.setFeatures(CurrentActor.resolve(request.actorId()), id, request.features());
+	}
+
+	/** Opens or closes mentee requests of a peer mentoring program outside İŞKUR. */
+	@PutMapping("/{id}/peer-requests")
+	public CoordinatorProgramResponse.Detail setPeerRequestsOpen(
+			@PathVariable UUID id,
+			@Valid @RequestBody SetPeerRequestsOpenRequest request) {
+		return coordinatorProgramService.setPeerRequestsOpen(CurrentActor.requireSignedIn(), id, request.open());
 	}
 
 	@PutMapping("/{id}/archive")

@@ -56,6 +56,7 @@ import com.dps.teknokent.entity.MentorshipRequestMessage;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationItem;
 import com.dps.teknokent.entity.MentorshipRequestRecommendationRun;
 import com.dps.teknokent.entity.Organization;
+import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.RecommendationEvidenceSnapshot;
 import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
@@ -79,6 +80,8 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class MentorshipRequestService {
+
+	public static final String PEER_REQUESTS_CLOSED = "PEER_REQUESTS_CLOSED";
 
 	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final MentorshipRequestWorkspaceQuery mentorshipRequestWorkspaceQuery;
@@ -234,8 +237,12 @@ public class MentorshipRequestService {
 				&& !menteeProgramService.acceptedMentorIds(programId.get()).contains(mentor.getId())) {
 			throw new InvalidRequestException(Texts.forRequest("error.mentorOutsideProgram"));
 		}
+		Optional<Program> program = programId.flatMap(programRepository::findById);
+		if (program.isPresent() && !program.get().takesPeerRequests()) {
+			throw new ConflictException(Texts.forRequest("error.peerRequestsClosed"), PEER_REQUESTS_CLOSED);
+		}
 		MentorshipRequest mentorshipRequest = MentorshipRequest.fromRequest(request, requester, organization, mentor);
-		programId.flatMap(programRepository::findById).ifPresent(mentorshipRequest::setProgram);
+		program.ifPresent(mentorshipRequest::setProgram);
 		MentorshipRequest savedRequest = mentorshipRequestRepository.saveAndFlush(mentorshipRequest);
 		if (request.recommendationSnapshot() != null) {
 			saveRecommendationSnapshot(savedRequest, request.recommendationSnapshot());
