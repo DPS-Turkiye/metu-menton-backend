@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -629,10 +630,12 @@ public class BadgeService {
 		return latest;
 	}
 
+	/** A HashMap, as an achievement's null program id is looked up in it, and Map.of() throws on null. */
 	private Map<UUID, String> programNames(Collection<UUID> programIds) {
 		List<UUID> ids = programIds.stream().filter(Objects::nonNull).distinct().toList();
-		return ids.isEmpty() ? Map.of()
-				: programs.findAllById(ids).stream().collect(Collectors.toMap(Program::getId, Program::getName));
+		Map<UUID, String> names = new HashMap<>();
+		programs.findAllById(ids).forEach(program -> names.put(program.getId(), program.getName()));
+		return names;
 	}
 
 	/** Watched, tries and best score on the program's current training version, for those who started it. */

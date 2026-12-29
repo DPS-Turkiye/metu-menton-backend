@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.dps.teknokent.domain.PeerSessionState;
 import com.dps.teknokent.dto.responses.AdminOverviewResponse;
+import com.dps.teknokent.dto.responses.ManagementSummaryResponse;
 import com.dps.teknokent.dto.responses.PageResponse;
 import com.dps.teknokent.dto.responses.ProgramCancelledSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramMeetingFeedbackResponse;
@@ -21,6 +22,7 @@ import com.dps.teknokent.dto.responses.ProgramPeerSessionDetailResponse;
 import com.dps.teknokent.dto.responses.ProgramPeerSessionsResponse;
 import com.dps.teknokent.dto.responses.ProgramSessionsResponse;
 import com.dps.teknokent.security.CurrentActor;
+import com.dps.teknokent.service.ManagementSummaryService;
 import com.dps.teknokent.service.ProgramPeerSessionService;
 import com.dps.teknokent.service.ProgramReportService;
 import com.dps.teknokent.util.Downloads;
@@ -38,12 +40,26 @@ public class ProgramReportController {
 
 	private final ProgramReportService programReportService;
 	private final ProgramPeerSessionService programPeerSessionService;
+	private final ManagementSummaryService managementSummaryService;
 
 	@GetMapping("/report")
 	public AdminOverviewResponse report(
 			@PathVariable UUID id,
 			@RequestParam(required = false) UUID actorId) {
 		return programReportService.report(CurrentActor.resolve(actorId), id);
+	}
+
+	/**
+	 * Yönetim özeti: the program's totals for a month or its whole semester, and for the one before. {@code from} and
+	 * {@code to} as for {@code /sessions}, at most a year apart. No names and no ids of people.
+	 */
+	@GetMapping("/management-summary")
+	public ManagementSummaryResponse managementSummary(
+			@PathVariable UUID id,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+			@RequestParam(required = false) UUID actorId) {
+		return managementSummaryService.summary(CurrentActor.resolve(actorId), id, from, to);
 	}
 
 	/** {@code from} is an inclusive day in the app's time zone; without it every held meeting counts. */

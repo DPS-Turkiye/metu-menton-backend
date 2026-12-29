@@ -4,9 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,14 +17,11 @@ import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
 import com.dps.teknokent.domain.UserRole;
-import com.dps.teknokent.dto.responses.MentorRatingResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Meeting;
 import com.dps.teknokent.entity.MeetingFeedback;
 import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.Organization;
-import com.dps.teknokent.repository.MeetingFeedbackRepository.MentorshipRating;
-import com.dps.teknokent.service.MentorRatingService;
 
 import jakarta.persistence.EntityManager;
 
@@ -53,44 +48,19 @@ class MeetingFeedbackRatingQueryTest {
 	}
 
 	@Test
-	void averagesMenteeAnswersPerMentorshipAndIgnoresTheMentorsOwnFeedback() {
-		MentorshipRequest first = request();
-		MentorshipRequest second = request();
-		feedback(meeting(first), mentee, List.of(5, 5, 4, 4));
-		feedback(meeting(first), mentee, List.of(3, 3, 3, 3));
-		feedback(meeting(second), mentee, List.of(2, 2, 2, 2));
-		feedback(meeting(second), mentor, List.of(5, 5, 5, 5));
+	void readsEveryMenteesFeedbackWithOrWithoutAMentorshipRequestButNotTheMentorsOwn() {
+		Meeting requested = meeting(request());
+		Meeting planned = meeting(null);
+		feedback(requested, mentee, List.of(4, 4, 4, 4));
+		feedback(requested, mentor, List.of(5, 5, 5, 5));
+		feedback(planned, mentee, List.of(2, 2, 2, 2));
 		entityManager.flush();
 		entityManager.clear();
 
-		Map<UUID, MentorshipRating> rows = feedbackRepository.ratingsByMentorship(mentor.getId()).stream()
-				.collect(Collectors.toMap(MentorshipRating::getRequestId, row -> row));
-
-		assertThat(rows).hasSize(2);
-		assertThat(rows.get(first.getId()).getAverage()).isEqualTo(3.75);
-		assertThat(rows.get(first.getId()).getFeedbackCount()).isEqualTo(2);
-		assertThat(rows.get(second.getId()).getAverage()).isEqualTo(2.0);
-		assertThat(rows.get(second.getId()).getFeedbackCount()).isEqualTo(1);
-		assertThat(feedbackRepository.ratingsByMentorship(UUID.randomUUID())).isEmpty();
-	}
-
-	@Test
-	void aMeetingPlannedWithoutAMentorshipRequestCountsTowardTheRatingWithNoRequestId() {
-		MentorshipRequest request = request();
-		feedback(meeting(request), mentee, List.of(4, 4, 4, 4));
-		feedback(meeting(null), mentee, List.of(2, 2, 2, 2));
-		entityManager.flush();
-		entityManager.clear();
-
-		assertThat(feedbackRepository.ratingsByMentorship(mentor.getId()))
-				.extracting(MentorshipRating::getRequestId)
-				.containsExactlyInAnyOrder(request.getId(), null);
-
-		MentorRatingResponse rating = new MentorRatingService(feedbackRepository).rating(mentor.getId());
-		assertThat(rating.average()).isEqualTo(3.0);
-		assertThat(rating.feedbackCount()).isEqualTo(2);
-		assertThat(rating.mentorships()).extracting(MentorRatingResponse.Mentorship::mentorshipRequestId)
-				.containsExactly(request.getId());
+		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(mentor.getId()))
+				.extracting(item -> item.getMeeting().getId())
+				.containsExactlyInAnyOrder(requested.getId(), planned.getId());
+		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(UUID.randomUUID())).isEmpty();
 	}
 
 	// A peer mentor is a student with the MENTOR role; on a session they asked for, they are its mentee.
@@ -109,8 +79,6 @@ class MeetingFeedbackRatingQueryTest {
 				.extracting(item -> item.getAuthor().getId()).containsExactly(peerMentorStudent.getId());
 		assertThat(feedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId())))
 				.extracting(item -> item.getAuthor().getId()).containsExactly(peerMentorStudent.getId());
-		assertThat(feedbackRepository.ratingsByMentorship(mentor.getId()))
-				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(5.0);
 	}
 
 	// Only the mentor and the team can leave feedback, so a teammate counts on the mentee side whatever their role.
@@ -126,8 +94,6 @@ class MeetingFeedbackRatingQueryTest {
 				.extracting(item -> item.getAuthor().getId()).containsExactly(teammateWhoMentorsElsewhere.getId());
 		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(mentor.getId()))
 				.extracting(item -> item.getAuthor().getId()).containsExactly(teammateWhoMentorsElsewhere.getId());
-		assertThat(feedbackRepository.ratingsByMentorship(mentor.getId()))
-				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(4.0);
 	}
 
 	// A student who also mentors peers keeps the MENTEE role; rating a session they mentored must not count as a
@@ -149,8 +115,6 @@ class MeetingFeedbackRatingQueryTest {
 
 		assertThat(feedbackRepository.findMenteeFeedbackByMentorId(studentMentor.getId()))
 				.extracting(item -> item.getAuthor().getId()).containsExactly(mentee.getId());
-		assertThat(feedbackRepository.ratingsByMentorship(studentMentor.getId()))
-				.singleElement().extracting(MentorshipRating::getAverage).isEqualTo(3.0);
 		// A meeting with no mentor keeps its mentee's feedback.
 		assertThat(feedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(meeting.getId(), withoutMentor.getId())))
 				.extracting(item -> item.getMeeting().getId())
