@@ -126,7 +126,7 @@ class ProgramMeetingFeedbackIntegrationTest {
 				.andExpect(jsonPath("$.content[2].authorEmail").doesNotExist());
 	}
 
-	// A team can be in two programs: the other program's meetings, cancelled and upcoming ones stay out.
+	// A team can be in two programs: the other program's meetings, cancelled, unmarked and upcoming ones stay out.
 	@Test
 	void listsOnlyThisProgramsHeldMeetings() throws Exception {
 		Organization team = founder.getOrganization();
@@ -147,7 +147,10 @@ class ProgramMeetingFeedbackIntegrationTest {
 		cancelled.setStatus(MeetingStatus.CANCELLED);
 		meetingRepository.saveAndFlush(cancelled);
 		Meeting upcoming = meeting(team, Instant.now().plus(Duration.ofDays(4)), "Gelecek");
-		for (Meeting meeting : List.of(otherProgramMeeting, thisProgramMeeting, cancelled, upcoming)) {
+		Meeting notMarked = meeting(team, Instant.now().minus(Duration.ofDays(5)), "İşaretlenmedi");
+		notMarked.setHeldConfirmedAt(null);
+		meetingRepository.saveAndFlush(notMarked);
+		for (Meeting meeting : List.of(otherProgramMeeting, thisProgramMeeting, cancelled, upcoming, notMarked)) {
 			feedback(meeting, founder, List.of(3, 3, 3, 3), List.of());
 		}
 
@@ -156,6 +159,7 @@ class ProgramMeetingFeedbackIntegrationTest {
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Bu program')]").isNotEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Diğer program')]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'İptal')]").isEmpty())
+				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'İşaretlenmedi')]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.meetingTitle == 'Gelecek')]").isEmpty());
 		mockMvc.perform(get("/api/coordinator/programs/{id}/meeting-feedback", other.getId())
 				.with(signedInAs(otherCoordinator)))
@@ -269,6 +273,7 @@ class ProgramMeetingFeedbackIntegrationTest {
 		meeting.setDurationMinutes(45);
 		meeting.setStatus(MeetingStatus.COMPLETED);
 		meeting.setAgenda(agenda);
+		meeting.setHeldConfirmedAt(at);
 		return meetingRepository.saveAndFlush(meeting);
 	}
 
