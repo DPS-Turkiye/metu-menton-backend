@@ -45,7 +45,6 @@ import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
-import com.dps.teknokent.repository.MentorCount;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.util.MeetingSlotTimes;
@@ -128,13 +127,12 @@ public class CoordinatorPeerHandMatchService {
 		List<UUID> mentorIds = mentorProfiles.stream().map(MentorProfileResponse::id).toList();
 		Set<UUID> notAccepting = mentorProfiles.isEmpty() ? Set.of()
 				: mentorProfileRepository.findIdsNotAcceptingRequests(mentorIds);
-		Map<UUID, Long> mentoring = activeMentees(mentorIds);
 		List<PeerHandMatchCandidatesResponse.Mentor> mentors = mentorProfiles.stream()
 				.filter(profile -> Optional.ofNullable(mentorUsers.get(profile.id()))
 						.filter(user -> isPeerMentor(user, directory)).isPresent())
 				.map(profile -> new PeerHandMatchCandidatesResponse.Mentor(profile.id(), profile.fullName(),
 						departmentOf(profile.id(), directory), offered(profile, active), profile.menteeCapacity(),
-						mentoring.getOrDefault(profile.id(), 0L), !notAccepting.contains(profile.id())))
+						profile.activeMenteeCount(), !notAccepting.contains(profile.id())))
 				.toList();
 		return new PeerHandMatchCandidatesResponse(
 				active.stream().sorted().toList(), students, mentors);
@@ -266,7 +264,7 @@ public class CoordinatorPeerHandMatchService {
 	private boolean needsConfirmation(MentorProfileResponse profile, PeerTopicCategory category,
 			Set<PeerTopicCategory> active) {
 		boolean full = profile.menteeCapacity() != null
-				&& activeMentees(List.of(profile.id())).getOrDefault(profile.id(), 0L) >= profile.menteeCapacity();
+				&& profile.activeMenteeCount() >= profile.menteeCapacity();
 		boolean paused = !mentorProfileRepository.findIdsNotAcceptingRequests(List.of(profile.id())).isEmpty();
 		return full || paused || !offered(profile, active).contains(category);
 	}
@@ -287,20 +285,6 @@ public class CoordinatorPeerHandMatchService {
 		mail.sendOptionalAfterCommit(reader, NotificationCategory.MEETING_CHANGE, title,
 				Texts.get(reader, "mail.peerHandMatch.body",
 						reader.getFullName(), withNote, mail.link(PeerMeetingProposalService.APPOINTMENTS)));
-	}
-
-	/**
-	 * How many students each mentor mentors now: their accepted requests, since accepting a peer request makes no
-	 * mentorship (so {@link MentorProfileResponse#activeMenteeCount} stays 0 for a peer mentor) and a pair has one
-	 * open match at most.
-	 */
-	private Map<UUID, Long> activeMentees(Collection<UUID> mentorIds) {
-		if (mentorIds.isEmpty()) {
-			return Map.of();
-		}
-		return requests.countByMentorIdInAndStatusIn(mentorIds, EnumSet.of(MentorshipRequestStatus.ACCEPTED))
-				.stream()
-				.collect(Collectors.toMap(MentorCount::getMentorId, MentorCount::getTotal));
 	}
 
 	/** The program's active categories the mentor lists, in the board's order. */

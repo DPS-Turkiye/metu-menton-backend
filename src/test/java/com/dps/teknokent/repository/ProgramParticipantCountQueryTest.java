@@ -22,7 +22,9 @@ import com.dps.teknokent.domain.MeetingMode;
 import com.dps.teknokent.domain.MentorshipRequestFormat;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.PermissionSource;
+import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -129,6 +131,28 @@ class ProgramParticipantCountQueryTest {
 		});
 	}
 
+	/** A finished semester's matches stay accepted, and so does a startup's request, which is no peer match. */
+	@Test
+	void countsAMentorsRunningPeerMatchesOnly() {
+		Program running = program();
+		Program finished = program();
+		finished.setStatus(ProgramStatus.COMPLETED);
+		String peer = PeerTopicCategory.CAREER_INTERNSHIP.name();
+		AppUser matched = request(running, MentorshipRequestStatus.ACCEPTED, peer);
+		AppUser waiting = request(running, MentorshipRequestStatus.PENDING, peer);
+		AppUser ofLastSemester = request(finished, MentorshipRequestStatus.ACCEPTED, peer);
+		AppUser ofAStartup = request(running, MentorshipRequestStatus.ACCEPTED, "Finans");
+		entityManager.flush();
+
+		assertThat(requests.countRunningMatchesByMentor(List.of(matched.getId(), waiting.getId(),
+				ofLastSemester.getId(), ofAStartup.getId()), List.of(peer)))
+				.singleElement()
+				.satisfies(count -> {
+					assertThat(count.getMentorId()).isEqualTo(matched.getId());
+					assertThat(count.getTotal()).isEqualTo(1L);
+				});
+	}
+
 	@Test
 	void countsActiveAcademiciansAndThoseWithWeeklyHours() {
 		AppUser withHours = user(UserRole.MENTOR, UserAccountStatus.APPROVED, null);
@@ -190,6 +214,10 @@ class ProgramParticipantCountQueryTest {
 	}
 
 	private AppUser request(Program program, MentorshipRequestStatus status) {
+		return request(program, status, "Kariyer");
+	}
+
+	private AppUser request(Program program, MentorshipRequestStatus status, String supportArea) {
 		Organization team = new Organization();
 		team.setName("Takım");
 		team.setApprovalStatus(UserAccountStatus.APPROVED);
@@ -201,7 +229,7 @@ class ProgramParticipantCountQueryTest {
 		AppUser mentor = user(UserRole.MENTEE, UserAccountStatus.APPROVED, program);
 		request.setMentor(mentor);
 		request.setRequestedForName("Öğrenci");
-		request.setSupportArea("Kariyer");
+		request.setSupportArea(supportArea);
 		request.setSummary("Staj");
 		request.setUrgency(MentorshipRequestUrgency.THIS_WEEK);
 		request.setMentorshipFormat(MentorshipRequestFormat.SINGLE_MEETING);

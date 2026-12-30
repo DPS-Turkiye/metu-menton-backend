@@ -125,7 +125,7 @@ class MentorProfileServiceTest {
 		mentorProfileService = new MentorProfileService(
 				mentorProfileRepository, mentorAvailabilityRuleRepository, mentorAvailabilityExceptionRepository,
 				mentorAvailabilitySlotRepository,
-				domainLookupService, mentorshipRepository, programMentorRepository,
+				domainLookupService, mentorshipRepository, mentorshipRequestRepository, programMentorRepository,
 				menteeProgramService, new MentorSlotHolds(mentorshipRequestRepository, meetingRepository,
 						mentorAvailabilitySlotRepository, appUserRepository, mock(MeetingProposalRepository.class)),
 				mentorEmailAccess);
@@ -959,6 +959,18 @@ class MentorProfileServiceTest {
 
 		assertThat(mentorProfileService.findAllExcept(mentorId)).extracting(MentorProfileResponse::fullName)
 				.containsExactly("Selin");
+	}
+
+	@Test
+	void aMentorsMenteesIncludeTheirPeerMatchesWhichMakeNoMentorship() {
+		when(mentorProfileRepository.findOneById(mentorId)).thenReturn(Optional.of(approved(mentorId, "Kemal")));
+		when(mentorshipRepository.countOrganizationsByMentor(List.of(mentorId),
+				List.of(MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED)))
+				.thenReturn(List.of(count(1)));
+		when(mentorshipRequestRepository.countRunningMatchesByMentor(eq(List.of(mentorId)), any()))
+				.thenReturn(List.of(count(2)));
+
+		assertThat(mentorProfileService.findById(mentorId).activeMenteeCount()).isEqualTo(3);
 	}
 
 	@Test
