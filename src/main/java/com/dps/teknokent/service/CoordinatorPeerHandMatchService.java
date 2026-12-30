@@ -263,8 +263,8 @@ public class CoordinatorPeerHandMatchService {
 	/** What the screen warns about: the mentor is full, takes no new requests, or does not list the category. */
 	private boolean needsConfirmation(MentorProfileResponse profile, PeerTopicCategory category,
 			Set<PeerTopicCategory> active) {
-		boolean full = profile.menteeCapacity() != null
-				&& profile.activeMenteeCount() >= profile.menteeCapacity();
+		// Counted now that the pair is locked: the profile was read before that.
+		boolean full = mentorProfileService.isFull(profile.id());
 		boolean paused = !mentorProfileRepository.findIdsNotAcceptingRequests(List.of(profile.id())).isEmpty();
 		return full || paused || !offered(profile, active).contains(category);
 	}

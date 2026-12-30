@@ -68,6 +68,8 @@ public class MeetingService {
 	private final MeetingAssistantShareService shareService;
 	private final PeerMeetingReportRepository peerMeetingReportRepository;
 	private final IskurDayLock iskurDayLock;
+	private final MentorProfileService mentorProfileService;
+	private final MentorSlotHolds mentorSlotHolds;
 
 	public MeetingService(
 			MeetingRepository meetingRepository,
@@ -83,7 +85,9 @@ public class MeetingService {
 			StartupAccessService startupAccessService,
 			MeetingAssistantShareService shareService,
 			PeerMeetingReportRepository peerMeetingReportRepository,
-			IskurDayLock iskurDayLock) {
+			IskurDayLock iskurDayLock,
+			MentorProfileService mentorProfileService,
+			MentorSlotHolds mentorSlotHolds) {
 		this.meetingRepository = meetingRepository;
 		this.mentorshipRequestRepository = mentorshipRequestRepository;
 		this.domainLookupService = domainLookupService;
@@ -98,6 +102,8 @@ public class MeetingService {
 		this.shareService = shareService;
 		this.peerMeetingReportRepository = peerMeetingReportRepository;
 		this.iskurDayLock = iskurDayLock;
+		this.mentorProfileService = mentorProfileService;
+		this.mentorSlotHolds = mentorSlotHolds;
 	}
 
 	/**
@@ -251,6 +257,12 @@ public class MeetingService {
 							mentor.getId(), organization.getId(), open);
 			if (openRequest.isPresent() && !hasSession(openRequest.get())) {
 				MentorshipRequest request = openRequest.get();
+				if (PeerTopicCategory.fromText(request.getSupportArea()) != null) {
+					mentorSlotHolds.lockPair(mentor.getId(), request.getRequester().getId());
+					if (mentorProfileService.isFull(mentor.getId())) {
+						throw new ConflictException(Texts.forRequest("error.peerAcceptFull"));
+					}
+				}
 				request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Takvimden oluşturuldu");
 				return mentorshipRequestRepository.saveAndFlush(request);
 			}

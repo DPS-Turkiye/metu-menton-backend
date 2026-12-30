@@ -361,6 +361,18 @@ public class MentorProfileService {
 		return active;
 	}
 
+	/**
+	 * Whether the mentor's every place is taken. A path that gives a place away asks while holding the mentor's lock
+	 * ({@link MentorSlotHolds}), so two of them can't both take the last one.
+	 */
+	@Transactional(readOnly = true)
+	public boolean isFull(UUID mentorId) {
+		return mentorProfileRepository.findById(mentorId)
+				.map(MentorProfile::getMenteeCapacity)
+				.filter(capacity -> activeMentees(List.of(mentorId)).getOrDefault(mentorId, 0L) >= capacity)
+				.isPresent();
+	}
+
 	private static Map<UUID, Long> totals(List<MentorCount> counts) {
 		return counts.stream().collect(Collectors.toMap(MentorCount::getMentorId, MentorCount::getTotal));
 	}

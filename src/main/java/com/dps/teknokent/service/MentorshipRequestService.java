@@ -281,6 +281,10 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException(Texts.forRequest("error.slotTooSoon"));
 		}
 
+		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
+			lockFor(request);
+			requirePlace(request, "error.peerAcceptFull");
+		}
 		String message = TextUtils.trim(decision.message());
 		request.recordDecision(decision.status(), message);
 		if (decision.status() == MentorshipRequestStatus.MORE_INFO_REQUESTED) {
@@ -293,7 +297,6 @@ public class MentorshipRequestService {
 			documentRequestService.saveTitlesOnRequest(savedRequest, mentor, decision.requestedDocuments());
 		}
 		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
-			lockFor(savedRequest);
 			Instant chosen = MeetingSlotTimes.parseFromDecisionMessage(message);
 			@Nullable
 			Instant startsAt = chosen != null ? chosen : firstOpenPreferredSlot(savedRequest);
@@ -333,6 +336,7 @@ public class MentorshipRequestService {
 			throw new InvalidRequestException("Selected slot is not among the mentor proposals");
 		}
 		lockFor(request);
+		requirePlace(request, "error.peerMentorFull");
 		Instant startsAt = MeetingSlotTimes.parseMachineSlot(selectedSlot);
 		request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Görüşme saati: " + selectedSlot);
 		MentorshipRequest savedRequest = mentorshipRequestRepository.saveAndFlush(request);
@@ -567,6 +571,13 @@ public class MentorshipRequestService {
 			mentorSlotHolds.lockPair(request.getMentor().getId(), request.getRequester().getId());
 		} else {
 			mentorSlotHolds.lock(request.getMentor().getId());
+		}
+	}
+
+	/** A peer request is accepted only while its mentor has a place left; refused, it stays open. */
+	private void requirePlace(MentorshipRequest request, String refusalKey) {
+		if (isPeer(request) && mentorProfileService.isFull(request.getMentor().getId())) {
+			throw new ConflictException(Texts.forRequest(refusalKey));
 		}
 	}
 
