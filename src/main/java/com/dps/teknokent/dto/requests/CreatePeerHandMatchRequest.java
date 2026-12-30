@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * A coordinator pairs a student with a peer mentor of the program and proposes one of the mentor's free times for
- * their first session. {@code override} confirms a match the screen warned about (the mentor is full, takes no new
+ * their first session. {@code override} confirms a match the screen warned about (the mentor takes no new
  * requests, or does not list the category). The note goes to both students.
  */
 public record CreatePeerHandMatchRequest(

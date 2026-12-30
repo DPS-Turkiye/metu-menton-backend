@@ -152,7 +152,8 @@ public class CoordinatorPeerHandMatchService {
 	/**
 	 * Makes the match and proposes its first session. Refused with a 400 when either person is not the program's (or
 	 * they are the same person) or the category is off in the program; with a 409 when the two already have an open
-	 * request or match, when the screen's warnings were not confirmed, or when the time was taken meanwhile.
+	 * request or match, when the mentor is full, when the screen's warnings were not confirmed, or when the time was
+	 * taken meanwhile.
 	 */
 	@Transactional
 	public PeerHandMatchResponse match(UUID actorId, CreatePeerHandMatchRequest request) {
@@ -173,6 +174,10 @@ public class CoordinatorPeerHandMatchService {
 						&& LIVE.contains(existing.getStatus()));
 		if (pairOpen) {
 			throw new ConflictException(Texts.forRequest("error.handMatchPairOpen"));
+		}
+		// Counted now that the pair is locked: the profile was read before that.
+		if (mentorProfileService.isFull(pair.mentor().getId())) {
+			throw new ConflictException(Texts.forRequest("error.handMatchMentorFull"));
 		}
 		boolean warned = needsConfirmation(pair.profile(), request.category(), active);
 		if (warned && !request.override()) {
@@ -202,7 +207,7 @@ public class CoordinatorPeerHandMatchService {
 		MentorshipRequest saved = requests.saveAndFlush(match);
 		if (warned) {
 			log.info(
-					"Peer hand match {} in program {} made by {} past the mentor's warnings (full, paused or category)",
+					"Peer hand match {} in program {} made by {} past the mentor's warnings (paused or category)",
 					saved.getId(), program.getId(), coordinator.getId());
 		}
 		MeetingProposal proposal = peerProposals.open(saved, coordinator.getId(), slot.getStartsAt(),
@@ -260,13 +265,11 @@ public class CoordinatorPeerHandMatchService {
 		return new Pair(student, mentor, profile);
 	}
 
-	/** What the screen warns about: the mentor is full, takes no new requests, or does not list the category. */
+	/** What the coordinator may confirm: the mentor takes no new requests, or does not list the category. */
 	private boolean needsConfirmation(MentorProfileResponse profile, PeerTopicCategory category,
 			Set<PeerTopicCategory> active) {
-		// Counted now that the pair is locked: the profile was read before that.
-		boolean full = mentorProfileService.isFull(profile.id());
 		boolean paused = !mentorProfileRepository.findIdsNotAcceptingRequests(List.of(profile.id())).isEmpty();
-		return full || paused || !offered(profile, active).contains(category);
+		return paused || !offered(profile, active).contains(category);
 	}
 
 	private void tellMatched(AppUser reader, String bodyKey, AppUser other, PeerTopicCategory category,
