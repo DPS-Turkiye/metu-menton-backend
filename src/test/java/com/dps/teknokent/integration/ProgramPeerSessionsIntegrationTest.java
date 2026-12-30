@@ -1,6 +1,7 @@
 package com.dps.teknokent.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -50,6 +51,7 @@ import com.dps.teknokent.entity.PeerMeetingReport;
 import com.dps.teknokent.entity.PeerWeeklyReport;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
+import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.MeetingFeedbackRepository;
 import com.dps.teknokent.repository.MeetingRepository;
@@ -59,6 +61,7 @@ import com.dps.teknokent.repository.PeerMeetingReportRepository;
 import com.dps.teknokent.repository.PeerWeeklyReportRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
+import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.security.AppUserPrincipal;
 import com.dps.teknokent.util.MeetingSlotTimes;
 
@@ -90,6 +93,8 @@ class ProgramPeerSessionsIntegrationTest {
 	private OrganizationRepository organizationRepository;
 	@Autowired
 	private MentorshipRequestRepository mentorshipRequestRepository;
+	@Autowired
+	private ProgramStartupRepository programStartupRepository;
 	@Autowired
 	private MeetingRepository meetingRepository;
 	@Autowired
@@ -162,6 +167,44 @@ class ProgramPeerSessionsIntegrationTest {
 				.andExpect(jsonPath("$.sessions.content[4].format").value("IN_PERSON"))
 				.andExpect(jsonPath("$.mentors.length()").value(1))
 				.andExpect(jsonPath("$.mentees[0].id").value(mentee.getId().toString()));
+	}
+
+	/** Program raporu's cards: "Görüşme gerçekleşme" and the active mentorings read these rows. */
+	@Test
+	void theProgramReportCountsTheRunningPeerMatchesAndWhichOfTheirSessionsWereHeld() throws Exception {
+		MentorshipRequest ended = request(user("Can Kaya", UserRole.MENTEE, program.getId()), mentor, program);
+		ended.setStatus(MentorshipRequestStatus.CANCELLED);
+		mentorshipRequestRepository.saveAndFlush(ended);
+
+		mockMvc.perform(get("/api/coordinator/programs/{id}/report", program.getId()).with(as(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.mentorships.length()").value(1))
+				.andExpect(jsonPath("$.mentorships[0].mentorName").value("Mert Demir"))
+				.andExpect(jsonPath("$.mentorships[0].organizationName").value("Ayşe Yıldız"))
+				.andExpect(jsonPath("$.mentorships[0].status").value("ACTIVE"))
+				// The unmarked session yesterday took place; the no-show two days ago did not.
+				.andExpect(jsonPath("$.mentorships[0].daysSinceMeeting").value(1))
+				.andExpect(jsonPath("$.meetings.length()").value(5))
+				.andExpect(jsonPath("$.meetings[?(@.status == 'COMPLETED')]").value(hasSize(1)))
+				.andExpect(jsonPath("$.meetings[?(@.status == 'SCHEDULED')]").value(hasSize(3)))
+				.andExpect(jsonPath("$.meetings[?(@.status == 'CANCELLED')]").value(hasSize(1)))
+				.andExpect(jsonPath("$.meetingsLast8Weeks").value(3));
+	}
+
+	/** A startup's student may be mentored by a peer too; their sessions sit on the startup and count once. */
+	@Test
+	void theProgramReportCountsAPeerSessionOnceWhenTheMenteesTeamIsInTheProgram() throws Exception {
+		ProgramStartup startup = new ProgramStartup();
+		startup.setId(UUID.randomUUID());
+		startup.setProgramId(program.getId());
+		startup.setOrganizationId(mentee.getOrganization().getId());
+		startup.setCreatedAt(now);
+		programStartupRepository.saveAndFlush(startup);
+
+		mockMvc.perform(get("/api/coordinator/programs/{id}/report", program.getId()).with(as(coordinator)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.meetings.length()").value(5))
+				.andExpect(jsonPath("$.meetingsLast8Weeks").value(3));
 	}
 
 	@Test
