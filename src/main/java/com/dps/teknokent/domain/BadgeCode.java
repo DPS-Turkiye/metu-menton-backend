@@ -27,6 +27,14 @@ public enum BadgeCode {
 		return kind;
 	}
 
+	/**
+	 * Earned from mentees' ratings, which only admins and coordinators may see, on the program's report: it is stored,
+	 * but nobody is sent it, neither its holder nor whoever sees their profile.
+	 */
+	public boolean hidden() {
+		return this == WELL_RATED;
+	}
+
 	/** The permission an active award gives, or null for an achievement. */
 	public @Nullable UserRole grants() {
 		return grants;

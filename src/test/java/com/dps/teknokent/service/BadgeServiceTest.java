@@ -545,6 +545,21 @@ class BadgeServiceTest {
 		assertThat(service.publicFor(coordinator.getId(), student.getId())).hasSize(1);
 	}
 
+	/** Ratings are for the program's admins and coordinators only, and a coordinator can be a student elsewhere. */
+	@Test
+	void theBadgeEarnedFromRatingsIsSentToNobody() {
+		UserBadge wellRated = active(student, iskur);
+		wellRated.setBadgeCode(BadgeCode.WELL_RATED);
+		when(personPhotoService.canSee(any(), any())).thenReturn(true);
+		when(awards.findByUserIdAndStatusOrderByAwardedAtDesc(student.getId(), BadgeStatus.ACTIVE))
+				.thenReturn(List.of(wellRated));
+		when(awards.findByUserIdOrderByAwardedAtDesc(student.getId())).thenReturn(List.of(wellRated));
+
+		assertThat(service.publicFor(coordinator.getId(), student.getId())).isEmpty();
+		assertThat(service.publicOf(student.getId())).isEmpty();
+		assertThat(service.mine(student.getId())).isEmpty();
+	}
+
 	@Test
 	void someoneWhoMayNotSeeThePersonGetsNotFound() {
 		assertThatThrownBy(() -> service.publicFor(coordinator.getId(), student.getId()))
@@ -569,10 +584,11 @@ class BadgeServiceTest {
 	}
 
 	@Test
-	void theCatalogueListsEveryBadgeAndOnlyTheGateBadgeGivesAPermission() {
+	void theCatalogueListsEveryBadgeButTheOneEarnedFromRatingsAndOnlyTheGateBadgeGivesAPermission() {
 		var catalogue = service.catalogue();
 
-		assertThat(catalogue).extracting(BadgeCatalogueResponse::code).containsExactly(BadgeCode.values());
+		assertThat(catalogue).extracting(BadgeCatalogueResponse::code).containsExactly(BadgeCode.PEER_MENTOR,
+				BadgeCode.FIRST_SESSION, BadgeCode.SESSIONS_10, BadgeCode.HOURS_25, BadgeCode.ACTIVE_MENTEE);
 		assertThat(catalogue).filteredOn(badge -> badge.grants() != null)
 				.extracting(BadgeCatalogueResponse::code, BadgeCatalogueResponse::grants)
 				.containsExactly(tuple(BadgeCode.PEER_MENTOR, UserRole.MENTOR));

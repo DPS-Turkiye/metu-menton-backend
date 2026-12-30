@@ -97,14 +97,14 @@ public class AchievementService {
 		for (BadgeCode code : BadgeCode.values()) {
 			if (code.kind() == BadgeKind.ACHIEVEMENT && progress.reached(code)
 					&& !awards.existsByUserIdAndBadgeCode(userId, code)) {
-				badgeService.award(user, code, null, BadgeSource.RULE, null, announce);
+				badgeService.award(user, code, null, BadgeSource.RULE, null, announce && !code.hidden());
 				awarded.add(code);
 			}
 		}
 		return awarded;
 	}
 
-	/** Rozetlerim: each achievement, earned or with how far the person is. */
+	/** Rozetlerim: each achievement but the hidden ones, earned or with how far the person is. */
 	@Transactional(readOnly = true)
 	public List<AchievementProgressResponse> mine(UUID actorId) {
 		Map<BadgeCode, Instant> active = new HashMap<>();
@@ -114,7 +114,7 @@ public class AchievementService {
 		Progress progress = progressOf(actorId);
 		List<AchievementProgressResponse> rows = new ArrayList<>();
 		for (BadgeCode code : BadgeCode.values()) {
-			if (code.kind() != BadgeKind.ACHIEVEMENT) {
+			if (code.kind() != BadgeKind.ACHIEVEMENT || code.hidden()) {
 				continue;
 			}
 			boolean earned = active.containsKey(code);
@@ -122,7 +122,6 @@ public class AchievementService {
 			case FIRST_SESSION -> row(code, earned, active, progress.sessions(), 1);
 			case SESSIONS_10 -> row(code, earned, active, progress.sessions(), SESSIONS_FOR_TEN);
 			case HOURS_25 -> row(code, earned, active, progress.minutes(), MINUTES_FOR_HOURS);
-			case WELL_RATED -> row(code, earned, active, progress.ratedFeedback(), RATINGS_FOR_WELL_RATED);
 			case ACTIVE_MENTEE -> row(code, earned, active, progress.menteeSessions(), SESSIONS_FOR_ACTIVE_MENTEE);
 			default -> throw new IllegalStateException("Unhandled achievement " + code);
 			});
