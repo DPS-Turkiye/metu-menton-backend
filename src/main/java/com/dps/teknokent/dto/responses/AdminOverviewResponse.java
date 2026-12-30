@@ -110,6 +110,10 @@ public record AdminOverviewResponse(
 			ProgramMentorStatus status) {
 	}
 
+	/**
+	 * A program's report also lists its running peer matches here: the id is the accepted request's, and the
+	 * organization is the mentee's own, under the mentee's name.
+	 */
 	public record MentorshipRow(
 			UUID id,
 			UUID mentorId,
@@ -118,7 +122,7 @@ public record AdminOverviewResponse(
 			String organizationName,
 			MentorshipStatus status,
 			LocalDate startDate,
-			LocalDate endDate,
+			@Nullable LocalDate endDate,
 			int progressPercent,
 			@Nullable Long daysSinceMeeting,
 			int goalDone,

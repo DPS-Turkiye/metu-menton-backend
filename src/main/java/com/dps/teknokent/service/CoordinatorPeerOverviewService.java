@@ -76,7 +76,7 @@ public class CoordinatorPeerOverviewService {
 	private static final Set<MentorshipRequestStatus> REQUESTS = EnumSet.of(MentorshipRequestStatus.ACCEPTED,
 			MentorshipRequestStatus.CANCELLED, MentorshipRequestStatus.PENDING);
 	/** Sessions that took place: started, not cancelled, and not marked as a no-show. */
-	private static final Set<PeerSessionState> TOOK_PLACE = EnumSet.of(PeerSessionState.HELD,
+	static final Set<PeerSessionState> TOOK_PLACE = EnumSet.of(PeerSessionState.HELD,
 			PeerSessionState.UNMARKED);
 
 	private final ProgramFeatureAccess featureAccess;

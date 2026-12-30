@@ -1,7 +1,9 @@
 package com.dps.teknokent.service;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,6 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.BottleneckStatus;
 import com.dps.teknokent.domain.MeetingStatus;
 import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.MentorshipStatus;
+import com.dps.teknokent.domain.PeerSessionState;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
@@ -59,6 +64,7 @@ import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.ProgramStartupRepository;
 import com.dps.teknokent.security.AdminAccess;
 import com.dps.teknokent.security.LoginProvisioner;
+import com.dps.teknokent.util.MeetingSlotTimes;
 import com.dps.teknokent.util.ProgramActivity;
 import com.dps.teknokent.util.ProgramCoordination;
 import com.dps.teknokent.util.Texts;
@@ -123,7 +129,7 @@ public class AdminOverviewService {
 	/**
 	 * The Raporlama numbers for one program, for its coordinators' Program raporu; the caller checks access.
 	 * Only that program's teams count, and of their mentorships only the ones made in this program (plus older ones
-	 * made before V82, which have none). The user list and open requests are left out.
+	 * made before V82, which have none), and its running peer matches. The user list and open requests are left out.
 	 */
 	@Transactional(readOnly = true)
 	public AdminOverviewResponse programReport(Program program) {
@@ -139,14 +145,88 @@ public class AdminOverviewService {
 		// Only the rows this program can show are loaded, not the whole platform's.
 		Set<UUID> reached = new HashSet<>(teams);
 		reached.addAll(formerTeams);
+		List<MentorshipRequest> peerMatches = peerMatchesOf(program);
+		List<Meeting> peerSessions = peerMatches.isEmpty() ? List.of()
+				: meetingRepository.findByMentorshipRequestIdIn(
+						peerMatches.stream().map(MentorshipRequest::getId).toList());
+		Set<UUID> peerSessionIds = peerSessions.stream().map(Meeting::getId).collect(Collectors.toSet());
 		Sources sources = new Sources(
 				peopleOf(program),
 				teams.isEmpty() ? List.of() : organizationRepository.findAllById(teams),
-				reached.isEmpty() ? List.of() : meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(reached),
+				reached.isEmpty() ? List.of()
+						: meetingRepository.findByOrganizationIdInOrderByScheduledAtDesc(reached).stream()
+								.filter(meeting -> !peerSessionIds.contains(meeting.getId()))
+								.toList(),
 				reached.isEmpty() ? List.of() : mentorshipService.findByOrganizations(reached),
 				teams.isEmpty() ? List.of()
 						: bottleneckRepository.findByOrganizationIdInAndStatusIn(teams, OPEN_BOTTLENECKS));
-		return build(List.of(program), program.getId(), teams, formerTeams, sources, List.of(), List.of(), List.of());
+		AdminOverviewResponse report = build(List.of(program), program.getId(), teams, formerTeams, sources, List.of(),
+				List.of(), List.of());
+		return peerMatches.isEmpty() ? report : withPeerMatches(report, program, peerMatches, peerSessions);
+	}
+
+	/** The program's running peer matches: accepted requests, which make no mentorship and no program startup. */
+	private List<MentorshipRequest> peerMatchesOf(Program program) {
+		if (!program.has(ProgramFeature.PEER_MENTORING)) {
+			return List.of();
+		}
+		return mentorshipRequestRepository.findByProgramIdInAndStatusIn(List.of(program.getId()),
+				List.of(MentorshipRequestStatus.ACCEPTED)).stream()
+				.filter(request -> PeerTopicCategory.fromText(request.getSupportArea()) != null)
+				.toList();
+	}
+
+	private static AdminOverviewResponse withPeerMatches(AdminOverviewResponse report, Program program,
+			List<MentorshipRequest> matches, List<Meeting> sessions) {
+		Instant now = Instant.now();
+		Map<UUID, Instant> lastSession = new HashMap<>();
+		sessions.stream()
+				.filter(session -> CoordinatorPeerOverviewService.TOOK_PLACE
+						.contains(ProgramPeerSessionService.stateOf(session, now)))
+				.forEach(session -> lastSession.merge(session.getMentorshipRequest().getId(), session.getScheduledAt(),
+						(left, right) -> left.isAfter(right) ? left : right));
+		List<MentorshipRow> mentorships = new ArrayList<>(report.mentorships());
+		matches.forEach(match -> {
+			Instant last = lastSession.get(match.getId());
+			mentorships.add(new MentorshipRow(
+					match.getId(),
+					match.getMentor().getId(),
+					match.getMentor().getFullName(),
+					match.getOrganization().getId(),
+					match.getRequester().getFullName(),
+					MentorshipStatus.ACTIVE,
+					LocalDate.ofInstant(CoordinatorPeerOverviewService.matchedAt(match), MeetingSlotTimes.APP_ZONE),
+					program.getEndDate(),
+					0,
+					last == null ? null : ChronoUnit.DAYS.between(last, now),
+					0,
+					0,
+					program.getId()));
+		});
+		List<MeetingMark> meetings = new ArrayList<>(report.meetings());
+		sessions.stream()
+				.filter(session -> session.getMentor() != null)
+				.map(session -> new MeetingMark(session.getMentor().getId(), session.getOrganization().getId(),
+						session.getScheduledAt(), reportedStatus(session, now)))
+				.forEach(meetings::add);
+		return new AdminOverviewResponse(report.programs(), report.users(), List.copyOf(mentorships),
+				report.requests(), report.bottlenecks(),
+				report.meetingsLast8Weeks() + sessions.stream().filter(session -> inLast8Weeks(session, now)).count(),
+				List.copyOf(meetings), report.peerPrograms());
+	}
+
+	/** A peer session stays SCHEDULED when its mentor marks it held; the report counts that mark as completed. */
+	private static MeetingStatus reportedStatus(Meeting session, Instant now) {
+		return ProgramPeerSessionService.stateOf(session, now) == PeerSessionState.HELD
+				? MeetingStatus.COMPLETED
+				: session.getStatus();
+	}
+
+	private static boolean inLast8Weeks(Meeting meeting, Instant now) {
+		return meeting.getStatus() != MeetingStatus.CANCELLED
+				&& meeting.getScheduledAt() != null
+				&& !meeting.getScheduledAt().isBefore(now.minus(56, ChronoUnit.DAYS))
+				&& !meeting.getScheduledAt().isAfter(now);
 	}
 
 	/** The rows a report is built from: every one for the overview, only a program's own for its report. */
@@ -220,12 +300,7 @@ public class AdminOverviewService {
 		List<Meeting> meetingEntities = programId == null || teams == null
 				? ofTheseTeams
 				: ProgramActivity.heldIn(programId, ofTheseTeams, teams, mentorshipsByTeam(teams, formerTeams));
-		long meetingsLast8Weeks = meetingEntities.stream()
-				.filter(meeting -> meeting.getStatus() != MeetingStatus.CANCELLED)
-				.filter(meeting -> meeting.getScheduledAt() != null
-						&& !meeting.getScheduledAt().isBefore(now.minus(56, ChronoUnit.DAYS))
-						&& !meeting.getScheduledAt().isAfter(now))
-				.count();
+		long meetingsLast8Weeks = meetingEntities.stream().filter(meeting -> inLast8Weeks(meeting, now)).count();
 		List<MeetingMark> meetings = meetingEntities.stream()
 				.filter(meeting -> meeting.getScheduledAt() != null && meeting.getMentor() != null)
 				.map(meeting -> new MeetingMark(
