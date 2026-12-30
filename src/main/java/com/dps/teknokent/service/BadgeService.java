@@ -29,7 +29,6 @@ import com.dps.teknokent.domain.BadgeKind;
 import com.dps.teknokent.domain.BadgeSource;
 import com.dps.teknokent.domain.BadgeStatus;
 import com.dps.teknokent.domain.GateBadgeState;
-import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.NotificationCategory;
 import com.dps.teknokent.domain.PermissionSource;
 import com.dps.teknokent.domain.ProgramFeature;
@@ -58,9 +57,7 @@ import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
-import com.dps.teknokent.repository.MentorCount;
 import com.dps.teknokent.repository.MentorProfileRepository;
-import com.dps.teknokent.repository.MentorshipRepository;
 import com.dps.teknokent.repository.PrismTrainingReviewRepository;
 import com.dps.teknokent.repository.ProgramMentorRemovalRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
@@ -96,10 +93,6 @@ public class BadgeService {
 			.filter(code -> code.grants() != null)
 			.collect(Collectors.toCollection(() -> EnumSet.noneOf(BadgeCode.class)));
 
-	/** Mentorships still going, as the peer mentor directory counts them against a mentor's capacity. */
-	private static final List<MentorshipStatus> ONGOING_MENTORSHIP = List.of(MentorshipStatus.PLANNED,
-			MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
-
 	private final UserBadgeRepository awards;
 	private final AppUserRepository users;
 	private final ProgramRepository programs;
@@ -113,7 +106,7 @@ public class BadgeService {
 	private final TrainingAttemptRepository trainingAttempts;
 	private final InstitutionPersonRepository institutionPeople;
 	private final MentorProfileRepository mentorProfiles;
-	private final MentorshipRepository mentorships;
+	private final MentorProfileService mentorProfileService;
 	private final PrismTrainingReviewRepository prismReviews;
 	private final PersonPhotoService personPhotoService;
 	private final IskurInternService iskurInterns;
@@ -242,8 +235,8 @@ public class BadgeService {
 	}
 
 	/**
-	 * Bölüm · sınıf, and for a peer mentor the categories and mentee load, of each person on a roster. The load counts
-	 * the mentorships still going, as the peer mentor directory does; it is the mentor's, across programs.
+	 * Bölüm · sınıf, and for a peer mentor the categories and mentee load, of each person on a roster. The load is
+	 * the one the peer mentor directory counts against the mentor's capacity, across programs.
 	 */
 	private Map<UUID, GateBadgeRowResponse.Profile> profilesOf(Collection<UUID> userIds) {
 		if (userIds.isEmpty()) {
@@ -258,8 +251,7 @@ public class BadgeService {
 		Map<UUID, MentorProfile> mentors = mentorProfiles.findAllById(userIds).stream()
 				.collect(Collectors.toMap(MentorProfile::getId, Function.identity()));
 		Map<UUID, Long> active = mentors.isEmpty() ? Map.of()
-				: mentorships.countOrganizationsByMentor(mentors.keySet(), ONGOING_MENTORSHIP).stream()
-						.collect(Collectors.toMap(MentorCount::getMentorId, MentorCount::getTotal));
+				: mentorProfileService.activeMentees(mentors.keySet());
 		Map<UUID, GateBadgeRowResponse.Profile> profiles = new LinkedHashMap<>();
 		for (UUID userId : userIds) {
 			@Nullable

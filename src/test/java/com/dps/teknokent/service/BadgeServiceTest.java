@@ -87,7 +87,7 @@ class BadgeServiceTest {
 	@Mock
 	private com.dps.teknokent.repository.MentorProfileRepository mentorProfiles;
 	@Mock
-	private com.dps.teknokent.repository.MentorshipRepository mentorships;
+	private MentorProfileService mentorProfileService;
 	@Mock
 	private com.dps.teknokent.repository.PrismTrainingReviewRepository prismReviews;
 	@Mock
@@ -457,19 +457,8 @@ class BadgeServiceTest {
 		profile.getCategoryLevels().put(com.dps.teknokent.domain.PeerTopicCategory.ACADEMIC_DEVELOPMENT,
 				com.dps.teknokent.domain.PeerTopicLevel.BASIC);
 		when(mentorProfiles.findAllById(any())).thenReturn(List.of(profile));
-		com.dps.teknokent.repository.MentorCount load = new com.dps.teknokent.repository.MentorCount() {
-			@Override
-			public UUID getMentorId() {
-				return mentorAccount.getId();
-			}
-
-			@Override
-			public Long getTotal() {
-				return 3L;
-			}
-		};
-		when(mentorships.countOrganizationsByMentor(eq(java.util.Set.of(mentorAccount.getId())), any()))
-				.thenReturn(List.of(load));
+		when(mentorProfileService.activeMentees(java.util.Set.of(mentorAccount.getId())))
+				.thenReturn(java.util.Map.of(mentorAccount.getId(), 3L));
 
 		var rows = service.roster(coordinator.getId(), iskur.getId(), null);
 
@@ -494,7 +483,7 @@ class BadgeServiceTest {
 
 		assertThat(service.students(admin.getId(), null)).singleElement()
 				.satisfies(row -> assertThat(row.profile()).isNull());
-		org.mockito.Mockito.verifyNoInteractions(institutionPeople, mentorProfiles, mentorships);
+		org.mockito.Mockito.verifyNoInteractions(institutionPeople, mentorProfiles, mentorProfileService);
 	}
 
 	// 4T-3: Katılımcılar shows how far someone got in the training on its current version.

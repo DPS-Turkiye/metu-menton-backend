@@ -312,6 +312,35 @@ class CoordinatorPeerHandMatchIntegrationTest {
 						.contains("Koordinatörün notu: İlk görüşmede staj başvurularına bakın."));
 	}
 
+	/** Accepting a peer request makes no mentorship, so the mentor's places are counted from the matches. */
+	@Test
+	void aMentorWhoseEveryPlaceIsTakenIsShownFullToStudentsAndNotRecommended() throws Exception {
+		MentorProfile profile = mentorProfileRepository.findById(mentor.getId()).orElseThrow();
+		profile.setMenteeCapacity(1);
+		mentorProfileRepository.saveAndFlush(profile);
+		AppUser looking = student("Deniz Aksoy", program);
+		recommendedTo(looking).andExpect(jsonPath("$.mentors.length()").value(1));
+
+		acceptedRequest(student, mentor);
+
+		recommendedTo(looking).andExpect(jsonPath("$.mentors.length()").value(0));
+		mockMvc.perform(get("/api/peer-mentoring/mentors").with(as(looking)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].capacityFull").value(true));
+		mockMvc.perform(get("/api/peer-mentoring/mentors/" + mentor.getId()).with(as(looking)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.capacityFull").value(true));
+		mockMvc.perform(get(MATCHES + "/candidates").param("programId", program.getId().toString())
+				.with(as(coordinator)))
+				.andExpect(jsonPath("$.mentors[0].activeMentees").value(1));
+	}
+
+	private org.springframework.test.web.servlet.ResultActions recommendedTo(AppUser looking) throws Exception {
+		return mockMvc.perform(get("/api/peer-mentoring/match")
+				.param("category", PeerTopicCategory.CAREER_INTERNSHIP.name()).with(as(looking)))
+				.andExpect(status().isOk());
+	}
+
 	@Test
 	void endingSomethingThatIsNotAPeerMatchFindsNothing() throws Exception {
 		end(coordinator, UUID.randomUUID()).andExpect(status().isNotFound());

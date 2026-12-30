@@ -78,6 +78,21 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	List<MentorCount> countByMentorIdInAndStatusIn(@Param("mentorIds") Collection<UUID> mentorIds,
 			@Param("statuses") Collection<MentorshipRequestStatus> statuses);
 
+	/**
+	 * Accepted requests for one of these support areas (the peer categories' codes), by mentor. A finished semester's
+	 * matches stay accepted for reading, so they are left out.
+	 */
+	@Query("""
+			select request.mentor.id as mentorId, count(request) as total from MentorshipRequest request
+			left join request.program program
+			where request.mentor.id in :mentorIds
+			and request.status = com.dps.teknokent.domain.MentorshipRequestStatus.ACCEPTED
+			and request.supportArea in :supportAreas
+			and (program is null or program.status <> com.dps.teknokent.domain.ProgramStatus.COMPLETED)
+			group by request.mentor.id""")
+	List<MentorCount> countRunningMatchesByMentor(@Param("mentorIds") Collection<UUID> mentorIds,
+			@Param("supportAreas") Collection<String> supportAreas);
+
 	/** All requests made inside one program with requester, mentor and organization loaded, for program statistics. */
 	@EntityGraph(attributePaths = { "requester", "mentor", "organization" })
 	List<MentorshipRequest> findByProgramId(UUID programId);

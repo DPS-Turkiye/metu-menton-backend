@@ -7,6 +7,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.MentorshipStatus;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -51,6 +55,7 @@ import com.dps.teknokent.repository.MentorCount;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorProgramName;
 import com.dps.teknokent.repository.MentorshipRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.util.TextUtils;
 
@@ -66,6 +71,7 @@ public class MentorProfileService {
 	private final MentorAvailabilitySlotRepository mentorAvailabilitySlotRepository;
 	private final DomainLookupService domainLookupService;
 	private final MentorshipRepository mentorshipRepository;
+	private final MentorshipRequestRepository mentorshipRequestRepository;
 	private final ProgramMentorRepository programMentorRepository;
 	private final MenteeProgramService menteeProgramService;
 	private final MentorSlotHolds mentorSlotHolds;
@@ -73,6 +79,8 @@ public class MentorProfileService {
 
 	private static final List<MentorshipStatus> ONGOING_MENTORSHIP = List.of(
 			MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
+	private static final List<String> PEER_CATEGORIES = Arrays.stream(PeerTopicCategory.values()).map(Enum::name)
+			.toList();
 
 	@Transactional(readOnly = true)
 	public List<MentorProfileResponse> findAll() {
@@ -314,13 +322,13 @@ public class MentorProfileService {
 		return mentorProfileRepository.findAllByUserStatusOrderBySortOrderAsc(UserAccountStatus.APPROVED);
 	}
 
-	// Counts come from grouped queries so a mentor list costs three queries, not three per mentor.
+	// Counts come from grouped queries so a mentor list costs four queries, not four per mentor.
 	private List<MentorProfileResponse> withActivity(List<MentorProfile> profiles) {
 		if (profiles.isEmpty()) {
 			return List.of();
 		}
 		List<UUID> ids = profiles.stream().map(MentorProfile::getId).toList();
-		Map<UUID, Long> active = totals(mentorshipRepository.countOrganizationsByMentor(ids, ONGOING_MENTORSHIP));
+		Map<UUID, Long> active = activeMentees(ids);
 		Map<UUID, Long> completed = totals(
 				mentorshipRepository.countMentorshipsByMentor(ids, MentorshipStatus.COMPLETED));
 		Map<UUID, List<MentorProgramResponse>> programs = programMentorRepository
@@ -335,6 +343,22 @@ public class MentorProfileService {
 						completed.getOrDefault(profile.getId(), 0L),
 						programs.getOrDefault(profile.getId(), List.of())))
 				.toList();
+	}
+
+	/**
+	 * How many mentees each mentor has now, across programs: the teams of their running mentorships and the students
+	 * of their peer matches, since accepting a peer request makes no mentorship.
+	 */
+	@Transactional(readOnly = true)
+	public Map<UUID, Long> activeMentees(Collection<UUID> mentorIds) {
+		if (mentorIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<UUID, Long> active = new HashMap<>(
+				totals(mentorshipRepository.countOrganizationsByMentor(mentorIds, ONGOING_MENTORSHIP)));
+		totals(mentorshipRequestRepository.countRunningMatchesByMentor(mentorIds, PEER_CATEGORIES))
+				.forEach((mentorId, matches) -> active.merge(mentorId, matches, Long::sum));
+		return active;
 	}
 
 	private static Map<UUID, Long> totals(List<MentorCount> counts) {
