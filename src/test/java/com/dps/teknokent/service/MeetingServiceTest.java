@@ -321,8 +321,10 @@ class MeetingServiceTest {
 		when(meetingFeedbackRepository.findMenteeFeedbackByMeetingIdIn(List.of(rated.getId())))
 				.thenReturn(List.of(new MeetingFeedback()));
 
+		// The refusal must not tell the mentor that the mentee rated them.
 		assertThatThrownBy(() -> meetingService.markNoShow(rated.getId(), mentorId, true))
-				.isInstanceOf(ConflictException.class);
+				.isInstanceOf(ConflictException.class)
+				.hasMessageNotContaining("değerlendir");
 		assertThat(rated.getNoShowAt()).isNull();
 		verify(meetingRepository, never()).save(any(Meeting.class));
 	}

@@ -120,13 +120,15 @@ public class BadgeService {
 	private final PeerTrainingProperties peerTraining;
 
 	public List<BadgeCatalogueResponse> catalogue() {
-		return Arrays.stream(BadgeCode.values()).map(BadgeCatalogueResponse::of).toList();
+		return Arrays.stream(BadgeCode.values()).filter(code -> !code.hidden()).map(BadgeCatalogueResponse::of)
+				.toList();
 	}
 
-	/** Every award of the signed-in person, revoked ones and their reasons included. */
+	/** Every award of the signed-in person but the hidden ones, revoked ones and their reasons included. */
 	@Transactional(readOnly = true)
 	public List<BadgeAwardResponse> mine(UUID actorId) {
-		List<UserBadge> own = awards.findByUserIdOrderByAwardedAtDesc(domainLookupService.requireUser(actorId).getId());
+		List<UserBadge> own = awards.findByUserIdOrderByAwardedAtDesc(domainLookupService.requireUser(actorId).getId())
+				.stream().filter(award -> !award.getBadgeCode().hidden()).toList();
 		Map<UUID, String> names = programNames(own.stream().map(UserBadge::getProgramId).toList());
 		return own.stream().map(award -> BadgeAwardResponse.of(award, names.get(award.getProgramId()))).toList();
 	}
@@ -143,10 +145,11 @@ public class BadgeService {
 		return publicOf(userId);
 	}
 
-	/** What anyone who can see the person sees (D5): active badges only. Callers check who that is. */
+	/** What anyone who can see the person sees (D5): active badges but the hidden ones. Callers check who that is. */
 	@Transactional(readOnly = true)
 	public List<PublicBadgeResponse> publicOf(UUID userId) {
 		return awards.findByUserIdAndStatusOrderByAwardedAtDesc(userId, BadgeStatus.ACTIVE).stream()
+				.filter(award -> !award.getBadgeCode().hidden())
 				.map(PublicBadgeResponse::of)
 				.toList();
 	}

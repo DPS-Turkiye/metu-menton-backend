@@ -159,6 +159,8 @@ class AchievementServiceTest {
 		four.add(rating(mentee, held(MONDAY, 60), 4, 4, 4, 3));
 		assertThat(service.progressOf(mentor.getId()).average()).isEqualTo(4.75);
 		assertThat(service.evaluate(mentor.getId(), true)).contains(BadgeCode.WELL_RATED);
+		// Stored for staff, without a notification that would tell the mentor how they were rated.
+		verify(badgeService).award(mentor, BadgeCode.WELL_RATED, null, BadgeSource.RULE, null, false);
 	}
 
 	@Test
@@ -236,7 +238,7 @@ class AchievementServiceTest {
 	}
 
 	@Test
-	void rozetlerimShowsEachAchievementWithItsProgress() {
+	void rozetlerimShowsEachAchievementButTheOneFromRatingsWithItsProgress() {
 		List<Meeting> four = new ArrayList<>();
 		for (int week = 0; week < 4; week++) {
 			four.add(held(MONDAY.plus(week * 7L, ChronoUnit.DAYS), 90));
@@ -251,13 +253,13 @@ class AchievementServiceTest {
 		List<AchievementProgressResponse> rows = service.mine(mentor.getId());
 
 		assertThat(rows).extracting(AchievementProgressResponse::code).containsExactly(BadgeCode.FIRST_SESSION,
-				BadgeCode.SESSIONS_10, BadgeCode.HOURS_25, BadgeCode.WELL_RATED, BadgeCode.ACTIVE_MENTEE);
+				BadgeCode.SESSIONS_10, BadgeCode.HOURS_25, BadgeCode.ACTIVE_MENTEE);
 		assertThat(rows.get(0).earned()).isTrue();
 		assertThat(rows.get(0).awardedAt()).isEqualTo(MONDAY);
 		assertThat(rows.get(1)).isEqualTo(new AchievementProgressResponse(BadgeCode.SESSIONS_10, false, null, 4, 10));
 		assertThat(rows.get(2).current()).isEqualTo(360);
 		assertThat(rows.get(2).target()).isEqualTo(1500);
-		assertThat(rows.get(3).target()).isEqualTo(5);
+		assertThat(rows.get(3).target()).isEqualTo(3);
 	}
 
 	private Meeting held(Instant at, int minutes) {

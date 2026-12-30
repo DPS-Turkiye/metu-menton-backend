@@ -82,14 +82,14 @@ class BadgeControllerTest {
 
 	@Test
 	void showsTheActorsAchievementProgress() throws Exception {
-		when(achievementService.mine(ACTOR)).thenReturn(List.of(new AchievementProgressResponse(BadgeCode.WELL_RATED,
-				false, null, 3, 5)));
+		when(achievementService.mine(ACTOR)).thenReturn(List.of(new AchievementProgressResponse(BadgeCode.SESSIONS_10,
+				false, null, 3, 10)));
 
 		mockMvc.perform(get("/api/badges/mine/achievements").with(signedInAs(ACTOR)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$[0].code").value("WELL_RATED"))
+				.andExpect(jsonPath("$[0].code").value("SESSIONS_10"))
 				.andExpect(jsonPath("$[0].current").value(3))
-				.andExpect(jsonPath("$[0].target").value(5))
+				.andExpect(jsonPath("$[0].target").value(10))
 				.andExpect(jsonPath("$[0].average").doesNotExist());
 	}
 
