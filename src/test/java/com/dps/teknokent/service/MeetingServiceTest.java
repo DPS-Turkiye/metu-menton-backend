@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -111,7 +112,9 @@ class MeetingServiceTest {
 				startupAccessService,
 				shareService,
 				peerMeetingReportRepository,
-				iskurDayLock);
+				iskurDayLock,
+				mock(MentorProfileService.class),
+				mock(MentorSlotHolds.class));
 		lenient().when(appUserRepository.findByOrganizationIdOrderByFullNameAsc(any()))
 				.thenReturn(List.of());
 	}

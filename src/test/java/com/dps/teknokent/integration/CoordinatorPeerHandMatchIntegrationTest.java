@@ -294,7 +294,7 @@ class CoordinatorPeerHandMatchIntegrationTest {
 	}
 
 	@Test
-	void aFullMentorOrACategoryTheMentorDoesNotListNeedsTheCoordinatorsConfirmationToo() throws Exception {
+	void aCategoryTheMentorDoesNotListNeedsConfirmationAndAFullMentorIsRefusedEvenWithIt() throws Exception {
 		programPeerCategoryRepository.saveAndFlush(new ProgramPeerCategory(program.getId(),
 				PeerTopicCategory.ACADEMIC_DEVELOPMENT, admin.getId(), Instant.now()));
 		matchIn(coordinator, program, student, mentor, first, PeerTopicCategory.ACADEMIC_DEVELOPMENT, false, 409);
@@ -305,7 +305,11 @@ class CoordinatorPeerHandMatchIntegrationTest {
 		profile.setMenteeCapacity(1);
 		mentorProfileRepository.saveAndFlush(profile);
 		match(coordinator, program, secondStudent, mentor, second, false, 409);
-		match(coordinator, program, secondStudent, mentor, second, true, 201);
+		match(coordinator, program, secondStudent, mentor, second, true, 409);
+
+		profile.setMenteeCapacity(2);
+		mentorProfileRepository.saveAndFlush(profile);
+		match(coordinator, program, secondStudent, mentor, second, false, 201);
 		// The coordinator's note reaches the student with the proposed time.
 		assertThat(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(secondStudent.getId()))
 				.anySatisfy(notice -> assertThat(notice.getBody())

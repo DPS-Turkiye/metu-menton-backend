@@ -371,6 +371,9 @@ public class PeerMentoringService {
 		if (alreadyOpen) {
 			throw new ConflictException(Texts.forRequest("error.peerRequestOpen"));
 		}
+		if (mentorProfileService.isFull(request.mentorId())) {
+			throw new ConflictException(Texts.forRequest("error.peerMentorFull"));
+		}
 		Instant startsAt = requireFreeSlot(request.mentorId(), request.slotId());
 		Organization team = personalTeamService.ensureFor(student);
 		MentorshipRequestResponse created = mentorshipRequestService.create(new CreateMentorshipRequestSubmission(
