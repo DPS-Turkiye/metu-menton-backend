@@ -263,6 +263,11 @@ public class MeetingService {
 						throw new ConflictException(Texts.forRequest("error.peerAcceptFull"));
 					}
 				}
+				// The request was read before its lock: answered or withdrawn meanwhile, it is not accepted here.
+				mentorshipRequestRepository.findForUpdate(request.getId());
+				if (mentorshipRequestRepository.findStatusById(request.getId()).filter(open::equals).isEmpty()) {
+					throw new ConflictException(Texts.forRequest("error.requestJustChanged"));
+				}
 				request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Takvimden oluşturuldu");
 				return mentorshipRequestRepository.saveAndFlush(request);
 			}

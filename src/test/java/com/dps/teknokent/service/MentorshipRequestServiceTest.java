@@ -156,6 +156,37 @@ class MentorshipRequestServiceTest {
 				.thenReturn(Optional.of(MentorshipRequestStatus.ACCEPTED));
 	}
 
+	/** The request as a change of its status reads it: who is in it first, then the row under its lock. */
+	private void givenForUpdate(MentorshipRequest request) {
+		lenient().when(mentorshipRequestRepository.findForUpdate(request.getId())).thenReturn(Optional.of(request));
+		lenient().when(mentorshipRequestRepository.findPartiesById(request.getId()))
+				.thenReturn(Optional.of(partiesOf(request)));
+	}
+
+	private static MentorshipRequestRepository.Parties partiesOf(MentorshipRequest request) {
+		return new MentorshipRequestRepository.Parties() {
+			@Override
+			public UUID getMentorId() {
+				return request.getMentor().getId();
+			}
+
+			@Override
+			public UUID getRequesterId() {
+				return request.getRequester().getId();
+			}
+
+			@Override
+			public String getSupportArea() {
+				return request.getSupportArea();
+			}
+
+			@Override
+			public MentorshipRequestStatus getStatus() {
+				return request.getStatus();
+			}
+		};
+	}
+
 	@Test
 	void create_refusesASelfRequestBeforeLookingUpEitherSide() {
 		UUID actorId = UUID.randomUUID();
@@ -343,7 +374,7 @@ class MentorshipRequestServiceTest {
 		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
 				"Roadmap help", MentorshipRequestStatus.PENDING);
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
@@ -376,7 +407,7 @@ class MentorshipRequestServiceTest {
 		Instant taken = MeetingSlotTimes.parseMachineSlot("2099-01-05T10:00");
 		Instant open = MeetingSlotTimes.parseMachineSlot("2099-01-06T14:00");
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
@@ -574,7 +605,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help", MentorshipRequestStatus.PENDING);
 		String message = "Alternatif öneriyorum.\nproposedSlots:2099-09-12T15:00,2099-09-13T10:30";
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
@@ -605,7 +636,7 @@ class MentorshipRequestServiceTest {
 		MentorshipRequest request = mentorshipRequest(requestId, requester, organization, mentor,
 				"Roadmap help", MentorshipRequestStatus.PENDING);
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
@@ -633,7 +664,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help", MentorshipRequestStatus.PENDING);
 		String inAnHour = java.time.LocalDateTime.now(MeetingSlotTimes.APP_ZONE).plusHours(1)
 				.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"));
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(mentorId)).thenReturn(mentor);
 
 		assertThatThrownBy(() -> mentorshipRequestService.decide(requestId,
@@ -657,7 +688,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help", MentorshipRequestStatus.COUNTER_PROPOSED);
 		request.setMentorMessage("proposedSlots:2026-09-12T15:00,2026-09-13T10:30");
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
@@ -688,7 +719,7 @@ class MentorshipRequestServiceTest {
 		request.setSupportArea(PeerTopicCategory.ACADEMIC_DEVELOPMENT.name());
 		request.setMentorMessage("proposedSlots:2099-09-12T15:00");
 		Instant picked = MeetingSlotTimes.parseMachineSlot("2099-09-12T15:00");
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(peerBusyTimes.of(mentor, requester, requestId))
 				.thenReturn(List.of(PeerBusyTimes.Busy.of(picked.minus(Duration.ofMinutes(30)), 45)));
@@ -713,7 +744,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help",
 				MentorshipRequestStatus.MORE_INFO_REQUESTED);
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
@@ -749,7 +780,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help",
 				MentorshipRequestStatus.ACCEPTED);
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
@@ -786,7 +817,7 @@ class MentorshipRequestServiceTest {
 				"CV desteği", MentorshipRequestStatus.ACCEPTED);
 		request.setSupportArea("CAREER_INTERNSHIP");
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
@@ -814,7 +845,7 @@ class MentorshipRequestServiceTest {
 				"Roadmap help",
 				MentorshipRequestStatus.PENDING);
 
-		when(mentorshipRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorshipRequestMessageRepository.findByRequestIdOrderByCreatedAtAsc(requestId))
 				.thenReturn(List.of());
@@ -1201,7 +1232,7 @@ class MentorshipRequestServiceTest {
 		for (MentorshipRequestStatus status : List.of(MentorshipRequestStatus.PENDING,
 				MentorshipRequestStatus.MORE_INFO_REQUESTED, MentorshipRequestStatus.COUNTER_PROPOSED)) {
 			MentorshipRequest request = requestIn(status);
-			when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+			givenForUpdate(request);
 			when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 			stubResponseLookups();
 
@@ -1215,7 +1246,7 @@ class MentorshipRequestServiceTest {
 	@Test
 	void withdraw_rejectsAnyoneButTheRequester() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.PENDING);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 
 		assertThatThrownBy(() -> mentorshipRequestService.withdraw(REQUEST_ID,
 				new WithdrawMentorshipRequest(MENTOR_ID)))
@@ -1229,7 +1260,7 @@ class MentorshipRequestServiceTest {
 		for (MentorshipRequestStatus status : List.of(MentorshipRequestStatus.ACCEPTED,
 				MentorshipRequestStatus.DECLINED, MentorshipRequestStatus.WITHDRAWN)) {
 			MentorshipRequest request = requestIn(status);
-			when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+			givenForUpdate(request);
 
 			assertThatThrownBy(() -> mentorshipRequestService.withdraw(REQUEST_ID,
 					new WithdrawMentorshipRequest(REQUESTER_ID)))
@@ -2009,7 +2040,7 @@ class MentorshipRequestServiceTest {
 
 	private MentorshipRequest stubRequestForItsMentor(MentorshipRequestStatus status) {
 		MentorshipRequest request = requestIn(status);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(MENTOR_ID)).thenReturn(request.getMentor());
 		return request;
 	}
@@ -2021,7 +2052,7 @@ class MentorshipRequestServiceTest {
 	@Test
 	void decide_refusesAMentorTheRequestWasNotSentTo() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.PENDING);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(OTHER_MENTOR_ID))
 				.thenReturn(user(OTHER_MENTOR_ID, "selin@mentor.com", "Selin Aksoy", UserRole.MENTOR));
 
@@ -2036,7 +2067,7 @@ class MentorshipRequestServiceTest {
 	@Test
 	void decide_refusesTheAssignedPersonOnceTheyNoLongerHoldTheMentorRole() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.PENDING);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(domainLookupService.requireUser(MENTOR_ID))
 				.thenReturn(user(MENTOR_ID, "kemal@mentor.com", "Dr. Kemal Arslan", UserRole.MENTEE));
 
@@ -2238,7 +2269,7 @@ class MentorshipRequestServiceTest {
 	void acceptProposedSlot_booksTheChosenTimeAndTellsTheMentor() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
 		request.setMentorMessage("Alternatif.\nproposedSlots:2099-09-12T15:00,2099-09-13T10:30");
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(meetingRepository.saveAndFlush(any(Meeting.class))).thenAnswer(call -> call.getArgument(0));
 		stubResponseLookups();
@@ -2259,7 +2290,7 @@ class MentorshipRequestServiceTest {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
 		request.setMentorMessage("Alternatif.\nproposedSlots:2099-09-12T15:00");
 		Instant startsAt = MeetingSlotTimes.parseMachineSlot("2099-09-12T15:00");
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		when(mentorSlotHolds.isTaken(MENTOR_ID, startsAt)).thenReturn(true);
 
@@ -2279,7 +2310,7 @@ class MentorshipRequestServiceTest {
 	void acceptProposedSlot_refusesAnyoneButTheRequester() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
 		request.setMentorMessage("proposedSlots:2099-09-12T15:00");
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 
 		assertThatThrownBy(() -> mentorshipRequestService.acceptProposedSlot(REQUEST_ID,
 				new AcceptProposedSlotRequest(MENTOR_ID, "2099-09-12T15:00")))
@@ -2294,7 +2325,7 @@ class MentorshipRequestServiceTest {
 				MentorshipRequestStatus.ACCEPTED, MentorshipRequestStatus.DECLINED)) {
 			MentorshipRequest request = requestIn(status);
 			request.setMentorMessage("proposedSlots:2099-09-12T15:00");
-			when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+			givenForUpdate(request);
 
 			assertThatThrownBy(() -> mentorshipRequestService.acceptProposedSlot(REQUEST_ID,
 					new AcceptProposedSlotRequest(REQUESTER_ID, "2099-09-12T15:00")))
@@ -2309,7 +2340,7 @@ class MentorshipRequestServiceTest {
 	void acceptProposedSlot_refusesATimeTheMentorDidNotPropose() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
 		request.setMentorMessage("proposedSlots:2099-09-12T15:00,2099-09-13T10:30");
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 
 		for (String notProposed : List.of("2099-09-14T09:00", "12 Eylül 15:00")) {
 			assertThatThrownBy(() -> mentorshipRequestService.acceptProposedSlot(REQUEST_ID,
@@ -2324,7 +2355,7 @@ class MentorshipRequestServiceTest {
 	@Test
 	void reply_refusesAnyoneButTheRequester() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.PENDING);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 
 		assertThatThrownBy(() -> mentorshipRequestService.reply(REQUEST_ID,
 				new ReplyToMentorshipRequest(MENTOR_ID, "Merhaba")))
@@ -2337,7 +2368,7 @@ class MentorshipRequestServiceTest {
 	void reply_refusesARequestThatIsClosed() {
 		for (MentorshipRequestStatus closed : List.of(MentorshipRequestStatus.DECLINED,
 				MentorshipRequestStatus.WITHDRAWN)) {
-			when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(requestIn(closed)));
+			givenForUpdate(requestIn(closed));
 
 			assertThatThrownBy(() -> mentorshipRequestService.reply(REQUEST_ID,
 					new ReplyToMentorshipRequest(REQUESTER_ID, "Merhaba")))
@@ -2351,7 +2382,7 @@ class MentorshipRequestServiceTest {
 	@Test
 	void reply_toACounterProposalIsAnOrdinaryMessageAndLeavesTheProposalOpen() {
 		MentorshipRequest request = requestIn(MentorshipRequestStatus.COUNTER_PROPOSED);
-		when(mentorshipRequestRepository.findById(REQUEST_ID)).thenReturn(Optional.of(request));
+		givenForUpdate(request);
 		when(mentorshipRequestRepository.saveAndFlush(request)).thenReturn(request);
 		stubResponseLookups();
 

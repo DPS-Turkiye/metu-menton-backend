@@ -1687,6 +1687,8 @@ class MeetingServiceTest {
 				mentorId, organizationId, MentorshipRequestStatus.PENDING)).thenReturn(Optional.of(waiting));
 		when(meetingRepository.existsByMentorshipRequestIdAndStatusNot(waiting.getId(), MeetingStatus.CANCELLED))
 				.thenReturn(false);
+		when(mentorshipRequestRepository.findStatusById(waiting.getId()))
+				.thenReturn(Optional.of(MentorshipRequestStatus.PENDING));
 		when(mentorshipRequestRepository.saveAndFlush(waiting)).thenReturn(waiting);
 		savingMeetingsAsTheyAre();
 

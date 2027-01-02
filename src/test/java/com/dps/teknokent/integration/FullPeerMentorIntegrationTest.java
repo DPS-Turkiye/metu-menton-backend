@@ -1,6 +1,7 @@
 package com.dps.teknokent.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
@@ -15,13 +16,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dps.teknokent.domain.InstitutionDataSource;
 import com.dps.teknokent.domain.MeetingStatus;
@@ -39,6 +44,8 @@ import com.dps.teknokent.dto.requests.CreateMeetingRequest;
 import com.dps.teknokent.dto.requests.CreatePeerHandMatchRequest;
 import com.dps.teknokent.dto.requests.CreatePeerMentoringRequest;
 import com.dps.teknokent.dto.requests.DecideMentorshipRequest;
+import com.dps.teknokent.dto.requests.ReplyToMentorshipRequest;
+import com.dps.teknokent.dto.requests.WithdrawMentorshipRequest;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.InstitutionPerson;
 import com.dps.teknokent.entity.MentorAvailabilitySlot;
@@ -47,8 +54,10 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.ProgramPeerCategory;
 import com.dps.teknokent.exception.ConflictException;
+import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.InstitutionPersonRepository;
+import com.dps.teknokent.repository.MeetingRepository;
 import com.dps.teknokent.repository.MentorAvailabilitySlotRepository;
 import com.dps.teknokent.repository.MentorProfileRepository;
 import com.dps.teknokent.repository.MentorshipRequestRepository;
@@ -64,6 +73,7 @@ import com.dps.teknokent.util.ProposedSlots;
 
 /**
  * A peer mentor with one place: whoever takes it, every other way in is refused and a waiting request stays as it was.
+ * And a request answered and withdrawn at the same moment: the first one counts, the other is refused.
  * Its own context and database (the extra properties), because these transactions really commit.
  */
 @SpringBootTest(properties = { "app.edition=ODTU", "test.context=full-peer-mentor",
@@ -98,6 +108,10 @@ class FullPeerMentorIntegrationTest {
 	private MentorAvailabilitySlotRepository slots;
 	@Autowired
 	private MentorshipRequestRepository requests;
+	@Autowired
+	private MeetingRepository meetingRepository;
+	@Autowired
+	private PlatformTransactionManager transactions;
 
 	private final Instant day = Instant.now().truncatedTo(ChronoUnit.HOURS).plus(Duration.ofDays(3));
 	private int slotsMade;
@@ -194,6 +208,100 @@ class FullPeerMentorIntegrationTest {
 				new CreatePeerHandMatchRequest(null, program.getId(), matched.getId(), mentor.getId(),
 						PeerTopicCategory.CAREER_INTERNSHIP, slot, null, false))))
 				.isEqualTo(1);
+	}
+
+	@Test
+	void anAnswerThatCrossesAWithdrawalDoesNotBringTheRequestBack() throws Exception {
+		for (MentorshipRequestStatus answer : List.of(MentorshipRequestStatus.ACCEPTED,
+				MentorshipRequestStatus.DECLINED)) {
+			AppUser student = student();
+			UUID asked = ask(student);
+
+			assertThat(whileUncommitted(() -> withdraw(asked, student), () -> decide(asked, answer, "Yanıt")))
+					.isInstanceOf(InvalidRequestException.class);
+			assertThat(statusOf(asked)).isEqualTo(MentorshipRequestStatus.WITHDRAWN);
+			assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(asked)).isEmpty();
+		}
+	}
+
+	@Test
+	void aWithdrawalThatCrossesAnAcceptIsRefusedAndTheSessionKeepsItsMatch() throws Exception {
+		AppUser student = student();
+		UUID asked = ask(student);
+
+		assertThat(whileUncommitted(() -> accept(asked), () -> withdraw(asked, student)))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(statusOf(asked)).isEqualTo(MentorshipRequestStatus.ACCEPTED);
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(asked)).hasSize(1);
+	}
+
+	@Test
+	void aPickedTimeOrAReplyThatCrossesAWithdrawalIsRefused() throws Exception {
+		AppUser picking = student();
+		UUID proposed = ask(picking);
+		String time = MeetingSlotTimes.formatMachineSlot(day.plus(Duration.ofDays(20)));
+		decide(proposed, MentorshipRequestStatus.COUNTER_PROPOSED, ProposedSlots.LINE_PREFIX + time);
+		AppUser replying = student();
+		UUID questioned = ask(replying);
+		decide(questioned, MentorshipRequestStatus.MORE_INFO_REQUESTED, "Hangi alan?");
+
+		assertThat(whileUncommitted(() -> withdraw(proposed, picking), () -> mentorshipRequests
+				.acceptProposedSlot(proposed, new AcceptProposedSlotRequest(picking.getId(), time))))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(whileUncommitted(() -> withdraw(questioned, replying), () -> mentorshipRequests
+				.reply(questioned, new ReplyToMentorshipRequest(replying.getId(), "Yazılım"))))
+				.isInstanceOf(InvalidRequestException.class);
+		assertThat(Stream.of(proposed, questioned).map(this::statusOf))
+				.containsOnly(MentorshipRequestStatus.WITHDRAWN);
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(proposed)).isEmpty();
+	}
+
+	@Test
+	void aCalendarMeetingThatCrossesAWithdrawalIsRefused() throws Exception {
+		AppUser student = student();
+		UUID asked = ask(student);
+
+		assertThat(whileUncommitted(() -> withdraw(asked, student), () -> meetings.create(mentor.getId(),
+				new CreateMeetingRequest(null, mentor.getId(), day.plus(Duration.ofDays(20)), 45, "Görüşme", null, null,
+						null, MeetingStatus.SCHEDULED, false, List.of(), null, asked))))
+				.isInstanceOf(ConflictException.class);
+		assertThat(statusOf(asked)).isEqualTo(MentorshipRequestStatus.WITHDRAWN);
+		assertThat(meetingRepository.findNotCancelledByMentorshipRequestId(asked)).isEmpty();
+	}
+
+	@Test
+	void readingARequestWhileItIsWithdrawnLeavesItWithdrawn() throws Exception {
+		AppUser student = student();
+		UUID asked = ask(student);
+
+		assertThat(whileUncommitted(() -> withdraw(asked, student),
+				() -> mentorshipRequests.markRead(asked, mentor.getId()))).isNull();
+		assertThat(statusOf(asked)).isEqualTo(MentorshipRequestStatus.WITHDRAWN);
+	}
+
+	/**
+	 * Runs {@code second} while {@code first} has written but not committed, so it can only have read the state from
+	 * before, and commits once it is seen waiting. What {@code second} was refused with, or null when it went through.
+	 */
+	private @Nullable Throwable whileUncommitted(Callable<?> first, Callable<?> second) throws Exception {
+		try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+			Future<?> waiting = new TransactionTemplate(transactions).execute(status -> {
+				assertThatCode(first::call).doesNotThrowAnyException();
+				Future<?> run = pool.submit(second);
+				assertThatThrownBy(() -> run.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+				return run;
+			});
+			try {
+				waiting.get(30, TimeUnit.SECONDS);
+				return null;
+			} catch (ExecutionException refused) {
+				return refused.getCause();
+			}
+		}
+	}
+
+	private UUID withdraw(UUID requestId, AppUser student) {
+		return mentorshipRequests.withdraw(requestId, new WithdrawMentorshipRequest(student.getId())).id();
 	}
 
 	/** Runs both together, each in its own transaction, and says how many were not refused with a 409. */

@@ -256,11 +256,16 @@ public class MentorshipRequestService {
 
 	@Transactional
 	public MentorshipRequestResponse decide(UUID id, DecideMentorshipRequest decision) {
-		MentorshipRequest request = requireRequest(id);
+		// Checked before the lock, so nobody else can hold the mentor's row.
+		MentorshipRequestRepository.Parties parties = requireParties(id);
 		AppUser mentor = domainLookupService.requireUser(decision.mentorId());
-		if (!request.getMentor().getId().equals(mentor.getId()) || !mentor.has(UserRole.MENTOR)) {
+		if (!parties.getMentorId().equals(mentor.getId()) || !mentor.has(UserRole.MENTOR)) {
 			throw new InvalidRequestException("Only the assigned mentor can decide this request");
 		}
+		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
+			lockFor(parties.getMentorId(), parties.getRequesterId(), parties.getSupportArea());
+		}
+		MentorshipRequest request = requireForUpdate(id);
 		if (request.getStatus() != MentorshipRequestStatus.PENDING
 				&& request.getStatus() != MentorshipRequestStatus.MORE_INFO_REQUESTED) {
 			throw new InvalidRequestException("Only pending requests can be decided");
@@ -282,7 +287,6 @@ public class MentorshipRequestService {
 		}
 
 		if (decision.status() == MentorshipRequestStatus.ACCEPTED) {
-			lockFor(request);
 			requirePlace(request, "error.peerAcceptFull");
 		}
 		String message = TextUtils.trim(decision.message());
@@ -324,10 +328,12 @@ public class MentorshipRequestService {
 
 	@Transactional
 	public MentorshipRequestResponse acceptProposedSlot(UUID id, AcceptProposedSlotRequest acceptance) {
-		MentorshipRequest request = requireRequest(id);
-		if (!request.getRequester().getId().equals(acceptance.requesterId())) {
+		MentorshipRequestRepository.Parties parties = requireParties(id);
+		if (!parties.getRequesterId().equals(acceptance.requesterId())) {
 			throw new InvalidRequestException("Only the requester can accept a proposed slot");
 		}
+		lockFor(parties.getMentorId(), parties.getRequesterId(), parties.getSupportArea());
+		MentorshipRequest request = requireForUpdate(id);
 		if (request.getStatus() != MentorshipRequestStatus.COUNTER_PROPOSED) {
 			throw new InvalidRequestException("Only counter-proposed requests can accept a slot");
 		}
@@ -335,7 +341,6 @@ public class MentorshipRequestService {
 		if (!ProposedSlots.contains(request.getMentorMessage(), selectedSlot)) {
 			throw new InvalidRequestException("Selected slot is not among the mentor proposals");
 		}
-		lockFor(request);
 		requirePlace(request, "error.peerMentorFull");
 		Instant startsAt = MeetingSlotTimes.parseMachineSlot(selectedSlot);
 		request.recordDecision(MentorshipRequestStatus.ACCEPTED, "Görüşme saati: " + selectedSlot);
@@ -360,7 +365,7 @@ public class MentorshipRequestService {
 
 	@Transactional
 	public MentorshipRequestResponse reply(UUID id, ReplyToMentorshipRequest reply) {
-		MentorshipRequest request = requireRequest(id);
+		MentorshipRequest request = requireForUpdate(id);
 		if (!request.getRequester().getId().equals(reply.requesterId())) {
 			throw new InvalidRequestException("Only the requester can reply to this request");
 		}
@@ -471,7 +476,7 @@ public class MentorshipRequestService {
 
 	@Transactional
 	public MentorshipRequestResponse withdraw(UUID id, WithdrawMentorshipRequest withdrawal) {
-		MentorshipRequest request = requireRequest(id);
+		MentorshipRequest request = requireForUpdate(id);
 		if (!request.getRequester().getId().equals(withdrawal.requesterId())) {
 			throw new InvalidRequestException("Only the requester can withdraw this request");
 		}
@@ -515,7 +520,7 @@ public class MentorshipRequestService {
 		}
 
 		boolean peer = isPeer(request);
-		lockFor(request);
+		lockFor(request.getMentor().getId(), request.getRequester().getId(), request.getSupportArea());
 		// Under the lock, so a session booked meanwhile (a second tab, a confirmed proposal) counts: a match books its
 		// next session once the one ahead has ended or been cancelled.
 		if (upcomingSession(request).isPresent()) {
@@ -566,11 +571,11 @@ public class MentorshipRequestService {
 	 * A peer match takes both students' locks, as its proposals do, so neither is booked elsewhere meanwhile; any other
 	 * request takes the mentor's.
 	 */
-	private void lockFor(MentorshipRequest request) {
-		if (isPeer(request)) {
-			mentorSlotHolds.lockPair(request.getMentor().getId(), request.getRequester().getId());
+	private void lockFor(UUID mentorId, UUID requesterId, String supportArea) {
+		if (PeerTopicCategory.fromText(supportArea) != null) {
+			mentorSlotHolds.lockPair(mentorId, requesterId);
 		} else {
-			mentorSlotHolds.lock(request.getMentor().getId());
+			mentorSlotHolds.lock(mentorId);
 		}
 	}
 
@@ -703,6 +708,20 @@ public class MentorshipRequestService {
 
 	private MentorshipRequest requireRequest(UUID id) {
 		return mentorshipRequestRepository.findById(id)
+				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + id));
+	}
+
+	private MentorshipRequestRepository.Parties requireParties(UUID id) {
+		return mentorshipRequestRepository.findPartiesById(id)
+				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + id));
+	}
+
+	/**
+	 * The request, for a change of its status. Its row is locked before it is loaded, so an answer or a withdrawal
+	 * that came first is read here, not written over; {@link #lockFor}, where needed, comes before this.
+	 */
+	private MentorshipRequest requireForUpdate(UUID id) {
+		return mentorshipRequestRepository.findForUpdate(id)
 				.orElseThrow(() -> new ResourceNotFoundException("Mentorship request not found: " + id));
 	}
 
