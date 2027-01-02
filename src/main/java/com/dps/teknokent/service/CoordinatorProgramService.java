@@ -33,6 +33,7 @@ import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.ProgramBlocker;
 import com.dps.teknokent.domain.ProgramEventKind;
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
@@ -60,6 +61,7 @@ import com.dps.teknokent.entity.ProgramEvent;
 import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.ProgramPhase;
 import com.dps.teknokent.entity.ProgramStartup;
+import com.dps.teknokent.exception.ConflictException;
 import com.dps.teknokent.exception.InvalidRequestException;
 import com.dps.teknokent.exception.ProgramWorkOpenException;
 import com.dps.teknokent.exception.ResourceNotFoundException;
@@ -107,6 +109,7 @@ public class CoordinatorProgramService {
 			BottleneckStatus.IN_PROGRESS);
 	private static final List<ActionItemStatus> CLOSED_ACTIONS = List.of(ActionItemStatus.COMPLETED,
 			ActionItemStatus.CANCELLED);
+	public static final String SEMESTER_OF_KIND_RUNNING = "SEMESTER_OF_KIND_RUNNING";
 	private static final int RISKY_TOPIC_LIMIT = 3;
 	private static final int AWAITING_TEAM_LIMIT = 5;
 	private static final int UPCOMING_EVENT_LIMIT = 6;
@@ -320,11 +323,14 @@ public class CoordinatorProgramService {
 	/**
 	 * Switches a semester's features to exactly {@code features}. The admin may do it until the semester is
 	 * completed, its coordinators only while it is a draft. Switching on is always allowed; switching off is refused
-	 * while that feature still has open work, which the refusal lists, so nobody's work ends without a word.
+	 * while that feature still has open work, which the refusal lists, so nobody's work ends without a word. A running
+	 * semester may not become a second one of a kind that already runs: students join the one of their kind.
 	 */
 	@Transactional
 	public CoordinatorProgramResponse.Detail setFeatures(UUID actorId, UUID programId, Set<ProgramFeature> features) {
 		AppUser actor = requireCoordinatorOrAdmin(actorId);
+		// As a launch does, before the program is read: which kinds run cannot change between the check and the save.
+		List<Program> semesters = programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireEditableProgram(actorId, programId);
 		if (program.getProgramType() != ProgramType.SEMESTER) {
 			throw new InvalidRequestException(Texts.forRequest("error.programFeaturesSemesterOnly"));
@@ -335,6 +341,10 @@ public class CoordinatorProgramService {
 		}
 		if (!actor.has(UserRole.ADMIN) && program.getStatus() != ProgramStatus.DRAFT) {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN, Texts.forRequest("error.programFeaturesDraftOnly"));
+		}
+		ProgramKind kind = ProgramKind.of(features);
+		if (program.getStatus() == ProgramStatus.ACTIVE && kind != program.kind()) {
+			requireNoneRunning(semesters, kind);
 		}
 		Set<ProgramFeature> before = program.features();
 		Set<ProgramFeature> switchedOff = EnumSet.noneOf(ProgramFeature.class);
@@ -351,6 +361,21 @@ public class CoordinatorProgramService {
 		programRepository.save(program);
 		log.info("Program {} features changed from {} to {} by {}", programId, before, program.features(), actorId);
 		return detailOf(actorId, program);
+	}
+
+	private static void requireNoneRunning(List<Program> semesters, ProgramKind kind) {
+		if (semesters.stream().anyMatch(other -> other.getStatus() == ProgramStatus.ACTIVE && other.kind() == kind)) {
+			throw new ConflictException(Texts.forRequest("error.semesterOfKindRunning"), SEMESTER_OF_KIND_RUNNING);
+		}
+	}
+
+	/**
+	 * A completed semester comes back only while no other of its kind runs; {@code semesters} were read under the lock.
+	 */
+	static void requireMayComeBack(List<Program> semesters, Program program) {
+		if (program.getStatus() == ProgramStatus.COMPLETED && program.getProgramType() == ProgramType.SEMESTER) {
+			requireNoneRunning(semesters, program.kind());
+		}
 	}
 
 	/** Taslak → Aktif. Only an admin launches, and only a program with an approved coordinator to run it. */
@@ -375,13 +400,19 @@ public class CoordinatorProgramService {
 
 	/**
 	 * Archiving marks the program COMPLETED, which makes it read-only here. Mentorships are not closed:
-	 * they belong to the team and mentor, and may continue in another program.
+	 * they belong to the team and mentor, and may continue in another program. A completed semester does not come back
+	 * while another one of its kind runs.
 	 */
 	@Transactional
 	public CoordinatorProgramResponse.Detail setArchived(UUID actorId, UUID programId, boolean archived) {
+		requireCoordinatorOrAdmin(actorId);
+		List<Program> semesters = programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireManagedProgram(actorId, programId);
 		if (program.getStatus() == ProgramStatus.DRAFT) {
 			throw new InvalidRequestException("A draft program is launched by an admin, not archived.");
+		}
+		if (!archived) {
+			requireMayComeBack(semesters, program);
 		}
 		program.setStatus(archived ? ProgramStatus.COMPLETED : ProgramStatus.ACTIVE);
 		programRepository.save(program);

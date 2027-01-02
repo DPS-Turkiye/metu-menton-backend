@@ -40,7 +40,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Launching a semester (Hocam, 26 Nov): the running semester is completed and its people move into the new one.
+ * Launching a semester (Hocam, 26 Nov): the running semester of the same kind is completed and its people move into
+ * the new one; a semester of another kind (peer mentoring outside İŞKUR next to İŞKUR) keeps running untouched.
  * Students' {@code program_id} moves, Akran mentors keep their gate badge and an accepted row, and a training already
  * reviewed stays reviewed, so nobody retrains; the old semester's peer categories, training and Prism link carry over
  * where the draft has none. Mentorships, requests and reports stay in the old semester, readable.
@@ -122,11 +123,15 @@ public class SemesterLaunchService {
 				+ " carried setup: {}", to.getId(), actorId, from.getId(), moving.size(), mentors, reviews, setup);
 	}
 
-	/** The one running semester the draft follows; several running is a state to sort out first, not to guess. */
+	/**
+	 * The one running semester of its kind the draft follows; several running is a state to sort out first, not to
+	 * guess.
+	 */
 	private static Optional<Program> runningBefore(Program next, List<Program> semesters) {
 		List<Program> running = semesters.stream()
 				.filter(program -> program.getStatus() == ProgramStatus.ACTIVE)
 				.filter(program -> !program.getId().equals(next.getId()))
+				.filter(program -> program.kind() == next.kind())
 				.toList();
 		if (running.size() > 1) {
 			throw new ConflictException(Texts.forRequest("error.severalRunningSemesters"), SEVERAL_RUNNING);
