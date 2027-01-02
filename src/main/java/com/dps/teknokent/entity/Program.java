@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 
@@ -107,6 +108,10 @@ public class Program {
 	@Column(name = "iskur_enabled", nullable = false)
 	private boolean iskurEnabled;
 
+	/** Set at launch and by the coordinator; read it through {@link #takesPeerRequests}. */
+	@Column(name = "peer_requests_open", nullable = false)
+	private boolean peerRequestsOpen = true;
+
 	/**
 	 * What this program runs. A semester has its switches; the single-purpose types keep what they always ran, so a
 	 * peer mentoring program still has İŞKUR and a startup mentoring program has none of these.
@@ -134,6 +139,15 @@ public class Program {
 
 	public boolean has(ProgramFeature feature) {
 		return features().contains(feature);
+	}
+
+	public ProgramKind kind() {
+		return ProgramKind.of(features());
+	}
+
+	/** Only a peer mentoring program outside İŞKUR waits for its coordinator to open mentee requests. */
+	public boolean takesPeerRequests() {
+		return kind() != ProgramKind.PEER_MENTORING || peerRequestsOpen;
 	}
 
 	/** Sets a semester's switches; the caller has checked the set with {@link ProgramFeature#validSet}. */

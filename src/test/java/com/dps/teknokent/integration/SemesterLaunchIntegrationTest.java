@@ -325,6 +325,55 @@ class SemesterLaunchIntegrationTest {
 	}
 
 	@Test
+	void aPeerSemesterOutsideIskurStartsNextToTheRunningIskurOneAndLeavesItUntouched() throws Exception {
+		AppUser student = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
+		AppUser mentor = account(UserRole.MENTEE, "Deniz Ak", UserAccountStatus.APPROVED, fall);
+		gate(mentor, fall);
+		peerCategories.saveAndFlush(new ProgramPeerCategory(fall.getId(), PeerTopicCategory.CAREER_INTERNSHIP,
+				coordinator.getId(), Instant.now()));
+		Program peer = peerSemester("Akran Mentörlüğü 2027", ProgramStatus.DRAFT);
+
+		call(get("/api/coordinator/programs/{id}/launch-preview", peer.getId()), admin)
+				.andExpect(jsonPath("$.previous").isEmpty())
+				.andExpect(jsonPath("$.students").value(0))
+				.andExpect(jsonPath("$.peerMentors").value(0));
+		call(post("/api/coordinator/programs/{id}/launch", peer.getId()), admin).andExpect(status().isOk());
+
+		assertThat(programs.findById(peer.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+		assertThat(programs.findById(fall.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+		assertThat(programs.findById(peer.getId()).orElseThrow().takesPeerRequests())
+				.as("mentors first: requests wait for the coordinator").isFalse();
+		assertThat(programs.findById(fall.getId()).orElseThrow().takesPeerRequests()).isTrue();
+		assertThat(appUsers.findById(student.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
+		assertThat(appUsers.findById(mentor.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
+		assertThat(programMentors.findByProgramIdOrderByCreatedAtAsc(peer.getId())).isEmpty();
+		assertThat(peerCategories.findByProgramId(peer.getId())).isEmpty();
+	}
+
+	@Test
+	void withBothKindsRunningANewSemesterTakesOverOnlyFromItsOwnKind() throws Exception {
+		Program peer = peerSemester("Akran Mentörlüğü 2027", ProgramStatus.ACTIVE);
+		AppUser iskurStudent = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
+		AppUser peerStudent = account(UserRole.MENTEE, "Can Er", UserAccountStatus.APPROVED, peer);
+
+		call(post("/api/coordinator/programs/{id}/launch", spring.getId()), admin).andExpect(status().isOk());
+
+		assertThat(programs.findById(fall.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.COMPLETED);
+		assertThat(programs.findById(peer.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+		assertThat(appUsers.findById(iskurStudent.getId()).orElseThrow().getProgramId()).isEqualTo(spring.getId());
+		assertThat(appUsers.findById(peerStudent.getId()).orElseThrow().getProgramId()).isEqualTo(peer.getId());
+
+		Program nextPeer = peerSemester("Akran Mentörlüğü 2027 Güz", ProgramStatus.DRAFT);
+		call(post("/api/coordinator/programs/{id}/launch", nextPeer.getId()), admin).andExpect(status().isOk());
+
+		assertThat(programs.findById(peer.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.COMPLETED);
+		assertThat(programs.findById(spring.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.ACTIVE);
+		assertThat(appUsers.findById(peerStudent.getId()).orElseThrow().getProgramId()).isEqualTo(nextPeer.getId());
+		assertThat(programs.findById(nextPeer.getId()).orElseThrow().takesPeerRequests())
+				.as("the last one was open, so the next one is").isTrue();
+	}
+
+	@Test
 	void aFinishedSemesterKeepsItsSessionsAndTheNewOneStartsWithNone() throws Exception {
 		AppUser student = account(UserRole.MENTEE, "Ayşe Yılmaz", UserAccountStatus.APPROVED, fall);
 		AppUser mentor = account(UserRole.MENTEE, "Deniz Ak", UserAccountStatus.APPROVED, fall);
@@ -460,6 +509,13 @@ class SemesterLaunchIntegrationTest {
 		created.setCreatedBy(admin.getId());
 		created.setCreatedAt(Instant.now());
 		created.setStatus(status);
+		return programs.saveAndFlush(created);
+	}
+
+	private Program peerSemester(String name, ProgramStatus status) {
+		Program created = semester(name, status);
+		created.setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING));
+		coordinatorOf(created);
 		return programs.saveAndFlush(created);
 	}
 

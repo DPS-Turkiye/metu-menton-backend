@@ -37,6 +37,7 @@ import com.dps.teknokent.dto.responses.PeerMentorMatchResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileDraftResponse;
 import com.dps.teknokent.dto.responses.PeerMentorProfileResponse;
 import com.dps.teknokent.dto.responses.PeerMentoringRequestResponse;
+import com.dps.teknokent.dto.responses.PeerRequestWindowResponse;
 import com.dps.teknokent.security.CurrentActor;
 import com.dps.teknokent.service.PeerAppointmentService;
 import com.dps.teknokent.service.PeerCancellationService;
@@ -112,6 +113,12 @@ public class PeerMentoringController {
 			@RequestParam(name = "as", required = false) UserRole side) {
 		return peerMentoringService.categories(CurrentActor.resolve(actorId),
 				side == UserRole.MENTOR ? UserRole.MENTOR : UserRole.MENTEE);
+	}
+
+	/** Whether the student may send requests now, so the pages can say so before the form. */
+	@GetMapping("/request-window")
+	public PeerRequestWindowResponse requestWindow() {
+		return peerMentoringService.requestWindow(CurrentActor.requireSignedIn());
 	}
 
 	/** {@code as=MENTOR} for the requests a peer mentor received; the student's own requests otherwise. */

@@ -173,6 +173,35 @@ class SemesterFeaturesIntegrationTest {
 	}
 
 	@Test
+	void aRunningSemesterDoesNotBecomeASecondOneOfARunningKind() throws Exception {
+		Program peer = semester(ProgramStatus.ACTIVE, EnumSet.of(ProgramFeature.PEER_MENTORING));
+
+		setFeatures(peer, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("SEMESTER_OF_KIND_RUNNING"));
+		assertThat(programs.findById(peer.getId()).orElseThrow().features())
+				.containsExactly(ProgramFeature.PEER_MENTORING);
+
+		setFeatures(peer, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.OFFICE_HOURS)
+				.andExpect(status().isOk());
+		Program draft = semester(ProgramStatus.DRAFT, EnumSet.of(ProgramFeature.PEER_MENTORING));
+		setFeatures(draft, admin, ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR).andExpect(status().isOk());
+	}
+
+	@Test
+	void anArchivedSemesterComesBackOnlyWhileNoneOfItsKindRuns() throws Exception {
+		Program ended = semester(ProgramStatus.COMPLETED, EnumSet.of(ProgramFeature.PEER_MENTORING));
+		Program running = semester(ProgramStatus.ACTIVE, EnumSet.of(ProgramFeature.PEER_MENTORING));
+
+		archive(ended, false).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("SEMESTER_OF_KIND_RUNNING"));
+		assertThat(programs.findById(ended.getId()).orElseThrow().getStatus()).isEqualTo(ProgramStatus.COMPLETED);
+
+		archive(running, true).andExpect(status().isOk());
+		archive(ended, false).andExpect(status().isOk());
+	}
+
+	@Test
 	void anInvalidSetIsRefusedWithItsCode() throws Exception {
 		setFeatures(semester, admin, ProgramFeature.ISKUR)
 				.andExpect(status().isBadRequest())
@@ -194,6 +223,11 @@ class SemesterFeaturesIntegrationTest {
 		call(get("/api/users/{id}", outside.getId()), admin)
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.programFeatures.length()").value(0));
+	}
+
+	private ResultActions archive(Program program, boolean archived) throws Exception {
+		return call(put("/api/coordinator/programs/{id}/archive", program.getId())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"archived\":" + archived + "}"), admin);
 	}
 
 	private ResultActions setFeatures(Program program, AppUser actor, ProgramFeature... features) throws Exception {

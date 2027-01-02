@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -40,7 +41,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Launching a semester (Hocam, 26 Nov): the running semester is completed and its people move into the new one.
+ * Launching a semester (Hocam, 26 Nov): the running semester of the same kind is completed and its people move into
+ * the new one; a semester of another kind (peer mentoring outside İŞKUR next to İŞKUR) keeps running untouched.
  * Students' {@code program_id} moves, Akran mentors keep their gate badge and an accepted row, and a training already
  * reviewed stays reviewed, so nobody retrains; the old semester's peer categories, training and Prism link carry over
  * where the draft has none. Mentorships, requests and reports stay in the old semester, readable.
@@ -99,6 +101,10 @@ public class SemesterLaunchService {
 		Optional<Program> previous = semester && next.getStatus() == ProgramStatus.DRAFT
 				? runningBefore(next, semesters)
 				: Optional.empty();
+		if (semester && next.getStatus() == ProgramStatus.DRAFT && next.kind() == ProgramKind.PEER_MENTORING) {
+			// The first one starts closed until its coordinator opens it; a later one goes on as the last one ran.
+			next.setPeerRequestsOpen(previous.map(Program::isPeerRequestsOpen).orElse(false));
+		}
 		CoordinatorProgramResponse.Detail launched = coordinatorProgramService.launch(actorId, programId);
 		if (previous.isEmpty()) {
 			return launched;
@@ -122,11 +128,15 @@ public class SemesterLaunchService {
 				+ " carried setup: {}", to.getId(), actorId, from.getId(), moving.size(), mentors, reviews, setup);
 	}
 
-	/** The one running semester the draft follows; several running is a state to sort out first, not to guess. */
+	/**
+	 * The one running semester of its kind the draft follows; several running is a state to sort out first, not to
+	 * guess.
+	 */
 	private static Optional<Program> runningBefore(Program next, List<Program> semesters) {
 		List<Program> running = semesters.stream()
 				.filter(program -> program.getStatus() == ProgramStatus.ACTIVE)
 				.filter(program -> !program.getId().equals(next.getId()))
+				.filter(program -> program.kind() == next.kind())
 				.toList();
 		if (running.size() > 1) {
 			throw new ConflictException(Texts.forRequest("error.severalRunningSemesters"), SEVERAL_RUNNING);

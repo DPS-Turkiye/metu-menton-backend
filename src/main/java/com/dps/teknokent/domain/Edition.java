@@ -60,6 +60,7 @@ public enum Edition {
 					"/api/coordinator/programs/*/management-summary/**",
 					"/api/coordinator/programs/*/office-hours/**",
 					"/api/coordinator/programs/*/peer-categories/**",
+					"/api/coordinator/programs/*/peer-requests",
 					"/api/coordinator/programs/*/peer-sessions/**",
 					"/api/coordinator/programs/*/statistics/**",
 					"/api/coordinator/programs/*/training/**",

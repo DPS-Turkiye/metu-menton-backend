@@ -68,6 +68,7 @@ public record CoordinatorProgramResponse(
 	 * are the coordinator home's lists: {@code unscheduled} counts every match without a session three days after
 	 * acceptance, stale ones too, so it is not part of the health split; {@code waitingRequests} counts requests the
 	 * mentor left unanswered for three days, where {@code studentsWaiting} counts every student with one open.
+	 * {@code requestsOpen}: whether students may send requests; null in an İŞKUR program, which has no such switch.
 	 */
 	public record PeerDetail(
 			int activeMatches,
@@ -81,7 +82,8 @@ public record CoordinatorProgramResponse(
 			int reportsToReview,
 			int unscheduled,
 			int waitingRequests,
-			Instant nextReportDue) {
+			Instant nextReportDue,
+			@Nullable Boolean requestsOpen) {
 	}
 
 	/**

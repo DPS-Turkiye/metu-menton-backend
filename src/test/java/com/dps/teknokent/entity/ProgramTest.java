@@ -7,6 +7,7 @@ import java.util.EnumSet;
 import org.junit.jupiter.api.Test;
 
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramType;
 
 class ProgramTest {
@@ -37,6 +38,18 @@ class ProgramTest {
 		assertThat(peer.features()).containsExactly(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR);
 		assertThat(officeHours.features()).containsExactly(ProgramFeature.OFFICE_HOURS);
 		assertThat(startup.features()).isEmpty();
+	}
+
+	@Test
+	void theKindFollowsFromWhatTheProgramRuns() {
+		Program semester = program(ProgramType.SEMESTER);
+		semester.setFeatures(EnumSet.of(ProgramFeature.PEER_MENTORING, ProgramFeature.OFFICE_HOURS));
+		assertThat(semester.kind()).isEqualTo(ProgramKind.PEER_MENTORING);
+		semester.setFeatures(EnumSet.allOf(ProgramFeature.class));
+		assertThat(semester.kind()).isEqualTo(ProgramKind.ISKUR);
+		semester.setFeatures(EnumSet.of(ProgramFeature.OFFICE_HOURS));
+		assertThat(semester.kind()).isEqualTo(ProgramKind.OTHER);
+		assertThat(program(ProgramType.PEER_MENTORING).kind()).isEqualTo(ProgramKind.ISKUR);
 	}
 
 	private static Program program(ProgramType type) {
