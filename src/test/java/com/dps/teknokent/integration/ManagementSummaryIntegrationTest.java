@@ -70,6 +70,7 @@ import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramAttendance;
 import com.dps.teknokent.entity.ProgramCoordinator;
 import com.dps.teknokent.entity.ProgramCoordinatorFeature;
+import com.dps.teknokent.entity.ProgramStartup;
 import com.dps.teknokent.entity.UserBadge;
 import com.dps.teknokent.service.PeerReportCalendar;
 
@@ -163,6 +164,28 @@ class ManagementSummaryIntegrationTest {
 				.andExpect(jsonPath("$.previous.peer.activeMatches").value(1))
 				.andExpect(jsonPath("$.previous.peer.people.enrolledStudents").value(nullValue()))
 				.andExpect(jsonPath("$.previous.peer.people.activeStudents").value(2));
+	}
+
+	@Test
+	void aTeamsMeetingWithItsMentorIsNotPeerMentoringInTheTotalsOrTheDetailList() throws Exception {
+		held(match(ayse, mentor, spring, TOPIC, "2027-03-02T09:00:00Z"), "2027-03-08T09:00:00Z", 60);
+		// Booked from the calendar: no topic, but a student's own session.
+		held(match(mert, mentor, spring, "Genel", "2027-03-02T09:00:00Z"), "2027-03-09T09:00:00Z", 30);
+		AppUser teamMentor = user("Can Uz", UserRole.MENTOR, null);
+		Meeting teamMeeting = teamMeeting(teamMentor, "2027-03-10T09:00:00Z", 45);
+		rate(teamMeeting, ayse, 5);
+
+		march(coordinator)
+				.andExpect(jsonPath("$.period.peer.sessions.held").value(2))
+				.andExpect(jsonPath("$.period.peer.sessions.heldMinutes").value(90))
+				.andExpect(jsonPath("$.period.peer.sessions.topics[8].sessions").value(1))
+				.andExpect(jsonPath("$.period.peer.people.mentorsWithSession").value(1))
+				.andExpect(jsonPath("$.period.peer.rating.heldSessions").value(2))
+				.andExpect(jsonPath("$.period.peer.rating.ratedSessions").value(0));
+		assertThat(detailOf(coordinator).getFirst()).containsExactly(
+				List.of("Mentor", "Konu", "Yapılan görüşme", "Dakika", "Saat"),
+				List.of("Deniz Ak", "Kariyer ve Staj", "1", "60", "1"),
+				List.of("Deniz Ak", "Konu yok", "1", "30", "0.5"));
 	}
 
 	@Test
@@ -639,6 +662,28 @@ class ManagementSummaryIntegrationTest {
 			entityManager.merge(student);
 		}
 		return team;
+	}
+
+	/** A held meeting of a real team of the spring semester, with no request behind it. */
+	private Meeting teamMeeting(AppUser teamMentor, String at, int minutes) {
+		Organization team = new Organization();
+		team.setName("Orbit");
+		entityManager.persist(team);
+		ProgramStartup membership = new ProgramStartup();
+		membership.setId(UUID.randomUUID());
+		membership.setProgramId(spring.getId());
+		membership.setOrganizationId(team.getId());
+		membership.setCreatedAt(NOW);
+		entityManager.persist(membership);
+		Meeting meeting = new Meeting();
+		meeting.setOrganization(team);
+		meeting.setMentor(teamMentor);
+		meeting.setScheduledAt(Instant.parse(at));
+		meeting.setDurationMinutes(minutes);
+		meeting.setStatus(MeetingStatus.SCHEDULED);
+		meeting.setHeldConfirmedAt(Instant.parse(at).plus(Duration.ofHours(1)));
+		entityManager.persist(meeting);
+		return meeting;
 	}
 
 	private Meeting held(MentorshipRequest request, String at, int minutes) {

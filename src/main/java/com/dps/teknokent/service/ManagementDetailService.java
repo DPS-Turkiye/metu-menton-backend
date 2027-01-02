@@ -57,7 +57,7 @@ public class ManagementDetailService {
 		if (!period.insideProgram()) {
 			return List.of();
 		}
-		List<Meeting> held = reports.heldSessionsIn(period.program(), period.from(), period.last());
+		List<Meeting> held = reports.heldPeerSessionsIn(period.program(), period.from(), period.last());
 		ToIntFunction<Meeting> minutesOf = sessionMinutes.of(held);
 		Map<@Nullable UUID, List<Meeting>> byMentor = new HashMap<>();
 		for (Meeting meeting : held) {
