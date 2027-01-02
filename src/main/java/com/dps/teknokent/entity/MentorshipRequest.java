@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import com.dps.teknokent.domain.MeetingMode;
@@ -30,7 +31,9 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+// Only the changed columns are written, so marking a request read does not put back the status it was read with.
 @Entity
+@DynamicUpdate
 @Table(name = "mentorship_request")
 @Getter
 @Setter
