@@ -34,6 +34,7 @@ import com.dps.teknokent.dto.responses.ProgramWeekResponse;
 import com.dps.teknokent.service.ProgramCalendarService;
 import com.dps.teknokent.service.ProgramService;
 import com.dps.teknokent.service.ProgramWeekService;
+import com.dps.teknokent.service.StudentProgramLookup;
 
 @WebMvcTest(ProgramController.class)
 @Import(SecurityConfig.class)
@@ -42,6 +43,8 @@ class ProgramControllerTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	@MockitoBean
+	private StudentProgramLookup studentProgramLookup;
 	@MockitoBean
 	private ProgramService programService;
 

@@ -679,6 +679,7 @@ public class BadgeService {
 				award == null ? null : award.getId(), award == null ? null : award.getSource(),
 				award == null ? null : award.getAwardedAt(), award == null ? null : award.getRevokedAt(),
 				award == null ? null : award.getReason(), training, profile, prism, person.has(UserRole.MENTEE),
-				iskurIntern);
+				iskurIntern, person.has(UserRole.MENTEE) && program != null
+						&& program.getId().equals(person.getProgramId()));
 	}
 }

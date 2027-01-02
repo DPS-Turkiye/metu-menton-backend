@@ -359,7 +359,7 @@ class CoordinatorProgramServiceTest {
 
 		// Of five matches one is stale, one has no session yet, three are on track; one of two pool mentors matched.
 		assertThat(detail.peer()).isEqualTo(new CoordinatorProgramResponse.PeerDetail(5, 3, 1, 1, 3, 1, 1, 1, 1, 2, 1,
-				due));
+				due, true));
 	}
 
 	@Test

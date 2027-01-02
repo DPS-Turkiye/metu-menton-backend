@@ -238,7 +238,7 @@ public class MentorPoolService {
 							|| !editionService.serves(program))) {
 				throw new InvalidRequestException(Texts.forRequest("error.programNotOpen"));
 			}
-			programs.forEach(program -> programEligibilityService.requirePerson(program, mentor.getEmail()));
+			programs.forEach(program -> programEligibilityService.requireMentor(program, mentor));
 			Instant now = Instant.now();
 			for (UUID programId : added) {
 				ProgramMentor membership = new ProgramMentor();

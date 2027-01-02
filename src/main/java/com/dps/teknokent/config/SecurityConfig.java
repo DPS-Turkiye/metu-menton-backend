@@ -55,7 +55,8 @@ public class SecurityConfig {
 	 * Called before anyone is signed in: "Şifremi unuttum" (the same answer for known and unknown addresses,
 	 * rate-limited per address), the invite-code check on /invite, the one-click unsubscribe link in mail (its
 	 * token is the proof), which AI features are on (the sign-up CV step reads it), and the program names the
-	 * sign-up picker lists, and an office-hours calendar link.
+	 * sign-up picker lists, which kinds of student program run (ODTÜ's sign-up asks about İŞKUR by it), and an
+	 * office-hours calendar link.
 	 */
 	private static final String[] SIGNED_OUT_PATHS = {
 			"/api/auth/password-reset",
@@ -63,6 +64,7 @@ public class SecurityConfig {
 			"/api/email-center/unsubscribe",
 			"/api/ai-features",
 			"/api/programs/names",
+			"/api/programs/student-kinds",
 			"/api/office-hours/calendar-feeds/*",
 	};
 

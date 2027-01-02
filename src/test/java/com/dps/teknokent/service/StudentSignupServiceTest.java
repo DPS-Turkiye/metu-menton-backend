@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ import org.mockito.ArgumentCaptor;
 import com.dps.teknokent.config.RegistrationProperties;
 import com.dps.teknokent.domain.IdentityKind;
 import com.dps.teknokent.domain.InstitutionDataSource;
+import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.StudentYear;
@@ -45,7 +47,7 @@ import com.dps.teknokent.util.Texts;
 class StudentSignupServiceTest {
 
 	private static final RegisterStudentRequest FORM = new RegisterStudentRequest(" Deniz ", " Kaya ",
-			" Bilgisayar Mühendisliği ", StudentYear.YEAR_3);
+			" Bilgisayar Mühendisliği ", StudentYear.YEAR_3, null);
 
 	private final AppUserRepository users = mock(AppUserRepository.class);
 	private final ProgramRepository programs = mock(ProgramRepository.class);
@@ -115,11 +117,11 @@ class StudentSignupServiceTest {
 	@Test
 	void preparatoryAndGraduateYearsHaveNoClassYear() {
 		service.register(student("uid-1", "a@metu.edu.tr"),
-				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.PREP));
+				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.PREP, null));
 		service.register(student("uid-2", "b@metu.edu.tr"),
-				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.MASTER));
+				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.MASTER, null));
 		service.register(student("uid-3", "c@metu.edu.tr"),
-				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.YEAR_5_PLUS));
+				new RegisterStudentRequest("A", "B", "Fizik", StudentYear.YEAR_5_PLUS, null));
 
 		ArgumentCaptor<InstitutionPerson> records = ArgumentCaptor.forClass(InstitutionPerson.class);
 		verify(people, times(3)).save(records.capture());
@@ -197,7 +199,7 @@ class StudentSignupServiceTest {
 		assertThatThrownBy(() -> service.register(student("uid-1", "deniz@metu.edu.tr"), FORM))
 				.isInstanceOfSatisfying(ConflictException.class,
 						error -> {
-							assertThat(error.code()).isEqualTo(StudentSignupService.NO_STUDENT_PROGRAM);
+							assertThat(error.code()).isEqualTo(StudentProgramLookup.NO_STUDENT_PROGRAM);
 							assertThat(error.getMessage()).isEqualTo(Texts.forRequest("error.studentSignupClosed"));
 						});
 		assertNothingCreated();
@@ -210,7 +212,7 @@ class StudentSignupServiceTest {
 		assertThatThrownBy(() -> service.register(student("uid-1", "deniz@metu.edu.tr"), FORM))
 				.isInstanceOfSatisfying(ConflictException.class,
 						error -> {
-							assertThat(error.code()).isEqualTo(StudentSignupService.SEVERAL_STUDENT_PROGRAMS);
+							assertThat(error.code()).isEqualTo(StudentProgramLookup.SEVERAL_STUDENT_PROGRAMS);
 							assertThat(error.getMessage()).isEqualTo(Texts.forRequest("error.studentSignupClosed"));
 						});
 		assertNothingCreated();
@@ -226,6 +228,64 @@ class StudentSignupServiceTest {
 		ArgumentCaptor<AppUser> saved = ArgumentCaptor.forClass(AppUser.class);
 		verify(users).saveAndFlush(saved.capture());
 		assertThat(saved.getValue().getProgramId()).isEqualTo(iskur.getId());
+	}
+
+	@Test
+	void whileAProgramOutsideIskurRunsTheAnswerPicksTheProgram() {
+		Program peer = outsideIskur();
+		peerPrograms.add(peer);
+
+		service.register(student("uid-1", "deniz@metu.edu.tr"), form(true));
+		service.register(student("uid-2", "ece@metu.edu.tr"), form(false));
+
+		ArgumentCaptor<AppUser> saved = ArgumentCaptor.forClass(AppUser.class);
+		verify(users, times(2)).saveAndFlush(saved.capture());
+		assertThat(saved.getAllValues()).extracting(AppUser::getProgramId)
+				.containsExactly(iskur.getId(), peer.getId());
+	}
+
+	@Test
+	void whileAProgramOutsideIskurRunsTheAnswerIsRequired() {
+		peerPrograms.add(outsideIskur());
+
+		assertThatThrownBy(() -> service.register(student("uid-1", "deniz@metu.edu.tr"), FORM))
+				.isInstanceOfSatisfying(ConflictException.class,
+						error -> assertThat(error.code()).isEqualTo(StudentProgramLookup.ISKUR_ANSWER_REQUIRED));
+		assertNothingCreated();
+	}
+
+	@Test
+	void anAnswerWhoseProgramDoesNotRunIsToldSignUpIsNotOpenYet() {
+		assertThatThrownBy(() -> service.register(student("uid-1", "deniz@metu.edu.tr"), form(false)))
+				.isInstanceOfSatisfying(ConflictException.class, error -> {
+					assertThat(error.code()).isEqualTo(StudentProgramLookup.NO_STUDENT_PROGRAM);
+					assertThat(error.getMessage()).isEqualTo(Texts.forRequest("error.studentSignupKindClosed"));
+				});
+		assertNothingCreated();
+	}
+
+	@Test
+	void aSemesterWithOfficeHoursAloneDoesNotCloseSignUp() {
+		Program officeHours = outsideIskur();
+		officeHours.setFeatures(Set.of(ProgramFeature.OFFICE_HOURS));
+		peerPrograms.add(officeHours);
+
+		service.register(student("uid-1", "deniz@metu.edu.tr"), FORM);
+
+		ArgumentCaptor<AppUser> saved = ArgumentCaptor.forClass(AppUser.class);
+		verify(users).saveAndFlush(saved.capture());
+		assertThat(saved.getValue().getProgramId()).isEqualTo(iskur.getId());
+	}
+
+	private static Program outsideIskur() {
+		Program program = program(ProgramStatus.ACTIVE);
+		program.setProgramType(ProgramType.SEMESTER);
+		program.setFeatures(Set.of(ProgramFeature.PEER_MENTORING));
+		return program;
+	}
+
+	private static RegisterStudentRequest form(boolean iskurStudent) {
+		return new RegisterStudentRequest("Deniz", "Kaya", "Fizik", StudentYear.YEAR_3, iskurStudent);
 	}
 
 	private void assertNothingCreated() {

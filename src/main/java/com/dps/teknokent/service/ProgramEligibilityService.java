@@ -7,6 +7,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.ProgramKind;
+import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.dto.responses.ProgramEligibilityResponse;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Program;
@@ -95,7 +97,24 @@ public class ProgramEligibilityService {
 	}
 
 	public void requireMentor(UUID programId, AppUser mentor) {
-		requirePerson(programId, mentor.getEmail());
+		programRepository.findById(programId).ifPresent(program -> requireMentor(program, mentor));
+	}
+
+	/**
+	 * Also keeps İŞKUR's mentors and the others apart: a student of a running program of one kind does not mentor in
+	 * the other.
+	 */
+	public void requireMentor(Program program, AppUser mentor) {
+		requirePerson(program, mentor.getEmail());
+		if (program.kind() == ProgramKind.OTHER || mentor.getProgramId() == null) {
+			return;
+		}
+		programRepository.findById(mentor.getProgramId())
+				.filter(own -> own.getStatus() == ProgramStatus.ACTIVE && own.kind() != ProgramKind.OTHER)
+				.filter(own -> own.kind() != program.kind())
+				.ifPresent(own -> {
+					throw new InvalidRequestException(Texts.forRequest("error.mentorOfOtherKind"));
+				});
 	}
 
 	public static boolean restricts(Program program) {

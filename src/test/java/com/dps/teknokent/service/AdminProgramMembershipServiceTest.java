@@ -210,7 +210,7 @@ class AdminProgramMembershipServiceTest {
 		AppUser mentor = user(UUID.randomUUID(), UserRole.MENTOR, UserAccountStatus.APPROVED);
 		when(domainLookupService.requireUser(mentor.getId())).thenReturn(mentor);
 		doThrow(new InvalidRequestException("This program is for another institution."))
-				.when(programEligibilityService).requirePerson(any(Program.class), eq(mentor.getEmail()));
+				.when(programEligibilityService).requireMentor(any(Program.class), eq(mentor));
 
 		assertThatThrownBy(() -> service.assignMentor(ADMIN_ID, PROGRAM_ID, mentor.getId()))
 				.isInstanceOf(InvalidRequestException.class);

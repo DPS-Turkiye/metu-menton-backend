@@ -30,6 +30,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import com.dps.teknokent.domain.InstitutionDataSource;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
@@ -176,6 +177,21 @@ class CasLoginLinkingTest {
 		signInThroughCas("e200002", Map.of("mail", List.of("e200002@metu.edu.tr"),
 				"eduPersonAffiliation", List.of("student")));
 		assertThat(savedUser().getProgramId()).isNull();
+	}
+
+	// The login cannot ask, so the student is asked on their first page instead of being put into a guess.
+	@Test
+	void whileAProgramOutsideIskurRunsTheNewStudentIsLeftToAnswerTheQuestion() {
+		Program iskur = runningPeerProgram();
+		when(iskur.kind()).thenReturn(ProgramKind.ISKUR);
+		Program outside = runningPeerProgram();
+		when(outside.kind()).thenReturn(ProgramKind.PEER_MENTORING);
+		when(programs.findByProgramTypeIn(anyCollection())).thenReturn(List.of(iskur, outside));
+
+		signInThroughCas("e200001", Map.of("mail", List.of("e200001@metu.edu.tr"),
+				"eduPersonAffiliation", List.of("student")));
+		assertThat(savedUser().getProgramId()).isNull();
+		assertThat(savedUser().isProgramQuestionOpen()).isTrue();
 	}
 
 	@Test

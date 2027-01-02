@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.dps.teknokent.domain.ProgramBlocker;
+import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramKind;
 import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
@@ -33,10 +35,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Kullanıcılar › Öğrenciler, admin only (Hocam, 26 Nov): "Programa ekle" puts a student into a semester (moving them
+ * Moving a student between programs. Kullanıcılar › Öğrenciler, admin only (Hocam, 26 Nov): "Programa ekle" puts a
+ * student into a semester (moving them
  * if they are in another) and "Programdan çıkar" takes them out. Work still open in their semester refuses both with
  * the work listed, so nobody's mentorship, request, report, placement or meeting ends without a word; nothing is
- * deleted, and an Akran mentor keeps mentoring in the semester they move to.
+ * deleted, and an Akran mentor keeps mentoring in the semester they move to. A coordinator may do one move, by the same
+ * rules: correcting a student's İŞKUR answer ({@link #correctKind}).
  */
 @Slf4j
 @Service
@@ -50,6 +54,8 @@ public class AdminStudentProgramService {
 			ProgramType.PEER_MENTORING);
 
 	private final DomainLookupService domainLookupService;
+	private final CoordinatorProgramService coordinatorProgramService;
+	private final StudentProgramLookup studentPrograms;
 	private final AppUserRepository users;
 	private final ProgramRepository programs;
 	private final ProgramWorkBlockers workBlockers;
@@ -86,9 +92,41 @@ public class AdminStudentProgramService {
 		if (current.isPresent() && current.get().getId().equals(target.getId())) {
 			throw new ConflictException(Texts.forRequest("error.studentAlreadyInProgram"), ALREADY_IN_PROGRAM);
 		}
-		boolean movedMentor = current.isPresent() && leave(actorId, student, current.get(), target);
-		current.ifPresent(from -> trainingCarryOver.forStudent(from.getId(), target.getId(), student.getId()));
-		return change(actorId, student, current.orElse(null), target, movedMentor);
+		return moveTo(actorId, student, current.orElse(null), target);
+	}
+
+	/**
+	 * The İŞKUR question answered wrong: moves a student of {@code programId} to the running program of the other
+	 * kind. For the coordinators who run that program's peer mentoring, and admins; the other program need not be
+	 * theirs.
+	 */
+	@Transactional
+	public StudentProgramChangeResponse correctKind(UUID actorId, UUID programId, UUID userId) {
+		coordinatorProgramService.requireCoordinatorOrAdmin(actorId);
+		lockSemesters();
+		Program current = coordinatorProgramService.requireManagedProgram(actorId, programId);
+		coordinatorProgramService.requireAssigned(actorId, current, ProgramFeature.PEER_MENTORING);
+		if (current.getStatus() != ProgramStatus.ACTIVE || current.kind() == ProgramKind.OTHER) {
+			throw new InvalidRequestException(Texts.forRequest("error.programNotOpen"));
+		}
+		// Someone who is not this program's student reads as missing, so an id reveals nothing.
+		AppUser student = users.findById(userId)
+				.filter(user -> programId.equals(user.getProgramId()) && user.has(UserRole.MENTEE)
+						&& user.getStatus() != UserAccountStatus.DELETED)
+				.orElseThrow(() -> new ResourceNotFoundException("Student not found in the program: " + userId));
+		Program target = studentPrograms.require(
+				current.kind() == ProgramKind.ISKUR ? ProgramKind.PEER_MENTORING : ProgramKind.ISKUR,
+				"error.otherKindNotRunning");
+		return moveTo(actorId, student, current, target);
+	}
+
+	private StudentProgramChangeResponse moveTo(UUID actorId, AppUser student, @Nullable Program from,
+			Program target) {
+		boolean movedMentor = from != null && leave(actorId, student, from, target);
+		if (from != null) {
+			trainingCarryOver.forStudent(from.getId(), target.getId(), student.getId());
+		}
+		return change(actorId, student, from, target, movedMentor);
 	}
 
 	/** "Programdan çıkar": the student is in no semester afterwards. */
@@ -116,10 +154,11 @@ public class AdminStudentProgramService {
 	private StudentProgramChangeResponse change(UUID actorId, AppUser student, @Nullable Program from,
 			@Nullable Program to, boolean movedMentor) {
 		student.setProgramId(to == null ? null : to.getId());
+		student.setProgramQuestionOpen(false);
 		users.save(student);
 		UUID fromId = from == null ? null : from.getId();
 		UUID toId = to == null ? null : to.getId();
-		log.info("Admin {} changed the program of user {} from {} to {} (peer mentor moved: {})", actorId,
+		log.info("{} changed the program of user {} from {} to {} (peer mentor moved: {})", actorId,
 				student.getId(), fromId, toId, movedMentor);
 		return new StudentProgramChangeResponse(student.getId(), fromId, toId, movedMentor);
 	}

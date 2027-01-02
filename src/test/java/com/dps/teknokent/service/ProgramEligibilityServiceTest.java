@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramStatus;
+import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramStartup;
@@ -66,6 +70,32 @@ class ProgramEligibilityServiceTest {
 		assertThatCode(() -> service.requirePerson(program(null, false), "ayse@gmail.com")).doesNotThrowAnyException();
 		assertThatCode(() -> service.requireTeam(program(null, false), TEAM_ID)).doesNotThrowAnyException();
 		verifyNoInteractions(eligibleEmailRepository, appUserRepository);
+	}
+
+	@Test
+	void aStudentOfOneRunningKindDoesNotMentorInTheOther() {
+		Program iskur = semester(ProgramFeature.PEER_MENTORING, ProgramFeature.ISKUR);
+		Program peer = semester(ProgramFeature.PEER_MENTORING);
+		AppUser mentor = user("ayse@metu.edu.tr");
+		assertThatCode(() -> service.requireMentor(peer, mentor)).doesNotThrowAnyException();
+
+		mentor.setProgramId(iskur.getId());
+		when(programRepository.findById(iskur.getId())).thenReturn(Optional.of(iskur));
+		assertThatThrownBy(() -> service.requireMentor(peer, mentor)).isInstanceOf(InvalidRequestException.class);
+		assertThatCode(() -> service.requireMentor(iskur, mentor)).doesNotThrowAnyException();
+		assertThatCode(() -> service.requireMentor(program(null, false), mentor)).doesNotThrowAnyException();
+
+		iskur.setStatus(ProgramStatus.COMPLETED);
+		assertThatCode(() -> service.requireMentor(peer, mentor)).doesNotThrowAnyException();
+	}
+
+	private static Program semester(ProgramFeature... features) {
+		Program semester = new Program();
+		semester.setId(UUID.randomUUID());
+		semester.setProgramType(ProgramType.SEMESTER);
+		semester.setStatus(ProgramStatus.ACTIVE);
+		semester.setFeatures(Set.of(features));
+		return semester;
 	}
 
 	@Test

@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
 import com.dps.teknokent.domain.ProgramStatus;
+import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
 import com.dps.teknokent.dto.responses.OrganizationProgramsResponse;
@@ -84,9 +85,15 @@ public class ProgramService {
 
 	@Transactional
 	public ProgramResponse setStatus(UUID actorId, UUID programId, ProgramStatus newStatus) {
+		requireCoordinator(actorId);
+		// As a launch does, before the program is read: which semesters run cannot change before the save.
+		List<Program> semesters = programRepository.lockAllOfType(ProgramType.SEMESTER);
 		Program program = requireOwnedProgram(actorId, programId);
 		if (program.getStatus() == ProgramStatus.DRAFT || newStatus == ProgramStatus.DRAFT) {
 			throw new InvalidRequestException("Only an admin launches a draft program.");
+		}
+		if (newStatus == ProgramStatus.ACTIVE) {
+			CoordinatorProgramService.requireMayComeBack(semesters, program);
 		}
 		program.setStatus(newStatus);
 		return toResponse(programRepository.save(program));

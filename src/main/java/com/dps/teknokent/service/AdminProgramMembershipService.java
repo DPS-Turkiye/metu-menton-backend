@@ -59,7 +59,7 @@ public class AdminProgramMembershipService {
 		if (!mentor.has(UserRole.MENTOR)) {
 			throw new InvalidRequestException("The selected user is not a mentor.");
 		}
-		programEligibilityService.requirePerson(program, mentor.getEmail());
+		programEligibilityService.requireMentor(program, mentor);
 		ProgramMentor membership = programMentorRepository.findByProgramIdAndMentorId(programId, mentorId)
 				.orElseGet(() -> newMembership(programId, mentorId));
 		if (membership.getStatus() == ProgramMentorStatus.ACCEPTED) {
