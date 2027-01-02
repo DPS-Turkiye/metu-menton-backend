@@ -11,11 +11,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.MentorshipStatus;
 import com.dps.teknokent.domain.PeerReportStatus;
 import com.dps.teknokent.domain.ProgramBlocker;
 import com.dps.teknokent.domain.ProgramBlockerKind;
 import com.dps.teknokent.domain.ProgramFeature;
+import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.repository.IskurPlacementRepository;
@@ -78,7 +80,8 @@ public class ProgramWorkBlockers {
 		List<ProgramBlocker> blockers = new ArrayList<>();
 		if (switchedOff.contains(ProgramFeature.PEER_MENTORING)) {
 			add(blockers, ProgramBlockerKind.ACTIVE_MENTORSHIP, ProgramFeature.PEER_MENTORING,
-					mentorships.countByProgramIdAndStatusIn(program.getId(), LIVE_MENTORSHIPS));
+					mentorships.countByProgramIdAndStatusIn(program.getId(), LIVE_MENTORSHIPS)
+							+ runningMatches(program));
 			add(blockers, ProgramBlockerKind.OPEN_REQUEST, ProgramFeature.PEER_MENTORING,
 					requests.countByProgramIdAndStatusIn(program.getId(), PeerMentoringService.OPEN));
 			add(blockers, ProgramBlockerKind.UNSENT_REPORT, ProgramFeature.PEER_MENTORING,
@@ -99,7 +102,8 @@ public class ProgramWorkBlockers {
 
 	/**
 	 * What stops {@code person} from leaving {@code program} (an admin moving or removing them): their live
-	 * mentorships and open requests there, as mentor or as mentee, their unsent peer reports, their İŞKUR placement,
+	 * mentorships, running peer matches and open requests there, as mentor or as mentee, their unsent peer reports,
+	 * their İŞKUR placement,
 	 * and, in a semester with Office Hours, their upcoming Office Hours meetings. Empty when they may go.
 	 */
 	@Transactional(readOnly = true)
@@ -112,7 +116,8 @@ public class ProgramWorkBlockers {
 				+ (person.getOrganization() == null || !person.getOrganization().isPersonal() ? 0
 						: mentorships.countByProgramIdAndOrganizationIdAndStatusIn(programId,
 								person.getOrganization().getId(), LIVE_MENTORSHIPS));
-		add(blockers, ProgramBlockerKind.ACTIVE_MENTORSHIP, ProgramFeature.PEER_MENTORING, live);
+		add(blockers, ProgramBlockerKind.ACTIVE_MENTORSHIP, ProgramFeature.PEER_MENTORING,
+				live + runningMatches(program, personId));
 		add(blockers, ProgramBlockerKind.OPEN_REQUEST, ProgramFeature.PEER_MENTORING,
 				requests.countByProgramIdAndMentorIdAndStatusIn(programId, personId, PeerMentoringService.OPEN)
 						+ requests.countByProgramIdAndRequesterIdAndStatusIn(programId, personId,
@@ -128,6 +133,25 @@ public class ProgramWorkBlockers {
 					officeHoursMeetings.countUpcomingForStudent(personId, clock.instant()));
 		}
 		return blockers;
+	}
+
+	/**
+	 * The program's running peer matches. Accepting a peer request makes no mentorship: the accepted request is the
+	 * match, until someone ends it. A finished semester's stay accepted for reading, so they hold nothing back.
+	 */
+	private long runningMatches(Program program) {
+		return program.getStatus() == ProgramStatus.COMPLETED ? 0
+				: requests.countByProgramIdAndStatusAndSupportAreaIn(program.getId(),
+						MentorshipRequestStatus.ACCEPTED, MentorProfileService.PEER_CATEGORIES);
+	}
+
+	/** {@link #runningMatches(Program)} that are this person's, as mentor or as mentee. */
+	private long runningMatches(Program program, UUID personId) {
+		return program.getStatus() == ProgramStatus.COMPLETED ? 0
+				: requests.countByProgramIdAndMentorIdAndStatusAndSupportAreaIn(program.getId(), personId,
+						MentorshipRequestStatus.ACCEPTED, MentorProfileService.PEER_CATEGORIES)
+						+ requests.countByProgramIdAndRequesterIdAndStatusAndSupportAreaIn(program.getId(), personId,
+								MentorshipRequestStatus.ACCEPTED, MentorProfileService.PEER_CATEGORIES);
 	}
 
 	private static void add(List<ProgramBlocker> blockers, ProgramBlockerKind kind, ProgramFeature feature,

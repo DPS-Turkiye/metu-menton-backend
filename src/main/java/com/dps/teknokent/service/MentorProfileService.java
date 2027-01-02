@@ -79,7 +79,8 @@ public class MentorProfileService {
 
 	private static final List<MentorshipStatus> ONGOING_MENTORSHIP = List.of(
 			MentorshipStatus.PLANNED, MentorshipStatus.ACTIVE, MentorshipStatus.PAUSED);
-	private static final List<String> PEER_CATEGORIES = Arrays.stream(PeerTopicCategory.values()).map(Enum::name)
+	/** The support areas that mark a request as peer mentoring. */
+	static final List<String> PEER_CATEGORIES = Arrays.stream(PeerTopicCategory.values()).map(Enum::name)
 			.toList();
 
 	@Transactional(readOnly = true)
