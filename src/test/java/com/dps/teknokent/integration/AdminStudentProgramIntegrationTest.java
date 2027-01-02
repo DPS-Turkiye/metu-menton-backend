@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -29,6 +30,11 @@ import com.dps.teknokent.domain.BadgeCode;
 import com.dps.teknokent.domain.BadgeSource;
 import com.dps.teknokent.domain.BadgeStatus;
 import com.dps.teknokent.domain.IskurTeamRole;
+import com.dps.teknokent.domain.MeetingMode;
+import com.dps.teknokent.domain.MentorshipRequestFormat;
+import com.dps.teknokent.domain.MentorshipRequestStatus;
+import com.dps.teknokent.domain.MentorshipRequestUrgency;
+import com.dps.teknokent.domain.PeerTopicCategory;
 import com.dps.teknokent.domain.ProgramFeature;
 import com.dps.teknokent.domain.ProgramMentorInvitedBy;
 import com.dps.teknokent.domain.ProgramMentorStatus;
@@ -36,8 +42,10 @@ import com.dps.teknokent.domain.ProgramStatus;
 import com.dps.teknokent.domain.ProgramType;
 import com.dps.teknokent.domain.UserAccountStatus;
 import com.dps.teknokent.domain.UserRole;
+import com.dps.teknokent.dto.requests.CreateMentorshipRequestSubmission;
 import com.dps.teknokent.entity.AppUser;
 import com.dps.teknokent.entity.IskurPlacement;
+import com.dps.teknokent.entity.MentorshipRequest;
 import com.dps.teknokent.entity.PrismTrainingReview;
 import com.dps.teknokent.entity.Program;
 import com.dps.teknokent.entity.ProgramCoordinator;
@@ -45,12 +53,14 @@ import com.dps.teknokent.entity.ProgramMentor;
 import com.dps.teknokent.entity.UserBadge;
 import com.dps.teknokent.repository.AppUserRepository;
 import com.dps.teknokent.repository.IskurPlacementRepository;
+import com.dps.teknokent.repository.MentorshipRequestRepository;
 import com.dps.teknokent.repository.PrismTrainingReviewRepository;
 import com.dps.teknokent.repository.ProgramCoordinatorRepository;
 import com.dps.teknokent.repository.ProgramMentorRemovalRepository;
 import com.dps.teknokent.repository.ProgramMentorRepository;
 import com.dps.teknokent.repository.ProgramRepository;
 import com.dps.teknokent.repository.UserBadgeRepository;
+import com.dps.teknokent.service.PersonalTeamService;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -83,6 +93,10 @@ class AdminStudentProgramIntegrationTest {
 	private IskurPlacementRepository placements;
 	@Autowired
 	private PrismTrainingReviewRepository prismReviews;
+	@Autowired
+	private MentorshipRequestRepository requests;
+	@Autowired
+	private PersonalTeamService personalTeams;
 
 	private AppUser admin;
 	private AppUser coordinator;
@@ -234,6 +248,51 @@ class AdminStudentProgramIntegrationTest {
 		assertThat(users.findById(student.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
 	}
 
+	/** Accepting a peer request makes no mentorship row: the accepted request is the match. */
+	@Test
+	void anAcceptedPeerMatchKeepsBothStudentsInTheirSemesterUntilItEnds() throws Exception {
+		AppUser mentor = account(UserRole.MENTEE, "Can Er", fall);
+		MentorshipRequest match = acceptedMatch(student, mentor, fall);
+
+		for (AppUser person : List.of(student, mentor)) {
+			send(put("/api/admin/users/{id}/program", person.getId()), admin, spring.getId())
+					.andExpect(status().isConflict())
+					.andExpect(jsonPath("$.code").value("PROGRAM_WORK_OPEN"))
+					.andExpect(jsonPath("$.blockers.length()").value(1))
+					.andExpect(jsonPath("$.blockers[0].kind").value("ACTIVE_MENTORSHIP"))
+					.andExpect(jsonPath("$.blockers[0].count").value(1));
+			assertThat(users.findById(person.getId()).orElseThrow().getProgramId()).isEqualTo(fall.getId());
+		}
+		remove(admin).andExpect(status().isConflict());
+
+		match.setStatus(MentorshipRequestStatus.CANCELLED);
+		requests.saveAndFlush(match);
+		remove(admin).andExpect(status().isOk());
+	}
+
+	@Test
+	void aFinishedSemestersAcceptedMatchHoldsNobodyBack() throws Exception {
+		Program finished = semester("2025 Bahar", ProgramStatus.COMPLETED);
+		AppUser left = account(UserRole.MENTEE, "Can Er", finished);
+		acceptedMatch(left, student, finished);
+
+		send(put("/api/admin/users/{id}/program", left.getId()), admin, fall.getId()).andExpect(status().isOk());
+	}
+
+	@Test
+	void peerMentoringStaysOnWhileAnAcceptedMatchRuns() throws Exception {
+		MentorshipRequest match = acceptedMatch(student, account(UserRole.MENTEE, "Can Er", fall), fall);
+
+		switchPeerMentoringOff(fall)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.blockers.length()").value(1))
+				.andExpect(jsonPath("$.blockers[0].kind").value("ACTIVE_MENTORSHIP"));
+
+		match.setStatus(MentorshipRequestStatus.CANCELLED);
+		requests.saveAndFlush(match);
+		switchPeerMentoringOff(fall).andExpect(status().isOk());
+	}
+
 	@Test
 	void aStudentGoesOnlyIntoAnotherDraftOrRunningSemester() throws Exception {
 		Program completed = semester("2025 Bahar", ProgramStatus.COMPLETED);
@@ -264,6 +323,23 @@ class AdminStudentProgramIntegrationTest {
 		return mockMvc.perform(builder.contentType(MediaType.APPLICATION_JSON)
 				.content(jsonMapper.writeValueAsString(Map.of("programId", programId)))
 				.with(signedInAs(actor)));
+	}
+
+	private ResultActions switchPeerMentoringOff(Program program) throws Exception {
+		return mockMvc.perform(put("/api/coordinator/programs/{id}/features", program.getId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(jsonMapper.writeValueAsString(Map.of("features", List.of("OFFICE_HOURS"))))
+				.with(signedInAs(admin)));
+	}
+
+	private MentorshipRequest acceptedMatch(AppUser mentee, AppUser mentor, Program program) {
+		MentorshipRequest match = MentorshipRequest.fromRequest(new CreateMentorshipRequestSubmission(mentee.getId(),
+				null, mentor.getId(), mentee.getFullName(), PeerTopicCategory.CAREER_INTERNSHIP.name(), "Staj",
+				MentorshipRequestUrgency.NOT_URGENT, MentorshipRequestFormat.SINGLE_MEETING, MeetingMode.ONLINE, null,
+				null, null), mentee, personalTeams.ensureFor(mentee), mentor);
+		match.setStatus(MentorshipRequestStatus.ACCEPTED);
+		match.setProgram(program);
+		return requests.saveAndFlush(match);
 	}
 
 	private ResultActions remove(AppUser actor) throws Exception {

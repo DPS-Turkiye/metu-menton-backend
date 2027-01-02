@@ -116,6 +116,16 @@ public interface MentorshipRequestRepository extends JpaRepository<MentorshipReq
 	long countByProgramIdAndRequesterIdAndStatusIn(UUID programId, UUID requesterId,
 			Collection<MentorshipRequestStatus> statuses);
 
+	/** A program's requests in one status for one of these support areas; the two below are one person's of them. */
+	long countByProgramIdAndStatusAndSupportAreaIn(UUID programId, MentorshipRequestStatus status,
+			Collection<String> supportAreas);
+
+	long countByProgramIdAndMentorIdAndStatusAndSupportAreaIn(UUID programId, UUID mentorId,
+			MentorshipRequestStatus status, Collection<String> supportAreas);
+
+	long countByProgramIdAndRequesterIdAndStatusAndSupportAreaIn(UUID programId, UUID requesterId,
+			MentorshipRequestStatus status, Collection<String> supportAreas);
+
 	/** Who a request is between and where it stands, read without loading it: a later lock then reads it fresh. */
 	interface Parties {
 		UUID getMentorId();

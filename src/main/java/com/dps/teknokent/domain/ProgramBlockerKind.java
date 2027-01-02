@@ -5,7 +5,7 @@ package com.dps.teknokent.domain;
  * frontend ProgramBlockerKind mirrors it.
  */
 public enum ProgramBlockerKind {
-	/** A mentorship that is planned, running or paused. */
+	/** A mentorship that is planned, running or paused, or a peer match that has not been ended. */
 	ACTIVE_MENTORSHIP,
 	/** A mentorship request still waiting on the mentor or on the student. */
 	OPEN_REQUEST,

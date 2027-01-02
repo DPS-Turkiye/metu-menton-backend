@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.dps.teknokent.domain.MentorshipRequestStatus;
 import com.dps.teknokent.domain.ProgramBlocker;
 import com.dps.teknokent.domain.ProgramBlockerKind;
 import com.dps.teknokent.domain.ProgramFeature;
@@ -48,13 +49,15 @@ class ProgramWorkBlockersTest {
 		when(mentorships.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.LIVE_MENTORSHIPS))
 				.thenReturn(2L);
 		when(requests.countByProgramIdAndStatusIn(semester.getId(), PeerMentoringService.OPEN)).thenReturn(1L);
+		when(requests.countByProgramIdAndStatusAndSupportAreaIn(semester.getId(), MentorshipRequestStatus.ACCEPTED,
+				MentorProfileService.PEER_CATEGORIES)).thenReturn(4L);
 		when(daily.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS)).thenReturn(1L);
 		when(weekly.countByProgramIdAndStatusIn(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS)).thenReturn(2L);
 		when(meetingReports.countUnsentByProgramId(semester.getId(), ProgramWorkBlockers.UNSENT_REPORTS))
 				.thenReturn(0L);
 
 		assertThat(blockers.forSwitchOff(semester, EnumSet.of(ProgramFeature.PEER_MENTORING))).containsExactly(
-				new ProgramBlocker(ProgramBlockerKind.ACTIVE_MENTORSHIP, ProgramFeature.PEER_MENTORING, 2),
+				new ProgramBlocker(ProgramBlockerKind.ACTIVE_MENTORSHIP, ProgramFeature.PEER_MENTORING, 6),
 				new ProgramBlocker(ProgramBlockerKind.OPEN_REQUEST, ProgramFeature.PEER_MENTORING, 1),
 				new ProgramBlocker(ProgramBlockerKind.UNSENT_REPORT, ProgramFeature.PEER_MENTORING, 3));
 	}
