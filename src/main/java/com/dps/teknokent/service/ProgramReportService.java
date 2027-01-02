@@ -146,6 +146,16 @@ public class ProgramReportService {
 				last.plusDays(1).atStartOfDay(MeetingSlotTimes.APP_ZONE).toInstant());
 	}
 
+	/**
+	 * The peer mentoring among {@link #heldSessionsIn}: a team's meetings with its mentor are left out. A session
+	 * booked with a student from the calendar has no peer topic, but it is held with their personal team.
+	 */
+	List<Meeting> heldPeerSessionsIn(Program program, LocalDate first, LocalDate last) {
+		return heldSessionsIn(program, first, last).stream()
+				.filter(meeting -> isPeerSession(meeting) || meeting.getOrganization().isPersonal())
+				.toList();
+	}
+
 	private List<Meeting> heldSessions(Program program, Instant from, Instant until) {
 		Set<UUID> teams = teamsOf(program);
 		Set<UUID> everTeams = withFormerTeams(program, teams);

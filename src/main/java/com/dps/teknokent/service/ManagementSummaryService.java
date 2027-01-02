@@ -152,7 +152,7 @@ public class ManagementSummaryService {
 
 	private Peer peer(SummaryPeriod period, Instant now) {
 		Program program = period.program();
-		List<Meeting> held = reports.heldSessionsIn(program, period.from(), period.last());
+		List<Meeting> held = reports.heldPeerSessionsIn(program, period.from(), period.last());
 		Set<UUID> active = activeStudents(period, held, now);
 		int mentorsWithSession = (int) held.stream()
 				.filter(meeting -> meeting.getMentor() != null)
